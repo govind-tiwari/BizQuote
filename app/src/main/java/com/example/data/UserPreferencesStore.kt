@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeSpec
 import com.example.ui.theme.BuiltInFonts
 import com.example.ui.theme.BuiltInThemes
@@ -29,11 +30,18 @@ class UserPreferencesStore(private val context: Context) {
 
     fun loadState(userId: String): UserAppearanceState {
         val key = keyForUser(userId)
-        val rawJson = prefs.getString(key, null) ?: return UserAppearanceState.DEFAULT
+        val rawJson = prefs.getString(key, null)
+        if (rawJson == null) {
+            val initialDefaults = UserAppearanceState.DEFAULT
+            saveState(userId, initialDefaults)
+            return initialDefaults
+        }
         return try {
             val root = JSONObject(rawJson)
+            val themeMode = AppThemeMode.fromId(root.optString("themeMode", AppThemeMode.LIGHT.id))
             val selectedThemeId = root.optString("selectedThemeId", BuiltInThemes.DEFAULT_THEME_ID)
                 .ifBlank { BuiltInThemes.DEFAULT_THEME_ID }
+            val currencyCode = CurrencyConfig.normalizeCode(root.optString("currencyCode", CurrencyConfig.CODE_INR))
             val selectedFontId = root.optString("selectedFontId", BuiltInFonts.DEFAULT_FONT_ID)
                 .ifBlank { BuiltInFonts.DEFAULT_FONT_ID }
             val rawScale = root.optDouble("fontScale", 1.0).toFloat()
@@ -99,7 +107,9 @@ class UserPreferencesStore(private val context: Context) {
             val resolvedFontId = if (selectedFontId in allFontIds) selectedFontId else BuiltInFonts.DEFAULT_FONT_ID
 
             UserAppearanceState(
+                themeMode = themeMode,
                 selectedThemeId = resolvedThemeId,
+                currencyCode = currencyCode,
                 customThemes = customThemes,
                 selectedFontId = resolvedFontId,
                 customFonts = customFonts,
@@ -113,7 +123,9 @@ class UserPreferencesStore(private val context: Context) {
 
     fun saveState(userId: String, state: UserAppearanceState) {
         val root = JSONObject().apply {
+            put("themeMode", state.themeMode.id)
             put("selectedThemeId", state.selectedThemeId)
+            put("currencyCode", CurrencyConfig.CODE_INR)
             put("selectedFontId", state.selectedFontId)
             put(
                 "fontScale",
@@ -158,11 +170,19 @@ class UserPreferencesStore(private val context: Context) {
         prefs.edit().putString(keyForUser(userId), root.toString()).apply()
     }
 
+    fun setThemeMode(userId: String, mode: AppThemeMode): UserAppearanceState {
+        val current = loadState(userId)
+        val updated = current.copy(themeMode = mode)
+        saveState(userId, updated)
+        return updated
+    }
+
     fun selectTheme(userId: String, themeId: String): UserAppearanceState {
         val current = loadState(userId)
-        val valid = current.allThemes.any { it.id == themeId }
+        val chosen = current.allThemes.firstOrNull { it.id == themeId } ?: BuiltInThemes.MinimalistLight
         val updated = current.copy(
-            selectedThemeId = if (valid) themeId else BuiltInThemes.DEFAULT_THEME_ID
+            themeMode = if (chosen.isDark) AppThemeMode.DARK else AppThemeMode.LIGHT,
+            selectedThemeId = chosen.id
         )
         saveState(userId, updated)
         return updated
@@ -196,6 +216,11 @@ class UserPreferencesStore(private val context: Context) {
         )
         val updatedList = current.customThemes.filterNot { it.id == cleanId } + cleanTheme
         val updated = current.copy(
+            themeMode = if (activateImmediately) {
+                if (cleanTheme.isDark) AppThemeMode.DARK else AppThemeMode.LIGHT
+            } else {
+                current.themeMode
+            },
             customThemes = updatedList,
             selectedThemeId = if (activateImmediately) cleanId else current.selectedThemeId
         )
@@ -240,7 +265,9 @@ class UserPreferencesStore(private val context: Context) {
     fun resetAppearanceToDefaults(userId: String): UserAppearanceState {
         val current = loadState(userId)
         val updated = current.copy(
+            themeMode = AppThemeMode.LIGHT,
             selectedThemeId = BuiltInThemes.DEFAULT_THEME_ID,
+            currencyCode = CurrencyConfig.CODE_INR,
             selectedFontId = BuiltInFonts.DEFAULT_FONT_ID,
             fontScale = 1.0f
         )

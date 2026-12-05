@@ -23,17 +23,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.outlined.Business
-import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Inventory2
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -75,22 +74,21 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.BizQuoteRepository
+import com.example.data.CurrencyConfig
 import com.example.data.QuotaPolicyHelper
 import com.example.data.Quotation
 import com.example.data.UiState
 import com.example.data.UserPreferencesStore
+import com.example.ui.components.QuotaLimitReachedDialog
 import com.example.ui.screens.AuthScreen
-import com.example.ui.screens.BizQuoteSplashScreen
 import com.example.ui.screens.BusinessProfileScreen
 import com.example.ui.screens.CustomersCrudScreen
-import com.example.ui.screens.DataBackupCenterDialog
 import com.example.ui.screens.OnboardingTourOverlay
 import com.example.ui.screens.ProductsCrudScreen
 import com.example.ui.screens.QuotationBuilderScreen
 import com.example.ui.screens.QuotationsDashboardScreen
 import com.example.ui.screens.RazorpayCheckoutUiState
 import com.example.ui.screens.RazorpayPlansAndCheckoutDialog
-import com.example.ui.screens.TermsCrudScreen
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.AppThemeSpec
 import com.example.ui.theme.FontFamilyResolver
@@ -113,11 +111,11 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
+            statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT
             ),
-            navigationBarStyle = SystemBarStyle.light(
+            navigationBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
                 android.graphics.Color.TRANSPARENT
             )
@@ -162,15 +160,13 @@ private enum class BizQuoteTab(
     QUOTATIONS("Quotes", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong, "nav_tab_quotations"),
     CUSTOMERS("Customers", Icons.Filled.People, Icons.Outlined.People, "nav_tab_customers"),
     PRODUCTS("Products", Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_tab_products"),
-    TERMS("Terms", Icons.Filled.Description, Icons.Outlined.Description, "nav_tab_terms"),
-    BUSINESS("Settings", Icons.Filled.Business, Icons.Outlined.Business, "nav_tab_business")
+    BUSINESS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_business")
 }
 
 @Composable
 fun BizQuoteRootApp() {
     val context = LocalContext.current
     val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
-    var showSplash by rememberSaveable { mutableStateOf(true) }
     var loginIdentifier by rememberSaveable { mutableStateOf("") }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
 
@@ -190,9 +186,7 @@ fun BizQuoteRootApp() {
     }
 
     MyApplicationTheme(appearanceState = appearanceState) {
-        if (showSplash) {
-            BizQuoteSplashScreen(onSplashFinished = { showSplash = false })
-        } else if (currentUser == null) {
+        if (currentUser == null) {
             AuthScreen(
                 onAuthSuccess = { enteredId ->
                     loginIdentifier = enteredId
@@ -254,6 +248,8 @@ fun BizQuoteAuthenticatedWorkspace(
     val paymentsState by viewModel.paymentsState.collectAsStateWithLifecycle()
     val cloudBackupsState by viewModel.cloudBackupsState.collectAsStateWithLifecycle()
     val checkoutUiState by viewModel.checkoutUiState.collectAsStateWithLifecycle()
+    val entitlementSummary by viewModel.entitlementSummary.collectAsStateWithLifecycle()
+    val quotaLimitPrompt by viewModel.quotaLimitPrompt.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -263,10 +259,39 @@ fun BizQuoteAuthenticatedWorkspace(
     var editingQuotation by remember { mutableStateOf<Quotation?>(null) }
     var duplicatingQuotation by remember { mutableStateOf<Quotation?>(null) }
     var preselectedCustomerId by remember { mutableStateOf<String?>(null) }
-    var showBackupCenterDialog by remember { mutableStateOf(false) }
+    var requestedSettingsSection by rememberSaveable { mutableStateOf<String?>(null) }
+    var openedSettingsFromHome by rememberSaveable { mutableStateOf(false) }
+    var settingsHubResetCounter by rememberSaveable { mutableStateOf(0) }
     var showRazorpayBillingDialog by remember { mutableStateOf(false) }
-    var showOnboardingTour by remember(currentUserId, appearanceState.onboardingCompleted) {
-        mutableStateOf(!appearanceState.onboardingCompleted)
+    var billingDialogInitialPlan by remember { mutableStateOf(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) }
+    var showOnboardingTour by remember(currentUserId) { mutableStateOf(false) }
+
+    fun selectMainTab(tab: BizQuoteTab) {
+        openedSettingsFromHome = false
+        requestedSettingsSection = null
+        if (tab == BizQuoteTab.BUSINESS) {
+            settingsHubResetCounter += 1
+        }
+        currentTab = tab
+    }
+
+    fun openBillingDialog(initialPlan: String = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) {
+        billingDialogInitialPlan = initialPlan
+        showRazorpayBillingDialog = true
+    }
+
+    fun requestCreateOrDuplicateQuotation(
+        duplicate: Quotation? = null,
+        customerId: String? = null
+    ) {
+        if (!entitlementSummary.canCreateQuotation) {
+            viewModel.showQuotaLimitPrompt(entitlementSummary.limitReachedMessage())
+            return
+        }
+        editingQuotation = null
+        duplicatingQuotation = duplicate
+        preselectedCustomerId = customerId
+        isBuildingQuotation = true
     }
 
     fun closeBuilder() {
@@ -306,6 +331,8 @@ fun BizQuoteAuthenticatedWorkspace(
     }
 
     BackHandler(enabled = !isBuildingQuotation && currentTab != BizQuoteTab.QUOTATIONS) {
+        openedSettingsFromHome = false
+        requestedSettingsSection = null
         currentTab = BizQuoteTab.QUOTATIONS
     }
 
@@ -341,11 +368,8 @@ fun BizQuoteAuthenticatedWorkspace(
         }
     }
 
-    val quotaStatus = remember(quotationsList, currentBusinessProfile) {
-        QuotaPolicyHelper.evaluateQuota(
-            quotations = quotationsList,
-            profile = currentBusinessProfile
-        )
+    val quotaStatus = remember(entitlementSummary) {
+        QuotaPolicyHelper.toQuotaUsageStatus(entitlementSummary)
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -355,6 +379,28 @@ fun BizQuoteAuthenticatedWorkspace(
             contentWindowInsets = WindowInsets.safeDrawing,
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            floatingActionButton = {
+                if (!isWideScreen && !isBuildingQuotation && currentTab == BizQuoteTab.QUOTATIONS) {
+                    ExtendedFloatingActionButton(
+                        onClick = { requestCreateOrDuplicateQuotation() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = "New Quote",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.testTag("make_quotation_fab")
+                    )
+                }
+            },
             bottomBar = {
                 if (!isWideScreen && !isBuildingQuotation) {
                     Column {
@@ -367,13 +413,13 @@ fun BizQuoteAuthenticatedWorkspace(
                                 val selected = currentTab == tab
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { currentTab = tab },
+                                    onClick = { selectMainTab(tab) },
                                     alwaysShowLabel = true,
                                     icon = {
                                         Icon(
                                             imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                             contentDescription = tab.label,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(24.dp)
                                         )
                                     },
                                     label = {
@@ -410,12 +456,7 @@ fun BizQuoteAuthenticatedWorkspace(
                         containerColor = MaterialTheme.colorScheme.surface,
                         header = {
                             FloatingActionButton(
-                                onClick = {
-                                    editingQuotation = null
-                                    duplicatingQuotation = null
-                                    preselectedCustomerId = null
-                                    isBuildingQuotation = true
-                                },
+                                onClick = { requestCreateOrDuplicateQuotation() },
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
@@ -435,7 +476,7 @@ fun BizQuoteAuthenticatedWorkspace(
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = { selectMainTab(tab) },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -481,6 +522,7 @@ fun BizQuoteAuthenticatedWorkspace(
                                 terms = termsList,
                                 businessProfile = currentBusinessProfile,
                                 existingQuotesCount = quotationsList.size,
+                                entitlementSummary = entitlementSummary,
                                 initialQuotation = editingQuotation,
                                 duplicateFromQuotation = duplicatingQuotation,
                                 preselectedCustomerId = preselectedCustomerId,
@@ -505,14 +547,21 @@ fun BizQuoteAuthenticatedWorkspace(
                                         terms = termsList,
                                         businessProfile = currentBusinessProfile,
                                         quotaStatus = quotaStatus,
+                                        entitlementSummary = entitlementSummary,
                                         isBusy = isBusy,
-                                        onOpenPlansAndBilling = { showRazorpayBillingDialog = true },
-                                        onCreateNewQuotation = {
-                                            editingQuotation = null
-                                            duplicatingQuotation = null
-                                            preselectedCustomerId = null
-                                            isBuildingQuotation = true
+                                        showQuickStartChecklist = !appearanceState.onboardingCompleted,
+                                        onDismissQuickStart = {
+                                            onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
                                         },
+                                        onOpenBusinessProfile = {
+                                            if (currentTab != BizQuoteTab.BUSINESS || !openedSettingsFromHome || requestedSettingsSection != "INFO") {
+                                                openedSettingsFromHome = true
+                                                requestedSettingsSection = "INFO"
+                                                currentTab = BizQuoteTab.BUSINESS
+                                            }
+                                        },
+                                        onOpenPlansAndBilling = { openBillingDialog() },
+                                        onCreateNewQuotation = { requestCreateOrDuplicateQuotation() },
                                         onEditQuotation = { quote ->
                                             editingQuotation = quote
                                             duplicatingQuotation = null
@@ -520,10 +569,7 @@ fun BizQuoteAuthenticatedWorkspace(
                                             isBuildingQuotation = true
                                         },
                                         onDuplicateQuotation = { quote ->
-                                            editingQuotation = null
-                                            duplicatingQuotation = quote
-                                            preselectedCustomerId = null
-                                            isBuildingQuotation = true
+                                            requestCreateOrDuplicateQuotation(duplicate = quote)
                                         },
                                         onConvertToInvoice = { quote, invNo, invDate, invTerms, afterConvert ->
                                             viewModel.convertQuotationToInvoice(
@@ -539,7 +585,6 @@ fun BizQuoteAuthenticatedWorkspace(
                                         onDeleteQuotation = { id -> viewModel.deleteQuotation(id) },
                                         onSeedSampleData = { viewModel.seedStarterData() },
                                         onShowMessage = { viewModel.showMessage(it) },
-                                        onOpenBackupCenter = { showBackupCenterDialog = true },
                                         onRetrySync = { viewModel.retryDataSync() }
                                     )
                                 }
@@ -551,12 +596,9 @@ fun BizQuoteAuthenticatedWorkspace(
                                         onSaveCustomer = { viewModel.saveCustomer(it) },
                                         onDeleteCustomer = { viewModel.deleteCustomer(it) },
                                         onSeedSampleData = { viewModel.seedStarterData() },
-                                        onSwitchToProducts = { currentTab = BizQuoteTab.PRODUCTS },
+                                        onSwitchToProducts = { selectMainTab(BizQuoteTab.PRODUCTS) },
                                         onCreateQuoteForCustomer = { customer ->
-                                            editingQuotation = null
-                                            duplicatingQuotation = null
-                                            preselectedCustomerId = customer.id
-                                            isBuildingQuotation = true
+                                            requestCreateOrDuplicateQuotation(customerId = customer.id)
                                         },
                                         onRetrySync = { viewModel.retryDataSync() }
                                     )
@@ -565,22 +607,12 @@ fun BizQuoteAuthenticatedWorkspace(
                                     ProductsCrudScreen(
                                         productsState = productsState,
                                         customersCount = customersList.size,
-                                        currencySymbol = currentBusinessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹",
+                                        currencySymbol = CurrencyConfig.SYMBOL_INR,
                                         isBusy = isBusy,
                                         onSaveProduct = { viewModel.saveProduct(it) },
                                         onDeleteProduct = { viewModel.deleteProduct(it) },
                                         onSeedSampleData = { viewModel.seedStarterData() },
-                                        onSwitchToCustomers = { currentTab = BizQuoteTab.CUSTOMERS },
-                                        onRetrySync = { viewModel.retryDataSync() }
-                                    )
-                                }
-                                BizQuoteTab.TERMS -> {
-                                    TermsCrudScreen(
-                                        termsState = termsState,
-                                        isBusy = isBusy,
-                                        onSaveTerm = { viewModel.saveTerm(it) },
-                                        onDeleteTerm = { viewModel.deleteTerm(it) },
-                                        onSeedSampleData = { viewModel.seedStarterData() },
+                                        onSwitchToCustomers = { selectMainTab(BizQuoteTab.CUSTOMERS) },
                                         onRetrySync = { viewModel.retryDataSync() }
                                     )
                                 }
@@ -592,12 +624,30 @@ fun BizQuoteAuthenticatedWorkspace(
                                         customers = customersList,
                                         products = productsList,
                                         terms = termsList,
+                                        termsState = termsState,
                                         quotations = quotationsList,
                                         payments = paymentsList,
                                         cloudBackups = cloudBackupsList,
+                                        entitlementSummary = entitlementSummary,
                                         isBusy = isBusy,
                                         appearanceState = appearanceState,
-                                        onOpenPlansAndBilling = { showRazorpayBillingDialog = true },
+                                        requestedSection = requestedSettingsSection,
+                                        openedDirectlyFromHome = openedSettingsFromHome,
+                                        hubResetSignal = settingsHubResetCounter,
+                                        onSectionConsumed = { requestedSettingsSection = null },
+                                        onReturnToHome = {
+                                            openedSettingsFromHome = false
+                                            requestedSettingsSection = null
+                                            currentTab = BizQuoteTab.QUOTATIONS
+                                        },
+                                        onSaveTerm = { viewModel.saveTerm(it) },
+                                        onDeleteTerm = { viewModel.deleteTerm(it) },
+                                        onSeedSampleData = { viewModel.seedStarterData() },
+                                        onRetrySync = { viewModel.retryDataSync() },
+                                        onOpenPlansAndBilling = { openBillingDialog() },
+                                        onSelectThemeMode = { mode ->
+                                            onAppearanceStateChanged(prefsStore.setThemeMode(currentUserId, mode))
+                                        },
                                         onSelectTheme = { themeId ->
                                             onAppearanceStateChanged(prefsStore.selectTheme(currentUserId, themeId))
                                         },
@@ -637,9 +687,6 @@ fun BizQuoteAuthenticatedWorkspace(
                                             showOnboardingTour = true
                                         },
                                         onSaveProfile = { viewModel.saveBusinessProfile(it) },
-                                        onChangePassword = { profile, oldPwd, newPwd ->
-                                            viewModel.changePasswordPin(profile, oldPwd, newPwd)
-                                        },
                                         onCreateCloudBackup = { label ->
                                             viewModel.createCloudBackupSnapshot(
                                                 backupLabel = label,
@@ -688,35 +735,21 @@ fun BizQuoteAuthenticatedWorkspace(
         )
     }
 
-    if (showBackupCenterDialog) {
-        DataBackupCenterDialog(
-            userId = currentUserId,
-            businessProfile = currentBusinessProfile,
-            customers = customersList,
-            products = productsList,
-            terms = termsList,
-            quotations = quotationsList,
-            cloudBackups = cloudBackupsList,
-            onCreateCloudBackup = { label ->
-                viewModel.createCloudBackupSnapshot(
-                    backupLabel = label,
-                    businessProfile = currentBusinessProfile,
-                    customers = customersList,
-                    products = productsList,
-                    terms = termsList,
-                    quotations = quotationsList
-                )
+    if (quotaLimitPrompt != null) {
+        QuotaLimitReachedDialog(
+            message = quotaLimitPrompt.orEmpty(),
+            entitlement = entitlementSummary,
+            onUpgradePremium = {
+                viewModel.dismissQuotaLimitPrompt()
+                openBillingDialog(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM)
             },
-            onDeleteCloudBackup = { backupId ->
-                viewModel.deleteCloudBackupSnapshot(backupId)
+            onBuyCredits = {
+                viewModel.dismissQuotaLimitPrompt()
+                openBillingDialog(RazorpayPaymentClient.PLAN_PER_QUOTATION)
             },
-            onRestoreFromJson = { jsonStr ->
-                viewModel.restoreFromJsonString(jsonStr)
-            },
-            onShowMessage = { msg ->
-                viewModel.showMessage(msg)
-            },
-            onDismiss = { showBackupCenterDialog = false }
+            onDismiss = {
+                viewModel.dismissQuotaLimitPrompt()
+            }
         )
     }
 
@@ -725,6 +758,8 @@ fun BizQuoteAuthenticatedWorkspace(
             businessProfile = currentBusinessProfile,
             payments = paymentsList,
             checkoutState = checkoutUiState,
+            entitlementSummary = entitlementSummary,
+            initialPlanType = billingDialogInitialPlan,
             onStartCheckout = { planType, quantity ->
                 viewModel.startRazorpayCheckout(planType = planType, quantity = quantity)
             },

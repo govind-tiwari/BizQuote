@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -55,11 +55,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.BusinessProfile
+import com.example.data.EntitlementSummary
+import com.example.data.QuotaPolicyHelper
 import com.example.data.RazorpayPayment
+import com.example.ui.components.PlanEntitlementOverviewCard
+import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.util.RazorpayCheckoutPayload
 import com.example.util.RazorpayEnvironmentMode
@@ -98,18 +101,19 @@ sealed interface RazorpayCheckoutUiState {
 
 /**
  * Always-accessible Plans & Billing summary card embedded inside Settings -> Plans & Billing.
- * Free quotation & invoice creation stays completely unlocked.
+ * Renders full server-authoritative entitlement breakdown (monthly free quota, purchased credits,
+ * Premium membership status & expiry) plus recent Razorpay payment history.
  */
 @Composable
 fun BillingPlanSummaryCard(
     businessProfile: BusinessProfile?,
     payments: List<RazorpayPayment>,
+    entitlementSummary: EntitlementSummary = QuotaPolicyHelper.computeEntitlementSummary(businessProfile, null),
     onOpenPlansAndBilling: () -> Unit
 ) {
     val semanticColors = LocalSemanticStatusColors.current
-    val isPremiumActive = businessProfile?.isMonthlyPremiumActive() == true
-    val remainingDays = businessProfile?.subscriptionRemainingDays() ?: 0
-    val credits = businessProfile?.paidQuotationCredits ?: 0
+    val isPremiumActive = entitlementSummary.isPremiumActive
+    val remainingDays = entitlementSummary.premiumRemainingDays
     val environmentMode = RazorpayPaymentClient.detectEnvironmentMode(RazorpayPaymentClient.configuredPublicKeyId())
     val modeBadgeLabel = when (environmentMode) {
         RazorpayEnvironmentMode.LIVE -> "LIVE"
@@ -156,18 +160,32 @@ fun BillingPlanSummaryCard(
                     }
                     Spacer(Modifier.width(12.dp))
                     Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = when {
+                                    isPremiumActive -> "Monthly Premium ($remainingDays days left)"
+                                    entitlementSummary.isPremiumExpired -> "Premium Expired"
+                                    entitlementSummary.purchasedCreditsRemaining > 0 ->
+                                        "Free Plan · ${entitlementSummary.purchasedCreditsRemaining} Credit(s)"
+                                    else -> "Free Plan · 10 Quotes / Month"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (isPremiumActive) {
+                                PremiumIdentityBadge(compact = true, testTagValue = "settings_summary_premium_badge")
+                            }
+                        }
                         Text(
                             text = when {
-                                isPremiumActive -> "Monthly Premium ($remainingDays days left)"
-                                credits > 0 -> "Free Plan · $credits Paid Pass(es)"
-                                else -> "Free Unlimited Plan"
+                                isPremiumActive -> "Unlimited quotations + Premium Company Identity active"
+                                entitlementSummary.isPremiumExpired -> "Renew Monthly Premium or buy non-expiring credits"
+                                else -> "10 free quotes/month (IST) · Optional credits & Monthly Premium"
                             },
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Quotations & invoices remain free · Optional upgrades via Razorpay",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -204,6 +222,11 @@ fun BillingPlanSummaryCard(
                 }
             }
 
+            PlanEntitlementOverviewCard(
+                businessName = businessProfile?.businessName.orEmpty(),
+                entitlement = entitlementSummary
+            )
+
             Button(
                 onClick = onOpenPlansAndBilling,
                 shape = RoundedCornerShape(12.dp),
@@ -216,7 +239,11 @@ fun BillingPlanSummaryCard(
                 Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (isPremiumActive) "Manage Plan & Billing" else "Explore Plans & Upgrade",
+                    text = when {
+                        isPremiumActive -> "Extend Premium or Buy Credits"
+                        entitlementSummary.isPremiumExpired -> "Renew Premium or Buy Credits"
+                        else -> "Explore Plans & Upgrade"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -243,6 +270,7 @@ fun RazorpayPlansAndCheckoutDialog(
     businessProfile: BusinessProfile?,
     payments: List<RazorpayPayment>,
     checkoutState: RazorpayCheckoutUiState,
+    entitlementSummary: EntitlementSummary = QuotaPolicyHelper.computeEntitlementSummary(businessProfile, null),
     initialPlanType: String = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM,
     onStartCheckout: (planType: String, quantity: Int) -> Unit,
     onRetryVerification: () -> Unit,
@@ -359,27 +387,11 @@ fun RazorpayPlansAndCheckoutDialog(
                     }
                 }
 
-                // Current Account Status Notice
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = semanticColors.infoContainer,
-                    border = BorderStroke(1.dp, semanticColors.infoBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    val isPremiumActive = businessProfile?.isMonthlyPremiumActive() == true
-                    val remainingDays = businessProfile?.subscriptionRemainingDays() ?: 0
-                    val credits = businessProfile?.paidQuotationCredits ?: 0
-                    Text(
-                        text = when {
-                            isPremiumActive -> "Monthly Premium is active ($remainingDays days remaining). Extending adds 30 more days."
-                            credits > 0 -> "Free quotations are currently unlocked. You also have $credits paid pass credit(s) saved."
-                            else -> "Quotations and invoices are currently free for everyone. Upgrade anytime to support BizQuote or pre-load premium access."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = semanticColors.onInfoContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
+                // Server-Authoritative Entitlement Overview
+                PlanEntitlementOverviewCard(
+                    businessName = businessProfile?.businessName.orEmpty(),
+                    entitlement = entitlementSummary
+                )
 
                 // Plan Selection
                 Text(
@@ -389,11 +401,11 @@ fun RazorpayPlansAndCheckoutDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                // Plan 1: ₹100 / Month Unlimited Premium
+                // Plan 1: ₹100 / 30 Days Monthly Premium (Unlimited + Premium Company Identity)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = if (isMonthlySelected) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        MaterialTheme.colorScheme.primaryContainer
                     } else {
                         MaterialTheme.colorScheme.surface
                     },
@@ -448,7 +460,7 @@ fun RazorpayPlansAndCheckoutDialog(
                                 }
                             }
                             Text(
-                                text = "Unlimited quotations & tax invoices with priority cloud sync.",
+                                text = "Unlimited quotations for 30 days + Premium Company Identity badge across your app. Renewing stacks +30 days.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -463,7 +475,7 @@ fun RazorpayPlansAndCheckoutDialog(
                     }
                 }
 
-                // Plan 2: ₹10 / Quotation Pass
+                // Plan 2: ₹10 / Quotation Non-Expiring Credit Packs (1, 2, 5, 10)
                 val isPerQuoteSelected = selectedPlan == RazorpayPaymentClient.PLAN_PER_QUOTATION
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -505,13 +517,13 @@ fun RazorpayPlansAndCheckoutDialog(
                             Spacer(Modifier.width(8.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Pay-Per-Quotation Pass",
+                                    text = "Quotation Credit Packs",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "₹10 per extra quotation/invoice credit pack.",
+                                    text = "₹10 per quotation credit · Never expire · Used only after your 10 monthly free quotes.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -527,16 +539,18 @@ fun RazorpayPlansAndCheckoutDialog(
 
                         if (isPerQuoteSelected) {
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Passes:",
+                                    text = "Credits:",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                listOf(1, 2, 5).forEach { count ->
+                                QuotaPolicyHelper.CREDIT_PACK_OPTIONS.forEach { count ->
                                     FilterChip(
                                         selected = perQuoteQuantity == count,
                                         enabled = !isInProgress,
@@ -616,7 +630,7 @@ fun RazorpayPlansAndCheckoutDialog(
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = "UPI · Cards · NetBanking · Wallets · Server-verified checkout",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -916,8 +930,8 @@ private fun RazorpayPaymentHistoryRow(payment: RazorpayPayment) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = payment.planTitle.ifBlank {
-                        if (payment.planType == RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) "Monthly Premium"
-                        else "${payment.creditsAdded} Quotation Pass(es)"
+                        if (payment.planType == RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) "Monthly Premium (30 Days)"
+                        else "${payment.creditsAdded} Quotation Credit(s)"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,

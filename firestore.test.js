@@ -209,50 +209,73 @@ test("Customer, Product, and TermCondition CRUD: owner operations succeed (inclu
   );
 });
 
-test("Quotation CRUD: valid quotation, conversion to INVOICED, and 30-day REJECTED status succeed; invalid status fails", async () => {
+test("Quotation rules: direct client creation is denied (backend-only); owner can read, edit, convert to INVOICED, and delete server-created quotations", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 5000);
   const updated = new Date(Date.now() - 1000);
 
-  const quoteRef = aliceDb.collection("users").doc(ALICE_UID).collection("quotations").doc("quote_1");
-  await assertSucceeds(
-    quoteRef.set({
-      userId: ALICE_UID,
-      quoteNumber: "QT-2026-001",
-      customerId: "cust_1",
-      customerName: "Rahul Sharma",
-      customerPhone: "+919876543210",
-      customerEmail: "rahul@horizon.in",
-      customerAddress: "MG Road, Bengaluru",
-      status: "SENT",
-      validUntil: "2026-12-15",
-      items: [
-        {
-          productId: "prod_1",
-          productName: "Cloud ERP Implementation",
-          description: "Full module deployment",
-          unit: "service",
-          quantity: 1,
-          rate: 45000,
-          taxPercent: 18,
-          amount: 53100,
-        },
-      ],
-      selectedTerms: [
-        "50% advance with purchase order, 50% upon delivery.",
-        "Quotation valid for 15 days from issue date.",
-      ],
-      subtotal: 45000,
-      taxAmount: 8100,
-      discountAmount: 0,
-      grandTotal: 53100,
-      notes: "Thank you for your business!",
-      createdAt: created,
-      updatedAt: created,
-    })
-  );
+  const sampleQuote = {
+    userId: ALICE_UID,
+    quoteNumber: "QT-2026-001",
+    customerId: "cust_1",
+    customerName: "Rahul Sharma",
+    customerPhone: "+919876543210",
+    customerEmail: "rahul@horizon.in",
+    customerAddress: "MG Road, Bengaluru",
+    status: "SENT",
+    validUntil: "2026-12-15",
+    items: [
+      {
+        productId: "prod_1",
+        productName: "Cloud ERP Implementation",
+        description: "Full module deployment",
+        unit: "service",
+        quantity: 1,
+        rate: 45000,
+        taxPercent: 18,
+        amount: 53100,
+      },
+    ],
+    selectedTerms: [
+      "50% advance with purchase order, 50% upon delivery.",
+      "Quotation valid for 15 days from issue date.",
+    ],
+    subtotal: 45000,
+    taxAmount: 8100,
+    discountAmount: 0,
+    grandTotal: 53100,
+    notes: "Thank you for your business!",
+    entitlementType: "FREE_MONTHLY",
+    entitlementPeriodId: "2026-12",
+    createdAt: created,
+    updatedAt: created,
+  };
 
-  // Convert quotation to invoice succeeds
+  const quoteRef = aliceDb.collection("users").doc(ALICE_UID).collection("quotations").doc("quote_1");
+
+  // Direct client creation MUST FAIL so clients cannot bypass monthly free quota / credits
+  await assertFails(quoteRef.set(sampleQuote));
+
+  // Backend (Admin SDK) creates the authorized quotation
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("quotations")
+      .doc("quote_1")
+      .set(sampleQuote);
+  });
+
+  // Owner can read and list
+  await assertSucceeds(quoteRef.get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("quotations").get());
+
+  // Cross-user read denied
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("quotations").doc("quote_1").get());
+
+  // Convert quotation to invoice succeeds without consuming new quota
   await assertSucceeds(
     quoteRef.update({
       status: "INVOICED",
@@ -273,6 +296,14 @@ test("Quotation CRUD: valid quotation, conversion to INVOICED, and 30-day REJECT
     })
   );
 
+  // Client cannot tamper with server-stamped entitlement metadata on update
+  await assertFails(
+    quoteRef.update({
+      entitlementType: "PREMIUM_MEMBERSHIP",
+      updatedAt: updated,
+    })
+  );
+
   // Invalid status enum rejected
   await assertFails(
     quoteRef.update({
@@ -280,89 +311,116 @@ test("Quotation CRUD: valid quotation, conversion to INVOICED, and 30-day REJECT
       updatedAt: updated,
     })
   );
+
+  // Owner can delete quotation (Dashboard count drops, while server usage subcollections stay untouched)
+  await assertSucceeds(quoteRef.delete());
 });
 
-test("Razorpay Payments & Subscription Entitlements: owner can read own server-written payments; client writes & entitlement forgery are denied", async () => {
+test("Razorpay Payments & Subscription Entitlements: owner can read own server-written records; client writes, profile deletion & entitlement forgery are denied", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 5000);
   const updated = new Date(Date.now() - 1000);
 
-  // Seed a server-created Razorpay payment record using rules-bypassed admin context
+  // Seed server-written payment, monthly_usage, credit_grants, and usage_history docs
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const adminDb = ctx.firestore();
-    await adminDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("payments")
-      .doc("order_Test001")
-      .set({
-        userId: ALICE_UID,
-        razorpayOrderId: "order_Test001",
-        razorpayPaymentId: "pay_Test001",
-        receipt: "bq_alice_001",
-        planType: "MONTHLY_PREMIUM",
-        planTitle: "Monthly Premium Subscription (₹100 / Month)",
-        quantity: 1,
-        amountPaise: 10000,
-        amountInr: 100,
-        currency: "INR",
-        creditsAdded: 0,
-        mode: "TEST",
-        status: "VERIFIED",
-        providerStatus: "captured",
-        createdAt: created,
-        updatedAt: updated,
-      });
-  });
-
-  // Owner can read and list their own verified payment history
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("order_Test001").get()
-  );
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("payments").get()
-  );
-
-  // Cross-user read fails
-  await assertFails(
-    bobDb.collection("users").doc(ALICE_UID).collection("payments").get()
-  );
-
-  // Client CANNOT directly create, update, or delete Razorpay payment records (server Admin SDK only)
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("order_Forged").set({
+    const userDoc = adminDb.collection("users").doc(ALICE_UID);
+    await userDoc.collection("payments").doc("order_Test001").set({
       userId: ALICE_UID,
-      razorpayOrderId: "order_Forged",
-      razorpayPaymentId: "pay_Forged",
+      razorpayOrderId: "order_Test001",
+      razorpayPaymentId: "pay_Test001",
+      receipt: "bq_alice_001",
       planType: "MONTHLY_PREMIUM",
+      planTitle: "Monthly Premium Subscription (₹100 / Month)",
+      quantity: 1,
       amountPaise: 10000,
       amountInr: 100,
       currency: "INR",
       creditsAdded: 0,
       mode: "TEST",
       status: "VERIFIED",
+      entitlementGrantStatus: "GRANTED",
+      providerStatus: "captured",
       createdAt: created,
-      updatedAt: created,
+      updatedAt: updated,
+    });
+    await userDoc.collection("monthly_usage").doc("2026-12").set({
+      userId: ALICE_UID,
+      periodId: "2026-12",
+      timezone: "Asia/Kolkata",
+      freeAllowance: 10,
+      freeUsed: 10,
+      freeRemaining: 0,
+      totalCreatedInPeriod: 10,
+      createdAt: created,
+      updatedAt: updated,
+    });
+    await userDoc.collection("credit_grants").doc("order_Cred001").set({
+      userId: ALICE_UID,
+      orderId: "order_Cred001",
+      creditsPurchased: 5,
+      creditsConsumed: 1,
+      creditsRemaining: 4,
+      expiresAtMillis: 0,
+      createdAt: created,
+      updatedAt: updated,
+    });
+    await userDoc.collection("usage_history").doc("usage_001").set({
+      userId: ALICE_UID,
+      quotationId: "quote_1",
+      entitlementType: "FREE_MONTHLY",
+      periodId: "2026-12",
+      consumedAtMillis: Date.now(),
+      createdAt: created,
+    });
+  });
+
+  // Owner can read/list own payments, monthly_usage, credit_grants, and usage_history
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("order_Test001").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("payments").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("monthly_usage").doc("2026-12").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("credit_grants").get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("usage_history").get());
+
+  // Cross-user reads fail across all server-managed subcollections
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("payments").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("monthly_usage").doc("2026-12").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("credit_grants").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("usage_history").get());
+
+  // Client CANNOT write, reset, or delete payments, monthly_usage, credit_grants, or usage_history
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("monthly_usage").doc("2026-12").update({
+      freeUsed: 0,
+      freeRemaining: 10,
     })
   );
   await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("order_Test001").update({
-      status: "VERIFIED",
-      updatedAt: updated,
+    aliceDb.collection("users").doc(ALICE_UID).collection("monthly_usage").doc("2026-12").delete()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("credit_grants").doc("order_Forged").set({
+      userId: ALICE_UID,
+      creditsPurchased: 100,
+      creditsRemaining: 100,
     })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("usage_history").doc("usage_001").delete()
   );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("payments").doc("order_Test001").delete()
   );
 
-  // Client CANNOT self-escalate subscriptionPlan or paidQuotationCredits on profile create or update
+  // Client CANNOT self-escalate subscriptionPlan or purchasedCredits on profile create or update
   await assertFails(
     bobDb.collection("users").doc(BOB_UID).set({
       userId: BOB_UID,
       businessName: "Forged Pro Biz",
       subscriptionPlan: "MONTHLY_PREMIUM",
       paidQuotationCredits: 99,
+      purchasedCreditsTotal: 99,
       createdAt: created,
       updatedAt: created,
     })
@@ -373,8 +431,11 @@ test("Razorpay Payments & Subscription Entitlements: owner can read own server-w
       userId: ALICE_UID,
       businessName: "Apex Studio",
       subscriptionPlan: "FREE",
+      subscriptionStartedAtMillis: 0,
       subscriptionExpiresAtMillis: 0,
       paidQuotationCredits: 0,
+      purchasedCreditsTotal: 0,
+      purchasedCreditsConsumed: 0,
       createdAt: created,
       updatedAt: created,
     })
@@ -383,9 +444,12 @@ test("Razorpay Payments & Subscription Entitlements: owner can read own server-w
     aliceDb.collection("users").doc(ALICE_UID).update({
       subscriptionPlan: "MONTHLY_PREMIUM",
       paidQuotationCredits: 10,
+      purchasedCreditsTotal: 10,
       updatedAt: updated,
     })
   );
+  // Client CANNOT delete /users/{uid} to wipe server-managed entitlements
+  await assertFails(aliceDb.collection("users").doc(ALICE_UID).delete());
 
   // Server-only lookup & webhook collections are strictly blocked from clients
   await assertFails(aliceDb.collection("payment_orders").doc("order_Test001").get());
@@ -422,5 +486,75 @@ test("CloudBackupSnapshot CRUD: owner can create, list, and delete full cloud ba
 
   await assertSucceeds(backupRef.delete());
 });
+
+test("Currency standardization rules: INR currency succeeds on profile & products while non-INR and string prices fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const updated = new Date(Date.now() - 1000);
+
+  // Profile with currency: "INR" succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      businessName: "Bharat Precision Works",
+      currency: "INR",
+      currencySymbol: "₹",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Profile update attempting non-INR currency fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      currency: "USD",
+      updatedAt: updated,
+    })
+  );
+
+  // Product with numeric rate + currency: "INR" succeeds
+  const prodRef = aliceDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_inr_1");
+  await assertSucceeds(
+    prodRef.set({
+      userId: ALICE_UID,
+      name: "Steel Flange",
+      unit: "pcs",
+      rate: 249.5,
+      taxPercent: 18,
+      currency: "INR",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Product with non-INR currency fails
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_usd_1").set({
+      userId: ALICE_UID,
+      name: "Foreign Item",
+      unit: "pcs",
+      rate: 10,
+      taxPercent: 0,
+      currency: "USD",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Product with string-encoded rate fails (strictly numeric)
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("products").doc("prod_str_1").set({
+      userId: ALICE_UID,
+      name: "Bad Price Item",
+      unit: "pcs",
+      rate: "249.50",
+      taxPercent: 18,
+      currency: "INR",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});
+
 
 

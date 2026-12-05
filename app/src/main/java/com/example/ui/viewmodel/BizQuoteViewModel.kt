@@ -7,14 +7,18 @@ import com.example.data.BizQuoteRepository
 import com.example.data.BusinessProfile
 import com.example.data.CloudBackupSnapshot
 import com.example.data.Customer
+import com.example.data.EntitlementSummary
+import com.example.data.MonthlyUsageRecord
 import com.example.data.Product
 import com.example.data.Quotation
+import com.example.data.QuotaPolicyHelper
 import com.example.data.RazorpayPayment
 import com.example.data.TermCondition
 import com.example.data.UiState
 import com.example.ui.screens.RazorpayCheckoutUiState
 import com.example.util.AppErrorHandler
 import com.example.util.DataBackupHelper
+import com.example.util.RazorpayApiException
 import com.example.util.RazorpayCheckoutPayload
 import com.example.util.RazorpayOrderResponse
 import com.example.util.RazorpayPaymentClient
@@ -28,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -54,14 +59,48 @@ class BizQuoteViewModel(
     private val _checkoutUiState = MutableStateFlow<RazorpayCheckoutUiState>(RazorpayCheckoutUiState.Idle)
     val checkoutUiState: StateFlow<RazorpayCheckoutUiState> = _checkoutUiState.asStateFlow()
 
+    private val _serverEntitlementState = MutableStateFlow<EntitlementSummary?>(null)
+
+    private val _quotaLimitPrompt = MutableStateFlow<String?>(null)
+    val quotaLimitPrompt: StateFlow<String?> = _quotaLimitPrompt.asStateFlow()
+
     private var pendingVerificationPayload: RazorpayCheckoutPayload? = null
 
     // Incrementing this counter cleanly re-subscribes all live Firestore streams when user taps Retry.
     private val _retryTrigger = MutableStateFlow(0)
 
+    init {
+        refreshEntitlementsFromServer(silent = true)
+    }
+
     fun retryDataSync() {
         _retryTrigger.value += 1
+        refreshEntitlementsFromServer(silent = true)
         _statusMessage.value = "Reconnecting and refreshing your workspace..."
+    }
+
+    fun dismissQuotaLimitPrompt() {
+        _quotaLimitPrompt.value = null
+    }
+
+    fun showQuotaLimitPrompt(message: String = QuotaPolicyHelper.QUOTA_EXCEEDED_MESSAGE) {
+        _quotaLimitPrompt.value = message
+    }
+
+    fun refreshEntitlementsFromServer(silent: Boolean = false) {
+        viewModelScope.launch {
+            val idToken = runCatching { idTokenProvider() }.getOrDefault("")
+            if (idToken.isBlank()) return@launch
+            paymentClient.fetchEntitlements(idToken)
+                .onSuccess { summary ->
+                    _serverEntitlementState.value = summary
+                }
+                .onFailure { err ->
+                    if (!silent) {
+                        Log.w(TAG, "Entitlement refresh failed: ${err.message}")
+                    }
+                }
+        }
     }
 
     val businessProfileState: StateFlow<UiState<BusinessProfile?>> =
@@ -204,6 +243,99 @@ class BizQuoteViewModel(
             initialValue = UiState.Loading
         )
 
+    val monthlyUsageState: StateFlow<MonthlyUsageRecord?> =
+        _retryTrigger.flatMapLatest {
+            repository.observeMonthlyUsage(currentUserId, QuotaPolicyHelper.currentIstPeriodId())
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(null)
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val entitlementSummary: StateFlow<EntitlementSummary> =
+        combine(
+            businessProfileState,
+            monthlyUsageState,
+            _serverEntitlementState
+        ) { profileUiState, monthlyUsage, serverSnapshot ->
+            val nowMillis = System.currentTimeMillis()
+            val profile = (profileUiState as? UiState.Success)?.data
+            val firestoreSummary = QuotaPolicyHelper.computeEntitlementSummary(
+                profile = profile,
+                monthlyUsage = monthlyUsage,
+                nowMillis = nowMillis,
+                isServerSynced = false
+            )
+            if (serverSnapshot == null || serverSnapshot.periodId != firestoreSummary.periodId) {
+                firestoreSummary
+            } else {
+                // Re-evaluate live expiry while merging fresher server/Firestore counters cleanly
+                val mergedExpires = maxOf(firestoreSummary.premiumExpiresAtMillis, serverSnapshot.premiumExpiresAtMillis)
+                val mergedStarted = maxOf(firestoreSummary.premiumStartedAtMillis, serverSnapshot.premiumStartedAtMillis)
+                val isPremiumActive = mergedExpires > nowMillis &&
+                    (firestoreSummary.isPremiumActive || serverSnapshot.isPremiumActive)
+                val isPremiumExpired = !isPremiumActive && mergedExpires > 0L && mergedExpires <= nowMillis
+                val remainingDays = if (isPremiumActive) {
+                    maxOf(
+                        1,
+                        kotlin.math.ceil(
+                            (mergedExpires - nowMillis).coerceAtLeast(0L).toDouble() / Quotation.ONE_DAY_MS.toDouble()
+                        ).toInt()
+                    )
+                } else {
+                    0
+                }
+                val mergedFreeUsed = maxOf(firestoreSummary.monthlyFreeUsed, serverSnapshot.monthlyFreeUsed)
+                val mergedFreeRemaining = (QuotaPolicyHelper.FREE_MONTHLY_LIMIT - mergedFreeUsed).coerceAtLeast(0)
+                val mergedCreditsTotal = maxOf(firestoreSummary.purchasedCreditsTotal, serverSnapshot.purchasedCreditsTotal)
+                val mergedCreditsConsumed = maxOf(firestoreSummary.purchasedCreditsConsumed, serverSnapshot.purchasedCreditsConsumed)
+                val mergedCreditsRemaining = (mergedCreditsTotal - mergedCreditsConsumed).coerceAtLeast(0)
+                val canCreate = isPremiumActive || mergedFreeRemaining > 0 || mergedCreditsRemaining > 0
+
+                EntitlementSummary(
+                    periodId = firestoreSummary.periodId,
+                    periodStartMillis = serverSnapshot.periodStartMillis.takeIf { it > 0L } ?: firestoreSummary.periodStartMillis,
+                    periodEndMillis = serverSnapshot.periodEndMillis.takeIf { it > 0L } ?: firestoreSummary.periodEndMillis,
+                    effectivePlan = when {
+                        isPremiumActive -> RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM
+                        mergedCreditsRemaining > 0 -> "CREDITS"
+                        else -> "FREE"
+                    },
+                    isPremiumActive = isPremiumActive,
+                    isPremiumExpired = isPremiumExpired,
+                    premiumStatus = when {
+                        isPremiumActive -> "ACTIVE"
+                        isPremiumExpired -> "EXPIRED"
+                        else -> "NONE"
+                    },
+                    premiumStartedAtMillis = mergedStarted,
+                    premiumExpiresAtMillis = mergedExpires,
+                    premiumRemainingDays = remainingDays,
+                    monthlyFreeAllowance = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+                    monthlyFreeUsed = mergedFreeUsed,
+                    monthlyFreeRemaining = mergedFreeRemaining,
+                    totalCreatedInPeriod = maxOf(firestoreSummary.totalCreatedInPeriod, serverSnapshot.totalCreatedInPeriod),
+                    purchasedCreditsTotal = mergedCreditsTotal,
+                    purchasedCreditsConsumed = mergedCreditsConsumed,
+                    purchasedCreditsRemaining = mergedCreditsRemaining,
+                    totalAvailableQuotations = if (isPremiumActive) null else (mergedFreeRemaining + mergedCreditsRemaining),
+                    canCreateQuotation = canCreate,
+                    isServerSynced = true
+                )
+            }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = QuotaPolicyHelper.computeEntitlementSummary(profile = null, monthlyUsage = null)
+        )
+
     fun clearStatusMessage() {
         _statusMessage.value = null
     }
@@ -229,29 +361,6 @@ class BizQuoteViewModel(
                 val mapped = AppErrorHandler.mapException(err, "save business profile")
                 _statusMessage.value = mapped.userSummary
                 onError(mapped.userSummary)
-            }
-        }
-    }
-
-    fun changePasswordPin(
-        currentProfile: BusinessProfile?,
-        oldPassword: String,
-        newPassword: String,
-        onSuccess: () -> Unit = {},
-        onError: (String) -> Unit = {}
-    ) {
-        if (_isBusy.value) return
-        viewModelScope.launch {
-            _isBusy.value = true
-            val result = repository.changePasswordPin(currentUserId, currentProfile, oldPassword, newPassword)
-            _isBusy.value = false
-            result.onSuccess {
-                _statusMessage.value = "Account password updated successfully."
-                onSuccess()
-            }.onFailure { err ->
-                val mapped = AppErrorHandler.mapException(err, "update account password")
-                _statusMessage.value = mapped.userSummary
-                onError(mapped.message)
             }
         }
     }
@@ -391,19 +500,53 @@ class BizQuoteViewModel(
         val isEditing = quotation.id.isNotBlank()
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.saveQuotation(currentUserId, quotation)
-            _isBusy.value = false
-            result.onSuccess { savedQuote ->
-                _statusMessage.value = when {
-                    isEditing -> "Quotation ${savedQuote.quoteNumber} updated!"
-                    savedQuote.status == "DRAFT" -> "Draft ${savedQuote.quoteNumber} saved."
-                    else -> "Quotation ${savedQuote.quoteNumber} created!"
+            if (isEditing) {
+                // Editing an existing quotation never consumes monthly free quota or purchased credits
+                val result = repository.saveQuotation(currentUserId, quotation)
+                _isBusy.value = false
+                result.onSuccess { savedQuote ->
+                    _statusMessage.value = "Quotation ${savedQuote.quoteNumber} updated!"
+                    onSaved(savedQuote)
+                }.onFailure { err ->
+                    val mapped = AppErrorHandler.mapException(err, "update quotation")
+                    _statusMessage.value = mapped.userSummary
+                    onError(mapped.userSummary)
                 }
-                onSaved(savedQuote)
-            }.onFailure { err ->
-                val mapped = AppErrorHandler.mapException(err, "save quotation")
-                _statusMessage.value = mapped.userSummary
-                onError(mapped.userSummary)
+            } else {
+                // Creating or duplicating a quotation MUST be authorized atomically on the backend
+                val idToken = runCatching { idTokenProvider() }.getOrDefault("")
+                if (idToken.isBlank()) {
+                    _isBusy.value = false
+                    val msg = "Your sign-in session expired. Please sign in again before creating a quotation."
+                    _statusMessage.value = msg
+                    onError(msg)
+                    return@launch
+                }
+                val result = paymentClient.createAuthorizedQuotation(idToken, quotation)
+                _isBusy.value = false
+                result.onSuccess { response ->
+                    _serverEntitlementState.value = response.entitlement
+                    _statusMessage.value = when {
+                        response.quotation.status == "DRAFT" ->
+                            "Draft ${response.quotation.quoteNumber} saved."
+                        response.entitlementTypeUsed == "PURCHASED_CREDIT" ->
+                            "Quotation ${response.quotation.quoteNumber} created using 1 purchased credit."
+                        else ->
+                            "Quotation ${response.quotation.quoteNumber} created!"
+                    }
+                    onSaved(response.quotation)
+                }.onFailure { err ->
+                    val apiErr = err as? RazorpayApiException
+                    if (apiErr != null && apiErr.errorCode.equals("QUOTA_EXCEEDED", ignoreCase = true)) {
+                        apiErr.entitlement?.let { _serverEntitlementState.value = it }
+                        _quotaLimitPrompt.value = apiErr.message
+                        onError(apiErr.message)
+                    } else {
+                        val msg = apiErr?.message ?: AppErrorHandler.mapException(err, "create quotation").userSummary
+                        _statusMessage.value = msg
+                        onError(msg)
+                    }
+                }
             }
         }
     }
@@ -580,6 +723,7 @@ class BizQuoteViewModel(
                             message = res.message
                         )
                         _statusMessage.value = res.message
+                        refreshEntitlementsFromServer(silent = true)
                     }
                     res.pending -> {
                         _checkoutUiState.value = RazorpayCheckoutUiState.PendingConfirmation(
@@ -614,7 +758,15 @@ class BizQuoteViewModel(
             val result = repository.updateQuotationStatus(currentUserId, quotationId, status)
             _isBusy.value = false
             result.onSuccess {
-                _statusMessage.value = "Status updated to $status."
+                val friendlyStatus = when (status.uppercase()) {
+                    "ACCEPTED" -> "Approved"
+                    "REJECTED", "DECLINED" -> "Declined"
+                    "DRAFT" -> "Draft"
+                    "SENT" -> "Sent"
+                    "INVOICED" -> "Invoiced"
+                    else -> status.lowercase().replaceFirstChar { it.titlecase() }
+                }
+                _statusMessage.value = "Status updated to $friendlyStatus."
             }.onFailure { err ->
                 val mapped = AppErrorHandler.mapException(err, "update quotation status")
                 _statusMessage.value = mapped.userSummary
@@ -717,9 +869,21 @@ class BizQuoteViewModel(
             _isBusy.value = true
             val parsed = DataBackupHelper.parseWorkspaceFromJson(jsonString, currentUserId)
             parsed.onSuccess { bundle ->
-                val restoreRes = repository.restoreWorkspaceBundle(currentUserId, bundle)
+                val idToken = runCatching { idTokenProvider() }.getOrDefault("")
+                val restoreRes = repository.restoreWorkspaceBundle(
+                    userId = currentUserId,
+                    bundle = bundle,
+                    onCreateQuotation = if (idToken.isNotBlank()) {
+                        { quote ->
+                            paymentClient.createAuthorizedQuotation(idToken, quote).map { it.quotation }
+                        }
+                    } else {
+                        null
+                    }
+                )
                 _isBusy.value = false
                 restoreRes.onSuccess { summary ->
+                    refreshEntitlementsFromServer(silent = true)
                     _statusMessage.value = "Backup Restored Successfully! $summary"
                     onSuccess()
                 }.onFailure { err ->

@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.graphics.drawable.ColorDrawable
+import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -21,35 +23,44 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
@@ -70,11 +81,13 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -85,11 +98,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
+import com.example.data.CurrencyConfig
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -102,9 +125,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.BusinessProfile
 import com.example.data.Customer
+import com.example.data.EntitlementSummary
 import com.example.data.Product
 import com.example.data.Quotation
 import com.example.data.QuoteLineItem
+import com.example.data.QuotaPolicyHelper
 import com.example.data.QuotaUsageStatus
 import com.example.data.TermCondition
 import com.example.data.TermStyleHelper
@@ -122,8 +147,11 @@ import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.ui.theme.PureWhite
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.AsyncExportProgressBanner
+import com.example.ui.components.CompanyIdentityAvatar
+import com.example.ui.components.DashboardPlanStatusStrip
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.SkeletonCardList
 import com.example.ui.components.ValidationErrorBanner
 import com.example.util.AppErrorHandler
@@ -147,7 +175,11 @@ fun QuotationsDashboardScreen(
     businessProfile: BusinessProfile?,
     @Suppress("UNUSED_PARAMETER")
     quotaStatus: QuotaUsageStatus,
+    entitlementSummary: EntitlementSummary = QuotaPolicyHelper.computeEntitlementSummary(businessProfile, null),
     isBusy: Boolean = false,
+    showQuickStartChecklist: Boolean = false,
+    onDismissQuickStart: () -> Unit = {},
+    onOpenBusinessProfile: () -> Unit = {},
     onOpenPlansAndBilling: () -> Unit = {},
     onCreateNewQuotation: () -> Unit,
     onEditQuotation: (Quotation) -> Unit = {},
@@ -158,6 +190,7 @@ fun QuotationsDashboardScreen(
     onDeleteQuotation: (String) -> Unit,
     onSeedSampleData: () -> Unit,
     onShowMessage: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER")
     onOpenBackupCenter: () -> Unit = {},
     onRetrySync: () -> Unit = {}
 ) {
@@ -285,7 +318,16 @@ fun QuotationsDashboardScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Artboard 03 Top Header Bar: "Quotations" + Business Name + "+ New Quote"
+        // Calm Dashboard Header: "Quotations" + Business Name + Business Profile quick button
+        val businessName = businessProfile?.businessName?.trim().orEmpty()
+        val hasCustomBusinessName = businessName.isNotBlank() && !businessName.equals("My Business", ignoreCase = true)
+        val businessInitials = remember(businessName, hasCustomBusinessName) {
+            if (!hasCustomBusinessName) ""
+            else businessName.split(Regex("\\s+"))
+                .filter { it.isNotBlank() }
+                .take(2)
+                .joinToString("") { it.first().uppercase() }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -298,100 +340,49 @@ fun QuotationsDashboardScreen(
                 Text(
                     text = "Quotations",
                     style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 18.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Text(
-                    text = businessProfile?.businessName?.ifBlank { "Set up your business profile" }
-                        ?: "Set up your business profile",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    onClick = onOpenPlansAndBilling,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("open_plans_billing_button")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.WorkspacePremium,
-                            contentDescription = "Plans & Billing",
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Plans",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onOpenBackupCenter,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("top_bar_backup_center_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.CloudUpload,
-                            contentDescription = "Local & Cloud Backup",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Exact Artboard 03 "+ New Quote" Primary Button
-                Surface(
-                    onClick = handleStartNewQuotation,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("make_quotation_fab")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = "+ New Quote",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimary
+                    Text(
+                        text = if (hasCustomBusinessName) businessName else "Set up your business profile",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (entitlementSummary.isPremiumActive) {
+                        PremiumIdentityBadge(
+                            label = "PREMIUM",
+                            compact = true,
+                            testTagValue = "dashboard_premium_badge"
                         )
                     }
                 }
             }
+
+            Spacer(Modifier.width(12.dp))
+
+            CompanyIdentityAvatar(
+                initials = businessInitials,
+                isPremiumActive = entitlementSummary.isPremiumActive,
+                onClick = onOpenBusinessProfile
+            )
         }
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
+
+        DashboardPlanStatusStrip(
+            entitlement = entitlementSummary,
+            onOpenPlansAndBilling = onOpenPlansAndBilling,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
 
         AnimatedVisibility(
             visible = exportingPdfLabel != null,
@@ -409,7 +400,12 @@ fun QuotationsDashboardScreen(
         val filteredQuotations = remember(allQuotations, selectedStatusFilter, searchQuery) {
             allQuotations.filter { q ->
                 val effStatus = q.effectiveStatus()
-                (selectedStatusFilter == "ALL" || effStatus == selectedStatusFilter) &&
+                val matchesStatus = when (selectedStatusFilter) {
+                    "ALL" -> true
+                    "APPROVED_OR_INVOICED" -> effStatus == "ACCEPTED" || effStatus == "INVOICED"
+                    else -> effStatus == selectedStatusFilter
+                }
+                matchesStatus &&
                     (searchQuery.isBlank() ||
                         q.quoteNumber.contains(searchQuery, ignoreCase = true) ||
                         q.invoiceNumber.contains(searchQuery, ignoreCase = true) ||
@@ -417,299 +413,237 @@ fun QuotationsDashboardScreen(
             }
         }
 
+        val showDataChrome = quotationsState !is UiState.Success || allQuotations.isNotEmpty()
+        val profileConfigured = hasCustomBusinessName || !businessProfile?.logoBase64.isNullOrBlank()
+        val hasAnyQuotation = allQuotations.isNotEmpty()
+        val hasSharedOrProgressedQuote = allQuotations.any { it.effectiveStatus() != "DRAFT" }
+
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 100.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 108.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Artboard 03 Interactive 2-Column KPI Summary Row (memoized)
-            item(key = "dashboard_kpi_row") {
-                val kpiSummary = remember(allQuotations) {
-                    val totalValue = allQuotations.sumOf { it.grandTotal }
-                    val invoicedCount = allQuotations.count { it.isConvertedToInvoice() }
-                    val approvedOrInvoicedCount = allQuotations.count {
-                        val eff = it.effectiveStatus()
-                        eff == "ACCEPTED" || eff == "INVOICED"
-                    }
-                    val rejectedCount = allQuotations.count { it.effectiveStatus() == "REJECTED" }
-                    val conversionPct = if (allQuotations.isNotEmpty()) {
-                        ((approvedOrInvoicedCount.toDouble() / allQuotations.size.toDouble()) * 100).toInt()
-                    } else {
-                        0
-                    }
-                    listOf(totalValue, invoicedCount, approvedOrInvoicedCount, rejectedCount, conversionPct)
-                }
-                val totalValue = kpiSummary[0] as Double
-                val invoicedCount = kpiSummary[1] as Int
-                val approvedOrInvoicedCount = kpiSummary[2] as Int
-                val rejectedCount = kpiSummary[3] as Int
-                val conversionPct = kpiSummary[4] as Int
-                val currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹"
-                val isApprovedFilterActive = selectedStatusFilter == "ACCEPTED"
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    // KPI Card 1: Total Quoted (tap to view All)
-                    Surface(
-                        onClick = { selectedStatusFilter = "ALL" },
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("kpi_total_quoted_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Total Quoted",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = PdfAndWhatsAppHelper.formatCurrency(totalValue, currencySymbol),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "${allQuotations.size} quotations · $rejectedCount declined",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    // KPI Card 2: Approved & Invoiced (tap to toggle Approved filter)
-                    Surface(
-                        onClick = {
-                            selectedStatusFilter = if (isApprovedFilterActive) "ALL" else "ACCEPTED"
+            if (showQuickStartChecklist && quotationsState is UiState.Success) {
+                item(key = "quick_start_checklist") {
+                    QuickStartChecklistCard(
+                        profileDone = profileConfigured,
+                        firstQuoteDone = hasAnyQuotation,
+                        sharedDone = hasSharedOrProgressedQuote,
+                        onOpenProfile = onOpenBusinessProfile,
+                        onCreateQuote = handleStartNewQuotation,
+                        onPreviewOrCreate = {
+                            val first = allQuotations.firstOrNull()
+                            if (first != null) {
+                                previewAsInvoice = first.isConvertedToInvoice()
+                                previewQuotation = first
+                            } else {
+                                handleStartNewQuotation()
+                            }
                         },
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isApprovedFilterActive) statusColors.successContainer else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = if (isApprovedFilterActive) 1.5.dp else 1.dp,
-                            color = if (isApprovedFilterActive) statusColors.successBorder else MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("kpi_approved_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = if (isApprovedFilterActive) "Approved · Filtered" else "Approved",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = if (isApprovedFilterActive) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "$approvedOrInvoicedCount Quotes",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold
-                                ),
-                                color = statusColors.onSuccessContainer
-                            )
-                            Text(
-                                text = "$conversionPct% conversion · $invoicedCount invoiced",
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                                color = if (isApprovedFilterActive) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+                        onDismiss = onDismissQuickStart
+                    )
                 }
             }
 
-            // Minimalist Local Storage & Cloud Backup Strip (100% Free Mode)
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dashboard_backup_quick_card")
-                ) {
+            if (showDataChrome) {
+                // Interactive 2-Column KPI Summary Row (shown once user has quotations)
+                item(key = "dashboard_kpi_row") {
+                    val kpiSummary = remember(allQuotations) {
+                        val totalValue = allQuotations.sumOf { it.grandTotal }
+                        val invoicedCount = allQuotations.count { it.isConvertedToInvoice() }
+                        val approvedOrInvoicedCount = allQuotations.count {
+                            val eff = it.effectiveStatus()
+                            eff == "ACCEPTED" || eff == "INVOICED"
+                        }
+                        val rejectedCount = allQuotations.count { it.effectiveStatus() == "REJECTED" }
+                        val conversionPct = if (allQuotations.isNotEmpty()) {
+                            ((approvedOrInvoicedCount.toDouble() / allQuotations.size.toDouble()) * 100).toInt()
+                        } else {
+                            0
+                        }
+                        listOf(totalValue, invoicedCount, approvedOrInvoicedCount, rejectedCount, conversionPct)
+                    }
+                    val totalValue = kpiSummary[0] as Double
+                    val invoicedCount = kpiSummary[1] as Int
+                    val approvedOrInvoicedCount = kpiSummary[2] as Int
+                    val rejectedCount = kpiSummary[3] as Int
+                    val conversionPct = kpiSummary[4] as Int
+                    val currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹"
+                    val isApprovedFilterActive = selectedStatusFilter == "APPROVED_OR_INVOICED"
+
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                        // KPI Card 1: Total Quoted (tap to view All)
+                        Surface(
+                            onClick = { selectedStatusFilter = "ALL" },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("kpi_total_quoted_card")
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(36.dp)
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.CloudUpload,
-                                        contentDescription = "Local & Cloud Data Backup",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = "Local & Cloud Backup",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Surface(
-                                        color = statusColors.successContainer,
-                                        shape = RoundedCornerShape(50),
-                                        border = BorderStroke(1.dp, statusColors.successBorder)
-                                    ) {
-                                        Text(
-                                            text = "Free Unlimited",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                                            color = statusColors.onSuccessContainer,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
                                 Text(
-                                    text = "Export or restore all data to device Downloads or Cloud Vault",
+                                    text = "Total Quoted",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = PdfAndWhatsAppHelper.formatCurrency(totalValue, currencySymbol),
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${allQuotations.size} quotations · $rejectedCount declined",
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        Spacer(Modifier.width(8.dp))
+
+                        // KPI Card 2: Approved & Invoiced (tap to toggle matching Approved + Invoiced filter)
                         Surface(
-                            onClick = onOpenBackupCenter,
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primary,
+                            onClick = {
+                                selectedStatusFilter = if (isApprovedFilterActive) "ALL" else "APPROVED_OR_INVOICED"
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isApprovedFilterActive) statusColors.successContainer else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                width = if (isApprovedFilterActive) 1.5.dp else 1.dp,
+                                color = if (isApprovedFilterActive) statusColors.successBorder else MaterialTheme.colorScheme.outline
+                            ),
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("dashboard_open_backup_center_button")
+                                .weight(1f)
+                                .testTag("kpi_approved_card")
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "Backup Data",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                    text = if (isApprovedFilterActive) "Approved & Invoiced · Filtered" else "Approved & Invoiced",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = if (isApprovedFilterActive) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "$approvedOrInvoicedCount Quotes",
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
                                     ),
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    color = statusColors.onSuccessContainer
+                                )
+                                Text(
+                                    text = "$conversionPct% conversion · $invoicedCount invoiced",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = if (isApprovedFilterActive) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
                     }
                 }
-            }
 
-            // Artboard 03 Search Input + Filter Pills
-            item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = "Search quote # or customer...",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = "Search",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("clear_quotations_search_button")
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                // Search Input + Status Filter Pills
+                item(key = "dashboard_search_and_filters") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = "Search quote # or customer...",
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = "Search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("clear_quotations_search_button")
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Clear search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("search_quotations_input")
-                )
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_quotations_input")
+                    )
 
-                Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(10.dp))
 
-                // Artboard 03 Horizontal Status Filter Pills with live counts
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    statusFilters.forEach { (statusKey, statusLabel) ->
-                        val isSelected = selectedStatusFilter == statusKey
-                        val count = statusCounts[statusKey] ?: 0
-                        val pillText = if (allQuotations.isNotEmpty()) "$statusLabel ($count)" else statusLabel
-                        Surface(
-                            onClick = { selectedStatusFilter = statusKey },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                            border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("status_filter_$statusKey")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        statusFilters.forEach { (statusKey, statusLabel) ->
+                            val isSelected = selectedStatusFilter == statusKey
+                            val count = statusCounts[statusKey] ?: 0
+                            val pillText = if (allQuotations.isNotEmpty()) "$statusLabel ($count)" else statusLabel
+                            Surface(
+                                onClick = { selectedStatusFilter = statusKey },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = isSelected
+                                    }
+                                    .testTag("status_filter_$statusKey")
                             ) {
-                                Text(
-                                    text = pillText,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Medium
-                                    ),
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = pillText,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -745,7 +679,9 @@ fun QuotationsDashboardScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("quotations_empty_state_card")
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -753,34 +689,43 @@ fun QuotationsDashboardScreen(
                                         .padding(24.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Icon(
-                                        Icons.Default.ReceiptLong,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                    Spacer(Modifier.height(10.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.size(56.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.Default.ReceiptLong,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(28.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(14.dp))
                                     Text(
                                         text = if (!isTrulyEmpty && hasActiveFilters) {
                                             "No Matching Quotations"
                                         } else {
-                                            "No Quotations Found"
+                                            "Create Your First Quotation"
                                         },
                                         style = MaterialTheme.typography.titleLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        textAlign = TextAlign.Center
                                     )
-                                    Spacer(Modifier.height(4.dp))
+                                    Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = if (!isTrulyEmpty && hasActiveFilters) {
                                             "No quotations match your current search or status filter."
                                         } else {
-                                            "Tap '+ New Quote' to select a customer, add products with quantity & rate, pick T&Cs, and export to PDF or WhatsApp."
+                                            "Pick a customer, add items with automatic GST totals, and share a branded PDF or WhatsApp quote in seconds."
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         textAlign = TextAlign.Center
                                     )
-                                    Spacer(Modifier.height(16.dp))
+                                    Spacer(Modifier.height(18.dp))
                                     if (!isTrulyEmpty && hasActiveFilters) {
                                         Button(
                                             onClick = {
@@ -799,17 +744,11 @@ fun QuotationsDashboardScreen(
                                             Text("Clear Filters")
                                         }
                                     } else {
-                                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            OutlinedButton(
-                                                onClick = onSeedSampleData,
-                                                shape = RoundedCornerShape(12.dp),
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                                modifier = Modifier
-                                                    .heightIn(min = 48.dp)
-                                                    .testTag("seed_sample_data_button")
-                                            ) {
-                                                Text("Load Sample Data", color = MaterialTheme.colorScheme.onSurface)
-                                            }
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
                                             Button(
                                                 onClick = handleStartNewQuotation,
                                                 shape = RoundedCornerShape(12.dp),
@@ -817,9 +756,29 @@ fun QuotationsDashboardScreen(
                                                     containerColor = MaterialTheme.colorScheme.primary,
                                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                                 ),
-                                                modifier = Modifier.heightIn(min = 48.dp)
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("empty_create_quotation_button")
                                             ) {
-                                                Text("+ New Quote")
+                                                Icon(
+                                                    Icons.Default.Add,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Create First Quotation")
+                                            }
+                                            TextButton(
+                                                onClick = onSeedSampleData,
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("seed_sample_data_button")
+                                            ) {
+                                                Text(
+                                                    text = "Try with sample data",
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
                                             }
                                         }
                                     }
@@ -924,7 +883,144 @@ fun QuotationsDashboardScreen(
 }
 
 // ============================================================================
-// ARTBOARD 03 QUOTATION CARD COMPONENT
+// INLINE DISMISSIBLE QUICK START CHECKLIST (REPLACES BLOCKING ONBOARDING MODAL)
+// ============================================================================
+@Composable
+private fun QuickStartChecklistCard(
+    profileDone: Boolean,
+    firstQuoteDone: Boolean,
+    sharedDone: Boolean,
+    onOpenProfile: () -> Unit,
+    onCreateQuote: () -> Unit,
+    onPreviewOrCreate: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val statusColors = LocalSemanticStatusColors.current
+    val completedCount = listOf(profileDone, firstQuoteDone, sharedDone).count { it }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("quick_start_checklist_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Quick Start · $completedCount/3 done",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Complete these steps to send your first branded quotation",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("dismiss_quick_start_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Dismiss quick start checklist",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            QuickStartStepRow(
+                label = "Set up your business name & logo",
+                completed = profileDone,
+                onClick = onOpenProfile,
+                testTagValue = "quick_start_step_profile",
+                successTint = statusColors.onSuccessContainer
+            )
+            QuickStartStepRow(
+                label = "Create your first quotation",
+                completed = firstQuoteDone,
+                onClick = onCreateQuote,
+                testTagValue = "quick_start_step_quote",
+                successTint = statusColors.onSuccessContainer
+            )
+            QuickStartStepRow(
+                label = "Preview & share PDF or WhatsApp",
+                completed = sharedDone,
+                onClick = onPreviewOrCreate,
+                testTagValue = "quick_start_step_share",
+                successTint = statusColors.onSuccessContainer
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickStartStepRow(
+    label: String,
+    completed: Boolean,
+    onClick: () -> Unit,
+    testTagValue: String,
+    successTint: Color
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = Color.Transparent,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag(testTagValue)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = if (completed) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                contentDescription = if (completed) "Completed" else "Pending",
+                tint = if (completed) successTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None
+                ),
+                color = if (completed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+// ============================================================================
+// QUOTATION CARD COMPONENT (DECLUTTERED 4-CONTROL LAYOUT)
 // ============================================================================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -949,6 +1045,7 @@ private fun QuotationListCard(
     val effectiveStatus = quotation.effectiveStatus()
     val isInvoiced = quotation.isConvertedToInvoice()
     val daysLeft = quotation.daysRemainingToInvoice()
+    var overflowMenuExpanded by remember { mutableStateOf(false) }
 
     Surface(
         onClick = onPreview,
@@ -973,7 +1070,7 @@ private fun QuotationListCard(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(end = 10.dp),
+                        .padding(end = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FlowRow(
@@ -1045,140 +1142,116 @@ private fun QuotationListCard(
                     )
                 }
 
-                Text(
-                    text = PdfAndWhatsAppHelper.formatCurrency(quotation.grandTotal, currencySymbol),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = PdfAndWhatsAppHelper.formatCurrency(quotation.grandTotal, currencySymbol),
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
 
-            // Secondary Workflow Row: View | Edit | Copy | Del
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    onClick = onPreview,
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Visibility,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "View",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
+                    Box {
+                        IconButton(
+                            onClick = { overflowMenuExpanded = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("quotation_more_menu_${quotation.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More actions for ${quotation.quoteNumber}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
 
-                Surface(
-                    onClick = onEdit,
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("edit_quotation_button_${quotation.id}")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Edit,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Edit",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onDuplicate,
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("duplicate_quotation_button_${quotation.id}")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.ContentCopy,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = "Copy",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onDelete,
-                    shape = RoundedCornerShape(8.dp),
-                    color = statusColors.dangerContainer,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("delete_quotation_button_${quotation.id}")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = "Del",
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = statusColors.onDangerContainer
-                        )
+                        DropdownMenu(
+                            expanded = overflowMenuExpanded,
+                            onDismissRequest = { overflowMenuExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Edit Quotation") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onEdit()
+                                },
+                                modifier = Modifier.testTag("edit_quotation_button_${quotation.id}")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Duplicate") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onDuplicate()
+                                },
+                                modifier = Modifier.testTag("duplicate_quotation_button_${quotation.id}")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(if (isInvoiced) "View Tax Invoice" else "Convert to Tax Invoice")
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ReceiptLong,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onConvertToInvoice()
+                                },
+                                modifier = Modifier.testTag("convert_to_invoice_${quotation.id}")
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Delete",
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onDelete()
+                                },
+                                modifier = Modifier.testTag("delete_quotation_button_${quotation.id}")
+                            )
+                        }
                     }
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
 
-            // Bottom Action Row matching Artboard 03: Download PDF | WhatsApp | Convert to Invoice
+            // Crisp 2-Button Primary Share Bar: Download PDF | WhatsApp
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
@@ -1191,10 +1264,18 @@ private fun QuotationListCard(
                         .heightIn(min = 48.dp)
                         .testTag("download_pdf_${quotation.id}")
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.Default.PictureAsPdf,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = if (isInvoiced) "Invoice PDF" else "Download PDF",
                             style = MaterialTheme.typography.labelMedium.copy(
@@ -1218,10 +1299,18 @@ private fun QuotationListCard(
                         .heightIn(min = 48.dp)
                         .testTag("send_whatsapp_${quotation.id}")
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            tint = statusColors.onSuccessContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = "WhatsApp",
                             style = MaterialTheme.typography.labelMedium.copy(
@@ -1231,30 +1320,6 @@ private fun QuotationListCard(
                             color = statusColors.onSuccessContainer,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onConvertToInvoice,
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("convert_to_invoice_${quotation.id}")
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = if (isInvoiced) "Invoice" else "→ Invoice",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            maxLines = 1
                         )
                     }
                 }
@@ -1296,26 +1361,23 @@ private fun StatusBadge(
             shape = RoundedCornerShape(50),
             border = BorderStroke(1.dp, stroke),
             modifier = Modifier
-                .heightIn(min = 32.dp)
+                .heightIn(min = 48.dp)
                 .testTag("status_badge_$quotationId")
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Text(
                     text = displayLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    ),
+                    style = MaterialTheme.typography.labelMedium,
                     color = fg
                 )
                 if (isEditable) {
                     Text(
                         text = "▾",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        style = MaterialTheme.typography.labelMedium,
                         color = fg
                     )
                 }
@@ -1790,6 +1852,7 @@ fun QuotationBuilderScreen(
     terms: List<TermCondition>,
     businessProfile: BusinessProfile?,
     existingQuotesCount: Int,
+    entitlementSummary: EntitlementSummary = QuotaPolicyHelper.computeEntitlementSummary(businessProfile, null),
     isBusy: Boolean = false,
     initialQuotation: Quotation? = null,
     duplicateFromQuotation: Quotation? = null,
@@ -1881,8 +1944,10 @@ fun QuotationBuilderScreen(
         }
     }
 
-    // Step 2: Select Product, Qty, Unit & Rate
-    val currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹"
+    // Step 2: Select Product, Qty, Unit & Rate (Standardized INR)
+    val currencySymbol = CurrencyConfig.SYMBOL_INR
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var selectedCatalogProduct by remember { mutableStateOf<Product?>(products.firstOrNull()) }
     var productDropdownExpanded by remember { mutableStateOf(false) }
     var itemQtyText by remember { mutableStateOf("1") }
@@ -1947,11 +2012,15 @@ fun QuotationBuilderScreen(
     var discountText by remember(builderKey) { mutableStateOf(initialDiscountText) }
     var notes by remember(builderKey) { mutableStateOf(initialNotesText) }
 
-    // Real-time financial calculations
-    val subtotal = lineItems.sumOf { it.quantity * it.rate }
-    val taxTotal = lineItems.sumOf { (it.quantity * it.rate) * (it.taxPercent / 100.0) }
-    val discountAmount = (discountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
-    val grandTotal = (subtotal + taxTotal - discountAmount).coerceAtLeast(0.0)
+    // Real-time financial calculations (BigDecimal 2-decimal HALF_UP precision in INR)
+    val computedTotals = CurrencyConfig.computeQuotationTotals(
+        items = lineItems,
+        rawDiscount = (discountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    )
+    val subtotal = computedTotals.subtotal
+    val taxTotal = computedTotals.taxAmount
+    val discountAmount = computedTotals.discountAmount
+    val grandTotal = computedTotals.grandTotal
 
     var createdQuotationForExport by remember { mutableStateOf<Quotation?>(null) }
     var quoteErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -2022,6 +2091,7 @@ fun QuotationBuilderScreen(
             items = lineItems.toList(),
             selectedTerms = selectedTermContents.toList(),
             invoiceTerms = selectedInvoiceTermContents.toList(),
+            currency = CurrencyConfig.CODE_INR,
             subtotal = subtotal,
             taxAmount = taxTotal,
             discountAmount = discountAmount,
@@ -2074,18 +2144,30 @@ fun QuotationBuilderScreen(
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = when {
-                            isEditMode -> "Edit Quotation"
-                            isDuplicateMode -> "Duplicate Quotation"
-                            else -> "New Quotation"
-                        },
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                isEditMode -> "Edit Quotation"
+                                isDuplicateMode -> "Duplicate Quotation"
+                                else -> "New Quotation"
+                            },
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (entitlementSummary.isPremiumActive) {
+                            PremiumIdentityBadge(
+                                label = "PREMIUM",
+                                compact = true,
+                                testTagValue = "builder_premium_badge"
+                            )
+                        }
+                    }
                     Text(
                         text = "$quoteNumber · $todayFormatted",
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
@@ -2696,11 +2778,10 @@ fun QuotationBuilderScreen(
                                         lineItemErrors = errs
                                         if (errs.isNotEmpty()) return@Button
 
-                                        val qty = itemQtyText.trim().toDouble()
-                                        val rate = effectiveRateStr.trim().toDouble()
-                                        val tax = effectiveTaxStr.trim().toDoubleOrNull() ?: 0.0
-                                        val base = qty * rate
-                                        val lineTotal = base + (base * tax / 100.0)
+                                        val qty = CurrencyConfig.roundQuantity(itemQtyText.trim().toDouble())
+                                        val rate = CurrencyConfig.roundAmount(effectiveRateStr.trim().toDouble())
+                                        val tax = CurrencyConfig.roundAmount((effectiveTaxStr.trim().toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0))
+                                        val lineTotal = CurrencyConfig.computeLineAmount(qty, rate, tax)
 
                                         val builtLineItem = QuoteLineItem(
                                             productId = prod.id,
@@ -3251,6 +3332,8 @@ fun QuotationBuilderScreen(
                 val actionsEnabled = !isBusy && exportingBuilderPdfLabel == null
                 Button(
                     onClick = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         val draft = buildQuotationModel("PRIMARY") ?: return@Button
                         builderHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onSaveQuotation(draft) { saved ->
@@ -3289,6 +3372,8 @@ fun QuotationBuilderScreen(
             ) {
                 OutlinedButton(
                     onClick = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         val draft = buildQuotationModel("DRAFT") ?: return@OutlinedButton
                         builderHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSaveQuotation(draft) {
@@ -3315,6 +3400,8 @@ fun QuotationBuilderScreen(
 
                 OutlinedButton(
                     onClick = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         val draft = buildQuotationModel("PRIMARY") ?: return@OutlinedButton
                         onSaveQuotation(draft) { saved ->
                             exportingBuilderPdfLabel = "Generating Quotation PDF..."
@@ -3357,6 +3444,8 @@ fun QuotationBuilderScreen(
 
                 Button(
                     onClick = {
+                        focusManager.clearFocus(force = true)
+                        keyboardController?.hide()
                         val draft = buildQuotationModel("PRIMARY") ?: return@Button
                         onSaveQuotation(draft) { saved ->
                             exportingBuilderPdfLabel = "Preparing WhatsApp PDF..."
@@ -3459,7 +3548,7 @@ fun QuotationBuilderScreen(
                         onShowMessage("PDF saved to ${export.savedToDownloadsPath}")
                         PdfAndWhatsAppHelper.openOrSharePdf(context, export)
                     }.onFailure { err ->
-                        onShowMessage("PDF export failed: ${err.localizedMessage ?: "Unknown error"}")
+                        onShowMessage(AppErrorHandler.mapException(err, "export PDF").userSummary)
                     }
                 }
             },
@@ -3477,7 +3566,7 @@ fun QuotationBuilderScreen(
                     res.onSuccess { export ->
                         PdfAndWhatsAppHelper.sendQuotationToWhatsApp(context, q, businessProfile, export, isInvoice = asInvoice)
                     }.onFailure { err ->
-                        onShowMessage("WhatsApp export failed: ${err.localizedMessage ?: "Unknown error"}")
+                        onShowMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
                     }
                 }
             }
@@ -3551,133 +3640,298 @@ fun QuotationDetailPreviewDialog(
             )
         }
     }
-    val currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹"
-
+    val currencySymbol = CurrencyConfig.SYMBOL_INR
     val statusColors = LocalSemanticStatusColors.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val surfaceIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+
+    LaunchedEffect(Unit) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                window.setDimAmount(0f)
+                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                val controller = WindowCompat.getInsetsController(window, dialogView)
+                controller.isAppearanceLightStatusBars = surfaceIsLight
+                controller.isAppearanceLightNavigationBars = surfaceIsLight
+            }
+        }
+
+        Scaffold(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-        ) {
-            // Artboard 05 Top Bar: "←" + "BQ-2026-003.pdf" + "A4 READY"
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                .testTag("quotation_preview_screen"),
+            containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Surface(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Close Preview",
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "$docNumber.pdf",
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Text(
-                        text = "A4 READY",
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                // Optional Document Mode & Header/Footer Mode Chips
-                if (isConverted || hasHeaderOrFooter) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .statusBarsPadding()
+                            .displayCutoutPadding()
                     ) {
-                        if (isConverted) {
-                            FilterChip(
-                                selected = showAsInvoice,
-                                onClick = { showAsInvoice = true },
-                                label = { Text("Tax Invoice (${quotation.invoiceNumber})", fontSize = 12.sp) }
-                            )
-                            FilterChip(
-                                selected = !showAsInvoice,
-                                onClick = { showAsInvoice = false },
-                                label = { Text("Quotation (${quotation.quoteNumber})", fontSize = 12.sp) }
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        onClick = onDismiss,
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("preview_close_button")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Close Preview",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = "$docNumber.pdf",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (businessProfile?.isMonthlyPremiumActive() == true) {
+                                        PremiumIdentityBadge(
+                                            label = "PREMIUM",
+                                            compact = true,
+                                            testTagValue = "preview_premium_badge"
+                                        )
+                                    }
+                                    Text(
+                                        text = "A4 READY",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            // Optional Document Mode & Header/Footer Mode Chips
+                            if (isConverted || hasHeaderOrFooter) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (isConverted) {
+                                        FilterChip(
+                                            selected = showAsInvoice,
+                                            onClick = { showAsInvoice = true },
+                                            label = { Text("Tax Invoice (${quotation.invoiceNumber})", fontSize = 12.sp) },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        )
+                                        FilterChip(
+                                            selected = !showAsInvoice,
+                                            onClick = { showAsInvoice = false },
+                                            label = { Text("Quotation (${quotation.quoteNumber})", fontSize = 12.sp) },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        )
+                                    }
+                                    if (hasHeaderOrFooter) {
+                                        FilterChip(
+                                            selected = onlyShowHeaderFooter,
+                                            onClick = { onlyShowHeaderFooter = true },
+                                            label = { Text("Only Header & Footer", fontSize = 12.sp) },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("preview_only_header_footer_chip")
+                                        )
+                                        FilterChip(
+                                            selected = !onlyShowHeaderFooter,
+                                            onClick = { onlyShowHeaderFooter = false },
+                                            label = { Text("Show Company Name", fontSize = 12.sp) },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("preview_show_company_name_chip")
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        if (hasHeaderOrFooter) {
-                            FilterChip(
-                                selected = onlyShowHeaderFooter,
-                                onClick = { onlyShowHeaderFooter = true },
-                                label = { Text("Only Header & Footer", fontSize = 12.sp) },
-                                modifier = Modifier.testTag("preview_only_header_footer_chip")
-                            )
-                            FilterChip(
-                                selected = !onlyShowHeaderFooter,
-                                onClick = { onlyShowHeaderFooter = false },
-                                label = { Text("Show Company Name", fontSize = 12.sp) },
-                                modifier = Modifier.testTag("preview_show_company_name_chip")
-                            )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
+                    }
+                }
+            },
+            bottomBar = {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("quotation_preview_bottom_bar")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .imePadding()
+                                .displayCutoutPadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (!isConverted && onConvertToInvoice != null) {
+                                OutlinedButton(
+                                    onClick = { onConvertToInvoice(quotation) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("modal_convert_to_invoice_button")
+                                ) {
+                                    Icon(
+                                        Icons.Default.ReceiptLong,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Convert Quotation to Tax Invoice",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = { onDownloadPdf(quotation, showAsInvoice, onlyShowHeaderFooter) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("modal_download_pdf_button")
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = if (showAsInvoice) "Invoice PDF" else "Download PDF",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { onSendWhatsApp(quotation, showAsInvoice, onlyShowHeaderFooter) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = statusColors.whatsappContainer,
+                                        contentColor = statusColors.onWhatsappContainer
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("modal_send_whatsapp_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "WhatsApp",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
-
-            // Center Mini A4 Quotation Sheet (Exact Artboard 05 Layout)
+        ) { innerPadding ->
+            // Center Mini A4 Quotation Sheet cleanly bounded between TopBar & BottomBar
             Box(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .displayCutoutPadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
+                    .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 24.dp)
+                    .testTag("quotation_preview_scroll_container"),
                 contentAlignment = Alignment.TopCenter
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = PureWhite,
                     border = BorderStroke(1.dp, Ink200),
-                    shadowElevation = 4.dp,
+                    shadowElevation = 3.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 680.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Custom Header Banner Image Strip (Artboard 05 top dark banner or user image)
+                        // Custom Header Banner Image Strip
                         if (headerImg != null) {
                             Image(
                                 bitmap = headerImg,
@@ -3691,9 +3945,9 @@ fun QuotationDetailPreviewDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(40.dp)
+                                    .heightIn(min = 40.dp)
                                     .background(Ink950)
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -3701,16 +3955,21 @@ fun QuotationDetailPreviewDialog(
                                     text = businessProfile?.businessName?.ifBlank { "OFFICIAL COMMERCIAL DOCUMENT" }?.uppercase()
                                         ?: "OFFICIAL COMMERCIAL DOCUMENT",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.sp,
-                                        letterSpacing = 1.5.sp,
+                                        fontSize = 10.sp,
+                                        letterSpacing = 1.2.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = PureWhite
+                                    color = PureWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                                 )
                                 Text(
                                     text = if (showAsInvoice) "TAX INVOICE" else "QUOTATION",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-                                    color = Ink400
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                    color = PureWhite.copy(alpha = 0.75f),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -3722,7 +3981,7 @@ fun QuotationDetailPreviewDialog(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Business Logo & Details + Quotation Number/Date (Hidden if Only Header & Footer mode is active)
+                            // Business Logo & Details + Quotation Number/Date
                             if (!hideCompanyIdentity) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -3730,7 +3989,7 @@ fun QuotationDetailPreviewDialog(
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Row(
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalAlignment = Alignment.Top
                                     ) {
@@ -3739,20 +3998,20 @@ fun QuotationDetailPreviewDialog(
                                                 bitmap = logoImg,
                                                 contentDescription = "Business Logo",
                                                 modifier = Modifier
-                                                    .size(36.dp)
+                                                    .size(38.dp)
                                                     .clip(RoundedCornerShape(8.dp))
                                             )
                                         } else {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = Ink950,
-                                                modifier = Modifier.size(36.dp)
+                                                modifier = Modifier.size(38.dp)
                                             ) {
                                                 Box(contentAlignment = Alignment.Center) {
                                                     Text(
                                                         text = (businessProfile?.businessName?.take(4)?.ifBlank { "BQ" } ?: "BQ").uppercase(),
                                                         style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 9.sp,
+                                                            fontSize = 10.sp,
                                                             fontWeight = FontWeight.Bold
                                                         ),
                                                         color = PureWhite
@@ -3766,7 +4025,7 @@ fun QuotationDetailPreviewDialog(
                                                 text = businessProfile?.businessName?.ifBlank { "My Business" }
                                                     ?: "My Business",
                                                 style = MaterialTheme.typography.titleSmall.copy(
-                                                    fontSize = 12.sp,
+                                                    fontSize = 13.sp,
                                                     fontWeight = FontWeight.Bold
                                                 ),
                                                 color = Ink950
@@ -3779,15 +4038,15 @@ fun QuotationDetailPreviewDialog(
                                             if (contactLine.isNotBlank()) {
                                                 Text(
                                                     text = contactLine,
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                                                    color = Ink500
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                    color = Ink600
                                                 )
                                             }
                                             if (!businessProfile?.taxId.isNullOrBlank()) {
                                                 Text(
                                                     text = "GSTIN: ${businessProfile?.taxId}",
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                                                    color = Ink400
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                    color = Ink500
                                                 )
                                             }
                                         }
@@ -3797,24 +4056,24 @@ fun QuotationDetailPreviewDialog(
                                         Text(
                                             text = if (showAsInvoice) "TAX INVOICE" else "QUOTATION",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 8.sp,
-                                                letterSpacing = 1.sp,
+                                                fontSize = 9.sp,
+                                                letterSpacing = 0.8.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
-                                            color = Ink400
+                                            color = Ink500
                                         )
                                         Text(
                                             text = docNumber,
                                             style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 11.sp,
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             color = Ink950
                                         )
                                         Text(
                                             text = dateStr,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                                            color = Ink400
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                            color = Ink500
                                         )
                                     }
                                 }
@@ -3822,7 +4081,7 @@ fun QuotationDetailPreviewDialog(
                                 HorizontalDivider(color = Ink100, thickness = 1.dp)
                             }
 
-                            // Bill To Box (Exact Artboard 05: bg-ink-50 rounded-lg p-2.5 flex justify-between)
+                            // Bill To Box
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = Ink50,
@@ -3831,24 +4090,24 @@ fun QuotationDetailPreviewDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(10.dp),
+                                        .padding(12.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                         Text(
                                             text = if (showAsInvoice) "INVOICE FOR" else "QUOTATION FOR",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 8.sp,
+                                                fontSize = 9.sp,
                                                 letterSpacing = 0.8.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
-                                            color = Ink400
+                                            color = Ink500
                                         )
                                         Text(
                                             text = quotation.customerName,
                                             style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 11.sp,
+                                                fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
                                             color = Ink950
@@ -3861,25 +4120,25 @@ fun QuotationDetailPreviewDialog(
                                         if (custSub.isNotBlank()) {
                                             Text(
                                                 text = custSub,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                                                color = Ink500
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                color = Ink600
                                             )
                                         }
                                     }
 
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            text = "TOTAL",
+                                            text = "TOTAL (INR)",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 8.sp,
+                                                fontSize = 9.sp,
                                                 letterSpacing = 0.8.sp
                                             ),
-                                            color = Ink400
+                                            color = Ink500
                                         )
                                         Text(
                                             text = PdfAndWhatsAppHelper.formatCurrency(quotation.grandTotal, currencySymbol),
                                             style = MaterialTheme.typography.titleMedium.copy(
-                                                fontSize = 13.sp,
+                                                fontSize = 14.sp,
                                                 fontWeight = FontWeight.Bold
                                             ),
                                             color = Ink950
@@ -3888,7 +4147,7 @@ fun QuotationDetailPreviewDialog(
                                 }
                             }
 
-                            // Items Table (Artboard 05: ITEM | QTY | AMOUNT with border-b border-ink-900)
+                            // Items Table
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(
                                     modifier = Modifier
@@ -3899,31 +4158,31 @@ fun QuotationDetailPreviewDialog(
                                     Text(
                                         text = "ITEM",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Ink400,
-                                        modifier = Modifier.weight(0.55f)
+                                        color = Ink500,
+                                        modifier = Modifier.weight(0.52f)
                                     )
                                     Text(
                                         text = "QTY",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Ink400,
+                                        color = Ink500,
                                         textAlign = TextAlign.End,
-                                        modifier = Modifier.weight(0.2f)
+                                        modifier = Modifier.weight(0.20f)
                                     )
                                     Text(
                                         text = "AMOUNT",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Ink400,
+                                        color = Ink500,
                                         textAlign = TextAlign.End,
-                                        modifier = Modifier.weight(0.25f)
+                                        modifier = Modifier.weight(0.28f)
                                     )
                                 }
                                 HorizontalDivider(color = Ink900, thickness = 1.dp)
@@ -3935,15 +4194,15 @@ fun QuotationDetailPreviewDialog(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 3.dp),
+                                            .padding(vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.weight(0.55f)) {
+                                        Column(modifier = Modifier.weight(0.52f).padding(end = 6.dp)) {
                                             Text(
                                                 text = item.productName,
                                                 style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontSize = 10.sp,
+                                                    fontSize = 11.sp,
                                                     fontWeight = FontWeight.Medium
                                                 ),
                                                 color = Ink900
@@ -3951,94 +4210,95 @@ fun QuotationDetailPreviewDialog(
                                             if (item.description.isNotBlank()) {
                                                 Text(
                                                     text = item.description,
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.5.sp),
-                                                    color = Ink500
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
+                                                    color = Ink600
                                                 )
                                             }
                                             Text(
                                                 text = "${PdfAndWhatsAppHelper.formatCurrency(item.rate, currencySymbol)} / ${item.unit}",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp),
-                                                color = Ink400
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
+                                                color = Ink500
                                             )
                                         }
                                         Text(
                                             text = "${PdfAndWhatsAppHelper.formatNumber(item.quantity)} ${item.unit}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
                                             color = Ink800,
                                             textAlign = TextAlign.End,
-                                            modifier = Modifier.weight(0.2f)
+                                            modifier = Modifier.weight(0.20f)
                                         )
                                         Text(
                                             text = PdfAndWhatsAppHelper.formatCurrency(item.amount, currencySymbol),
                                             style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 10.sp,
+                                                fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
                                             color = Ink950,
                                             textAlign = TextAlign.End,
-                                            modifier = Modifier.weight(0.25f)
+                                            modifier = Modifier.weight(0.28f)
                                         )
                                     }
                                 }
                             }
 
-                            // Totals & Multi-line Notes / Bank Info Block
+                            // Totals & Notes / Bank Info Block
                             HorizontalDivider(color = Ink200, thickness = 1.dp)
-                            Row(
+                            Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.Top
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    if (quotation.notes.isNotBlank()) {
-                                        Text(
-                                            text = "Notes: ${quotation.notes}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.5.sp),
-                                            color = Ink500
-                                        )
-                                    }
-                                    if (!businessProfile?.bankDetails.isNullOrBlank()) {
-                                        Text(
-                                            text = "Bank / Payment: ${businessProfile?.bankDetails}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.5.sp),
-                                            color = Ink500
-                                        )
-                                    }
-                                }
-
-                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
                                     horizontalAlignment = Alignment.End,
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
                                         text = "Subtotal: ${PdfAndWhatsAppHelper.formatCurrency(quotation.subtotal, currencySymbol)}  ·  GST: ${PdfAndWhatsAppHelper.formatCurrency(quotation.taxAmount, currencySymbol)}",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                                        color = Ink500
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                                        color = Ink600,
+                                        textAlign = TextAlign.End
                                     )
                                     if (quotation.discountAmount > 0.0) {
                                         Text(
                                             text = "Discount: -${PdfAndWhatsAppHelper.formatCurrency(quotation.discountAmount, currencySymbol)}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                                            color = Ink500
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+                                            color = Ink600
                                         )
                                     }
                                     Text(
                                         text = "Grand Total: ${PdfAndWhatsAppHelper.formatCurrency(quotation.grandTotal, currencySymbol)}",
                                         style = MaterialTheme.typography.titleSmall.copy(
-                                            fontSize = 12.sp,
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold
                                         ),
                                         color = Ink950
                                     )
                                 }
+
+                                if (quotation.notes.isNotBlank() || !businessProfile?.bankDetails.isNullOrBlank()) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        if (quotation.notes.isNotBlank()) {
+                                            Text(
+                                                text = "Notes: ${quotation.notes}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                color = Ink600
+                                            )
+                                        }
+                                        if (!businessProfile?.bankDetails.isNullOrBlank()) {
+                                            Text(
+                                                text = "Bank / Payment: ${businessProfile?.bankDetails}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                color = Ink600
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
-                            // Terms & Conditions Section (Full-Width FIRST)
+                            // Terms & Conditions Section
                             HorizontalDivider(color = Ink100, thickness = 1.dp)
                             val activeTerms = if (showAsInvoice && quotation.invoiceTerms.isNotEmpty()) {
                                 quotation.invoiceTerms
@@ -4047,12 +4307,12 @@ fun QuotationDetailPreviewDialog(
                             }
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
                                     text = if (showAsInvoice) "INVOICE TERMS & CONDITIONS" else "TERMS & CONDITIONS",
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 8.sp,
+                                        fontSize = 9.5.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
                                     color = Ink800
@@ -4060,15 +4320,15 @@ fun QuotationDetailPreviewDialog(
                                 if (activeTerms.isEmpty()) {
                                     Text(
                                         text = "Standard commercial terms apply.",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
-                                        color = Ink500
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                        color = Ink600
                                     )
                                 } else {
                                     activeTerms.forEachIndexed { idx, rawClause ->
                                         val parsed = TermStyleHelper.parseStyledTerm(rawClause)
                                         Text(
                                             text = "${idx + 1}. ${parsed.text}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
                                             color = resolveTermComposeColor(parsed.fontColor),
                                             fontWeight = resolveTermFontWeight(parsed.fontStyle),
                                             fontStyle = resolveTermFontStyle(parsed.fontStyle),
@@ -4078,7 +4338,7 @@ fun QuotationDetailPreviewDialog(
                                 }
                             }
 
-                            // Salutation & Authorized Signature Section (Placed at the END AFTER Terms & Conditions)
+                            // Salutation & Authorized Signature Section
                             HorizontalDivider(color = Ink100, thickness = 1.dp)
                             Row(
                                 modifier = Modifier
@@ -4098,21 +4358,21 @@ fun QuotationDetailPreviewDialog(
                                         text = businessProfile?.tagline?.takeIf { it.isNotBlank() }
                                             ?: "Thank you for your business!",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 9.sp,
+                                            fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
                                         color = Ink900
                                     )
                                     Text(
                                         text = if (showAsInvoice) "We appreciate your prompt payment." else "We look forward to working with you.",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.5.sp),
-                                        color = Ink500
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
+                                        color = Ink600
                                     )
                                     if (!hideCompanyIdentity) {
                                         Text(
                                             text = "Warm regards, $bizDisplayName",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.5.sp),
-                                            color = Ink500
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
+                                            color = Ink600
                                         )
                                     }
                                 }
@@ -4122,7 +4382,7 @@ fun QuotationDetailPreviewDialog(
                                         Text(
                                             text = "For $bizDisplayName",
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
+                                                fontSize = 10.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
                                             color = Ink900
@@ -4141,7 +4401,7 @@ fun QuotationDetailPreviewDialog(
                                     Text(
                                         text = "Authorized Signatory",
                                         style = MaterialTheme.typography.bodySmall.copy(
-                                            fontSize = 8.sp,
+                                            fontSize = 9.5.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
                                         color = Ink600
@@ -4150,7 +4410,7 @@ fun QuotationDetailPreviewDialog(
                             }
                         }
 
-                        // Custom Footer Banner Image Strip (Exact Artboard 05 bottom strip)
+                        // Custom Footer Banner Image Strip
                         if (footerImg != null) {
                             Image(
                                 bitmap = footerImg,
@@ -4164,98 +4424,30 @@ fun QuotationDetailPreviewDialog(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(32.dp)
+                                    .heightIn(min = 32.dp)
                                     .background(Ink100)
-                                    .padding(horizontal = 16.dp),
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = businessProfile?.tagline?.ifBlank { "Thank you for your business" }
                                         ?: "Thank you for your business",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp),
-                                    color = Ink500
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
+                                    color = Ink600,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
                                 )
                                 Text(
                                     text = businessProfile?.website?.ifBlank { businessProfile.email } ?: "",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 8.sp),
-                                    color = Ink500
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
+                                    color = Ink600,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
-                    }
-                }
-            }
-
-            // Artboard 05 Bottom Action Footer: Download PDF | WhatsApp (+ Convert to Invoice if needed)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (!isConverted && onConvertToInvoice != null) {
-                    OutlinedButton(
-                        onClick = { onConvertToInvoice(quotation) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("modal_convert_to_invoice_button")
-                    ) {
-                        Icon(Icons.Default.ReceiptLong, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurface)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Convert Quotation to Tax Invoice", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Button(
-                        onClick = { onDownloadPdf(quotation, showAsInvoice, onlyShowHeaderFooter) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("modal_download_pdf_button")
-                    ) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (showAsInvoice) "Invoice PDF" else "Download PDF",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp)
-                        )
-                    }
-
-                    Button(
-                        onClick = { onSendWhatsApp(quotation, showAsInvoice, onlyShowHeaderFooter) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = statusColors.whatsappContainer,
-                            contentColor = statusColors.onWhatsappContainer
-                        ),
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("modal_send_whatsapp_button")
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "WhatsApp",
-                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp)
-                        )
                     }
                 }
             }

@@ -416,66 +416,27 @@ class RazorpayPaymentIntegrationRobolectricTest {
     }
 
     // =========================================================================
-    // 3. Always-Accessible Entry Points (Dashboard Header + Settings Tab)
+    // 3. Always-Accessible Entry Point (Settings Hub -> Plans & Billing)
     // =========================================================================
 
     @Test
-    fun `dashboard header Plans button and Settings Plans & Billing sub-tab open billing flow`() {
-        var dashboardClicks = 0
+    fun `settings hub Plans and Billing destination opens billing flow cleanly`() {
         var settingsClicks = 0
-        var showSettings by mutableStateOf(false)
 
         composeRule.setContent {
             MyApplicationTheme {
-                if (!showSettings) {
-                    QuotationsDashboardScreen(
-                        quotationsState = UiState.Success(emptyList()),
-                        terms = emptyList(),
-                        businessProfile = BusinessProfile(businessName = "Apex Studio"),
-                        quotaStatus = QuotaUsageStatus(
-                            dailyQuotationsCount = 0,
-                            monthlyQuotationsCount = 0,
-                            dailyInvoicesCount = 0,
-                            monthlyInvoicesCount = 0,
-                            effectiveDailyUsed = 0,
-                            effectiveMonthlyUsed = 0,
-                            isDailyLimitReached = false,
-                            isMonthlyLimitReached = false,
-                            isMonthlyPremiumActive = false,
-                            premiumRemainingDays = 0,
-                            paidQuotationCredits = 0,
-                            requiresPaymentToCreate = false,
-                            willConsumePaidCredit = false
-                        ),
-                        onOpenPlansAndBilling = { dashboardClicks++ },
-                        onCreateNewQuotation = {},
-                        onConvertToInvoice = { _, _, _, _, _ -> },
-                        onQuickAddTerm = {},
-                        onUpdateStatus = { _, _ -> },
-                        onDeleteQuotation = {},
-                        onSeedSampleData = {},
-                        onShowMessage = {}
-                    )
-                } else {
-                    BusinessProfileScreen(
-                        userId = "uid_billing",
-                        profileState = UiState.Success(BusinessProfile(businessName = "Apex Studio")),
-                        userEmailOrPhone = "owner@apex.in",
-                        onOpenPlansAndBilling = { settingsClicks++ },
-                        onSaveProfile = {},
-                        onSignOut = {}
-                    )
-                }
+                BusinessProfileScreen(
+                    userId = "uid_billing",
+                    profileState = UiState.Success(BusinessProfile(businessName = "Apex Studio")),
+                    userEmailOrPhone = "owner@apex.in",
+                    onOpenPlansAndBilling = { settingsClicks++ },
+                    onSaveProfile = {},
+                    onSignOut = {}
+                )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("open_plans_billing_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        assertEquals(1, dashboardClicks)
-
-        showSettings = true
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_subtab_billing").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("settings_billing_summary_card").assertIsDisplayed()

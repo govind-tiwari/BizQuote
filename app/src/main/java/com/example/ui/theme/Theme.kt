@@ -1,6 +1,7 @@
 package com.example.ui.theme
 
 import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -87,13 +88,20 @@ fun MyApplicationTheme(
     appearanceState: UserAppearanceState? = null,
     content: @Composable () -> Unit
 ) {
+    val systemIsDark = isSystemInDarkTheme()
     val resolvedAppearance = appearanceState ?: if (darkTheme) {
-        UserAppearanceState(selectedThemeId = BuiltInThemes.MidnightDark.id)
+        UserAppearanceState(
+            themeMode = AppThemeMode.DARK,
+            selectedThemeId = BuiltInThemes.MidnightDark.id
+        )
     } else {
-        UserAppearanceState.DEFAULT
+        UserAppearanceState(
+            themeMode = AppThemeMode.LIGHT,
+            selectedThemeId = BuiltInThemes.MinimalistLight.id
+        )
     }
 
-    val activeTheme = resolvedAppearance.activeTheme
+    val activeTheme = resolvedAppearance.resolveTheme(systemIsDark = systemIsDark)
     val colorScheme = remember(activeTheme) { activeTheme.toColorScheme() }
     val semanticColors = if (activeTheme.isDark) DarkSemanticStatusColors else LightSemanticStatusColors
     val resolvedFont = remember(resolvedAppearance.activeFont) {

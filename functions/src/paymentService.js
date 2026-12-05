@@ -456,18 +456,25 @@ function createPaymentService({
       verified: true,
       alreadyProcessed: activation.alreadyProcessed,
       status: "VERIFIED",
+      entitlementGrantStatus: activation.entitlementGrantStatus || "GRANTED",
       orderId: trustedOrder.razorpayOrderId,
       paymentId: cleanPaymentId,
       planType: trustedOrder.planType,
       amountInr: trustedOrder.amountInr,
       creditsAdded: trustedOrder.creditsAdded,
       subscriptionPlan: activation.subscriptionPlan,
+      subscriptionStartedAtMillis: activation.subscriptionStartedAtMillis || 0,
       subscriptionExpiresAtMillis: activation.subscriptionExpiresAtMillis,
       paidQuotationCredits: activation.paidQuotationCredits,
+      purchasedCreditsTotal:
+        activation.purchasedCreditsTotal !== undefined
+          ? activation.purchasedCreditsTotal
+          : activation.paidQuotationCredits,
+      purchasedCreditsConsumed: activation.purchasedCreditsConsumed || 0,
       message:
         trustedOrder.planType === PLAN_MONTHLY_PREMIUM
           ? "Monthly Premium Subscription activated for 30 days."
-          : `+${trustedOrder.creditsAdded} Quotation/Invoice credit(s) added to your account.`,
+          : `+${trustedOrder.creditsAdded} Quotation credit(s) added to your account.`,
     };
   }
 

@@ -3,6 +3,12 @@ package com.example.util
 import android.app.Activity
 import com.example.BuildConfig
 import com.example.data.BusinessProfile
+import com.example.data.CurrencyConfig
+import com.example.data.EntitlementSummary
+import com.example.data.Quotation
+import com.example.data.QuotaPolicyHelper
+import com.example.data.QuoteLineItem
+import com.google.firebase.Timestamp
 import com.razorpay.Checkout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -10,8 +16,10 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.util.Date
 import java.util.concurrent.TimeUnit
 
 data class RazorpayOrderResponse(
@@ -39,21 +47,32 @@ data class RazorpayVerifyResponse(
     val pending: Boolean,
     val alreadyProcessed: Boolean,
     val status: String,
+    val entitlementGrantStatus: String = "",
     val orderId: String,
     val paymentId: String,
     val planType: String,
     val amountInr: Double,
     val creditsAdded: Int,
     val subscriptionPlan: String?,
+    val subscriptionStartedAtMillis: Long? = null,
     val subscriptionExpiresAtMillis: Long?,
     val paidQuotationCredits: Int?,
+    val purchasedCreditsTotal: Int? = null,
+    val purchasedCreditsConsumed: Int? = null,
     val message: String
+)
+
+data class CreateQuotationApiResponse(
+    val quotation: Quotation,
+    val entitlementTypeUsed: String,
+    val entitlement: EntitlementSummary
 )
 
 class RazorpayApiException(
     val httpStatus: Int,
     val errorCode: String,
-    override val message: String
+    override val message: String,
+    val entitlement: EntitlementSummary? = null
 ) : Exception(message)
 
 enum class RazorpayEnvironmentMode {
@@ -63,18 +82,207 @@ enum class RazorpayEnvironmentMode {
 }
 
 /**
- * Native Android Razorpay Standard Checkout client & authenticated Cloud Functions API bridge.
+ * Native Android Razorpay Standard Checkout client & authenticated backend API bridge.
  *
  * Security invariants:
  * - Uses only the public RAZORPAY_KEY_ID and HTTPS PAYMENT_API_BASE_URL on Android.
- * - Always requests server-created orders (`POST /api/create-order`) using Firebase Auth Bearer token.
- * - Always verifies payment signatures & capture status server-side (`POST /api/verify-payment`).
- * - Never independently marks an order or subscription as paid on the device.
+ * - Requests server-created orders (`POST /api/create-order`) using Firebase Auth Bearer token.
+ * - Verifies payment signatures & capture status server-side (`POST /api/verify-payment`).
+ * - Fetches server-authoritative entitlements (`GET /api/entitlements`).
+ * - Creates new/duplicated quotations atomically server-side (`POST /api/quotations`).
  */
 class RazorpayPaymentClient(
     private val httpClient: OkHttpClient = defaultHttpClient(),
     private val baseUrlProvider: () -> String = { configuredApiBaseUrl() }
 ) {
+
+    suspend fun fetchEntitlements(
+        firebaseIdToken: String
+    ): Result<EntitlementSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            if (firebaseIdToken.isBlank()) {
+                throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again to sync your plan.")
+            }
+
+            val request = Request.Builder()
+                .url("$baseUrl/api/entitlements")
+                .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+                .get()
+                .build()
+
+            executeJsonRequest(request) { json ->
+                parseEntitlementJson(json)
+            }
+        }
+    }
+
+    suspend fun createAuthorizedQuotation(
+        firebaseIdToken: String,
+        quotation: Quotation
+    ): Result<CreateQuotationApiResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            if (firebaseIdToken.isBlank()) {
+                throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again before creating a quotation.")
+            }
+
+            val itemsArray = JSONArray()
+            quotation.items.take(50).forEach { item ->
+                val cleanQty = CurrencyConfig.roundQuantity(item.quantity)
+                val cleanRate = CurrencyConfig.roundAmount(item.rate)
+                val cleanTax = CurrencyConfig.roundAmount(item.taxPercent.coerceIn(0.0, 100.0))
+                val cleanAmt = CurrencyConfig.roundAmount(item.amount)
+                itemsArray.put(
+                    JSONObject().apply {
+                        put("productId", item.productId.ifBlank { "custom" })
+                        put("productName", item.productName.take(120))
+                        put("description", item.description.take(400))
+                        put("unit", item.unit.ifBlank { "pcs" }.take(30))
+                        put("quantity", cleanQty)
+                        put("rate", cleanRate)
+                        put("taxPercent", cleanTax)
+                        put("amount", cleanAmt)
+                    }
+                )
+            }
+
+            val termsArray = JSONArray()
+            quotation.selectedTerms.take(30).forEach { term ->
+                if (term.isNotBlank()) termsArray.put(term.trim().take(1000))
+            }
+
+            val invoiceTermsArray = JSONArray()
+            quotation.invoiceTerms.take(30).forEach { term ->
+                if (term.isNotBlank()) invoiceTermsArray.put(term.trim().take(1000))
+            }
+
+            val quoteJson = JSONObject().apply {
+                put("quoteNumber", quotation.quoteNumber.trim().take(50))
+                put("currency", CurrencyConfig.CODE_INR)
+                put("customerId", quotation.customerId.ifBlank { "custom_client" }.take(128))
+                put("customerName", quotation.customerName.trim().take(120))
+                put("customerPhone", quotation.customerPhone.trim().take(40))
+                put("customerEmail", quotation.customerEmail.trim().take(120))
+                put("customerAddress", quotation.customerAddress.trim().take(300))
+                put("status", quotation.status.ifBlank { "SENT" })
+                put("validUntil", quotation.validUntil.trim().take(40))
+                put("items", itemsArray)
+                put("selectedTerms", termsArray)
+                put("invoiceNumber", quotation.invoiceNumber.trim().take(50))
+                put("invoiceDate", quotation.invoiceDate.trim().take(40))
+                put("invoiceTerms", invoiceTermsArray)
+                put("subtotal", CurrencyConfig.roundAmount(quotation.subtotal))
+                put("taxAmount", CurrencyConfig.roundAmount(quotation.taxAmount))
+                put("discountAmount", CurrencyConfig.roundAmount(quotation.discountAmount))
+                put("grandTotal", CurrencyConfig.roundAmount(quotation.grandTotal))
+                put("notes", quotation.notes.trim().take(500))
+            }
+
+            val reqJson = JSONObject().apply {
+                put("quotation", quoteJson)
+            }
+
+            val request = Request.Builder()
+                .url("$baseUrl/api/quotations")
+                .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+                .post(reqJson.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            executeJsonRequest(request) { json ->
+                val savedObj = json.optJSONObject("quotation")
+                    ?: throw RazorpayApiException(502, "INVALID_QUOTATION_RESPONSE", "Server returned an invalid quotation response.")
+                val savedId = savedObj.optString("id").trim()
+                if (savedId.isBlank()) {
+                    throw RazorpayApiException(502, "INVALID_QUOTATION_RESPONSE", "Server quotation response missing document ID.")
+                }
+
+                val parsedItems = mutableListOf<QuoteLineItem>()
+                val savedItemsArr = savedObj.optJSONArray("items")
+                if (savedItemsArr != null) {
+                    for (i in 0 until savedItemsArr.length()) {
+                        val itemObj = savedItemsArr.optJSONObject(i) ?: continue
+                        parsedItems.add(
+                            QuoteLineItem(
+                                productId = itemObj.optString("productId", "custom"),
+                                productName = itemObj.optString("productName"),
+                                description = itemObj.optString("description"),
+                                unit = itemObj.optString("unit", "pcs").ifBlank { "pcs" },
+                                quantity = CurrencyConfig.parseNumericSafely(itemObj.opt("quantity"), 1.0),
+                                rate = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(itemObj.opt("rate"), 0.0)),
+                                taxPercent = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(itemObj.opt("taxPercent"), 0.0)),
+                                amount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(itemObj.opt("amount"), 0.0))
+                            )
+                        )
+                    }
+                }
+
+                val savedTerms = buildList {
+                    val arr = savedObj.optJSONArray("selectedTerms")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                }
+                val savedInvoiceTerms = buildList {
+                    val arr = savedObj.optJSONArray("invoiceTerms")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                }
+
+                val createdMs = savedObj.optLong("createdAtMillis", System.currentTimeMillis())
+                val createdTs = Timestamp(Date(createdMs))
+                val savedQuotation = quotation.copy(
+                    id = savedId,
+                    userId = savedObj.optString("userId", quotation.userId),
+                    quoteNumber = savedObj.optString("quoteNumber", quotation.quoteNumber),
+                    customerId = savedObj.optString("customerId", quotation.customerId),
+                    customerName = savedObj.optString("customerName", quotation.customerName),
+                    customerPhone = savedObj.optString("customerPhone", quotation.customerPhone),
+                    customerEmail = savedObj.optString("customerEmail", quotation.customerEmail),
+                    customerAddress = savedObj.optString("customerAddress", quotation.customerAddress),
+                    status = savedObj.optString("status", quotation.status),
+                    validUntil = savedObj.optString("validUntil", quotation.validUntil),
+                    items = parsedItems.ifEmpty { quotation.items },
+                    selectedTerms = savedTerms.ifEmpty { quotation.selectedTerms },
+                    invoiceNumber = savedObj.optString("invoiceNumber", quotation.invoiceNumber),
+                    invoiceDate = savedObj.optString("invoiceDate", quotation.invoiceDate),
+                    invoiceTerms = savedInvoiceTerms.ifEmpty { quotation.invoiceTerms },
+                    currency = CurrencyConfig.normalizeCode(savedObj.optString("currency", CurrencyConfig.CODE_INR)),
+                    subtotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(savedObj.opt("subtotal"), quotation.subtotal)),
+                    taxAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(savedObj.opt("taxAmount"), quotation.taxAmount)),
+                    discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(savedObj.opt("discountAmount"), quotation.discountAmount)),
+                    grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(savedObj.opt("grandTotal"), quotation.grandTotal)),
+                    notes = savedObj.optString("notes", quotation.notes),
+                    entitlementType = savedObj.optString("entitlementType", json.optString("entitlementTypeUsed")),
+                    entitlementPeriodId = savedObj.optString("entitlementPeriodId"),
+                    createdAt = createdTs,
+                    updatedAt = createdTs
+                )
+
+                val entitlementObj = json.optJSONObject("entitlement")
+                val entitlement = if (entitlementObj != null) {
+                    parseEntitlementJson(entitlementObj)
+                } else {
+                    EntitlementSummary(isServerSynced = true)
+                }
+
+                CreateQuotationApiResponse(
+                    quotation = savedQuotation,
+                    entitlementTypeUsed = json.optString("entitlementTypeUsed"),
+                    entitlement = entitlement
+                )
+            }
+        }
+    }
 
     suspend fun createOrder(
         firebaseIdToken: String,
@@ -169,12 +377,18 @@ class RazorpayPaymentClient(
                     pending = json.optBoolean("pending", false),
                     alreadyProcessed = json.optBoolean("alreadyProcessed", false),
                     status = json.optString("status", "PENDING"),
+                    entitlementGrantStatus = json.optString("entitlementGrantStatus"),
                     orderId = json.optString("orderId", payload.razorpayOrderId),
                     paymentId = json.optString("paymentId", payload.razorpayPaymentId),
                     planType = json.optString("planType"),
                     amountInr = json.optDouble("amountInr", 0.0),
                     creditsAdded = json.optInt("creditsAdded", 0),
                     subscriptionPlan = json.optString("subscriptionPlan").takeIf { it.isNotBlank() },
+                    subscriptionStartedAtMillis = if (json.has("subscriptionStartedAtMillis")) {
+                        json.optLong("subscriptionStartedAtMillis")
+                    } else {
+                        null
+                    },
                     subscriptionExpiresAtMillis = if (json.has("subscriptionExpiresAtMillis")) {
                         json.optLong("subscriptionExpiresAtMillis")
                     } else {
@@ -182,6 +396,16 @@ class RazorpayPaymentClient(
                     },
                     paidQuotationCredits = if (json.has("paidQuotationCredits")) {
                         json.optInt("paidQuotationCredits")
+                    } else {
+                        null
+                    },
+                    purchasedCreditsTotal = if (json.has("purchasedCreditsTotal")) {
+                        json.optInt("purchasedCreditsTotal")
+                    } else {
+                        null
+                    },
+                    purchasedCreditsConsumed = if (json.has("purchasedCreditsConsumed")) {
+                        json.optInt("purchasedCreditsConsumed")
                     } else {
                         null
                     },
@@ -216,24 +440,31 @@ class RazorpayPaymentClient(
             if (!res.isSuccessful) {
                 val errorObj = parsedJson?.optJSONObject("error")
                 val code = errorObj?.optString("code").orEmpty().ifBlank { "HTTP_${res.code}" }
-                val message = errorObj?.optString("message").orEmpty().ifBlank {
-                    when (res.code) {
+                val rawMessage = errorObj?.optString("message").orEmpty()
+                val message = when {
+                    res.code == 404 && (code == "ROUTE_NOT_FOUND" || rawMessage.contains("Unsupported endpoint", ignoreCase = true)) ->
+                        "Backend endpoint ${request.method} ${request.url.encodedPath} is not available on $host (HTTP 404). Redeploy the updated functions/ backend to $host and retry."
+                    rawMessage.isNotBlank() -> rawMessage
+                    else -> when (res.code) {
                         401 -> "Session expired. Please sign in again."
-                        400 -> "Invalid payment request."
-                        404 -> "Payment endpoint not found on $host (HTTP 404). Verify PAYMENT_API_BASE_URL points to your deployed Firebase Cloud Functions paymentApi URL."
-                        406 -> "Payment request rejected by $host (HTTP 406 Not Acceptable). PAYMENT_API_BASE_URL must point directly to your deployed Firebase Cloud Functions paymentApi HTTPS URL (not a website domain)."
-                        503 -> "Payment gateway is not configured on the backend yet."
-                        else -> "Payment server error (HTTP ${res.code}). Please try again."
+                        403 -> QuotaPolicyHelper.QUOTA_EXCEEDED_MESSAGE
+                        400 -> "Invalid request."
+                        404 -> "Backend endpoint not found on $host (HTTP 404). Verify PAYMENT_API_BASE_URL points to your deployed BizQuote backend URL and redeploy functions/."
+                        406 -> "Request rejected by $host (HTTP 406 Not Acceptable). PAYMENT_API_BASE_URL must point directly to your deployed BizQuote backend HTTPS URL."
+                        503 -> "Backend service is not configured yet."
+                        else -> "Server error (HTTP ${res.code}). Please try again."
                     }
                 }
-                throw RazorpayApiException(res.code, code, message)
+                val entitlementObj = errorObj?.optJSONObject("details")?.optJSONObject("entitlement")
+                val parsedEntitlement = entitlementObj?.let { runCatching { parseEntitlementJson(it) }.getOrNull() }
+                throw RazorpayApiException(res.code, code, message, entitlement = parsedEntitlement)
             }
 
             if (parsedJson == null) {
                 val hint = if (contentType.contains("html", ignoreCase = true) || trimmedBody.startsWith("<")) {
-                    "Received HTML instead of JSON from $host. Verify PAYMENT_API_BASE_URL points to your deployed Firebase Cloud Functions paymentApi URL."
+                    "Received HTML instead of JSON from $host. Verify PAYMENT_API_BASE_URL points to your deployed BizQuote backend URL."
                 } else {
-                    "Unexpected non-JSON response from payment server ($host)."
+                    "Unexpected non-JSON response from server ($host)."
                 }
                 throw RazorpayApiException(502, "INVALID_BACKEND_RESPONSE", hint)
             }
@@ -252,6 +483,58 @@ class RazorpayPaymentClient(
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private const val ACCEPT_HEADER = "application/json, */*;q=0.8"
         private const val USER_AGENT_HEADER = "BizQuote-Android/1.0"
+
+        fun parseEntitlementJson(json: JSONObject): EntitlementSummary {
+            val periodObj = json.optJSONObject("period")
+            val premiumObj = json.optJSONObject("premium")
+            val freeObj = json.optJSONObject("monthlyFree")
+            val creditsObj = json.optJSONObject("purchasedCredits")
+
+            val isPremiumActive = premiumObj?.optBoolean("active", false)
+                ?: json.optBoolean("unlimited", false)
+            val premiumStatus = premiumObj?.optString("status", if (isPremiumActive) "ACTIVE" else "NONE")
+                ?: if (isPremiumActive) "ACTIVE" else "NONE"
+            val freeAllowance = freeObj?.optInt("allowance", QuotaPolicyHelper.FREE_MONTHLY_LIMIT)
+                ?: QuotaPolicyHelper.FREE_MONTHLY_LIMIT
+            val freeUsed = freeObj?.optInt("used", 0) ?: 0
+            val freeRemaining = freeObj?.optInt("remaining", (freeAllowance - freeUsed).coerceAtLeast(0))
+                ?: (freeAllowance - freeUsed).coerceAtLeast(0)
+            val creditsRemaining = creditsObj?.optInt("remaining", json.optInt("paidQuotationCredits", 0))
+                ?: json.optInt("paidQuotationCredits", 0)
+            val creditsConsumed = creditsObj?.optInt("consumed", 0) ?: 0
+            val creditsTotal = creditsObj?.optInt("total", creditsRemaining + creditsConsumed)
+                ?: (creditsRemaining + creditsConsumed)
+            val totalAvailable = if (isPremiumActive || json.isNull("totalAvailableQuotations")) {
+                null
+            } else {
+                json.optInt("totalAvailableQuotations", freeRemaining + creditsRemaining)
+            }
+
+            return EntitlementSummary(
+                periodId = periodObj?.optString("periodId").orEmpty().ifBlank { QuotaPolicyHelper.currentIstPeriodId() },
+                periodStartMillis = periodObj?.optLong("periodStartMillis", 0L) ?: 0L,
+                periodEndMillis = periodObj?.optLong("periodEndMillis", 0L) ?: 0L,
+                effectivePlan = json.optString("effectivePlan", if (isPremiumActive) PLAN_MONTHLY_PREMIUM else "FREE"),
+                isPremiumActive = isPremiumActive,
+                isPremiumExpired = premiumStatus.equals("EXPIRED", ignoreCase = true),
+                premiumStatus = premiumStatus,
+                premiumStartedAtMillis = premiumObj?.optLong("startedAtMillis", json.optLong("subscriptionStartedAtMillis", 0L))
+                    ?: json.optLong("subscriptionStartedAtMillis", 0L),
+                premiumExpiresAtMillis = premiumObj?.optLong("expiresAtMillis", json.optLong("subscriptionExpiresAtMillis", 0L))
+                    ?: json.optLong("subscriptionExpiresAtMillis", 0L),
+                premiumRemainingDays = premiumObj?.optInt("remainingDays", 0) ?: 0,
+                monthlyFreeAllowance = freeAllowance,
+                monthlyFreeUsed = freeUsed,
+                monthlyFreeRemaining = freeRemaining,
+                totalCreatedInPeriod = freeObj?.optInt("totalCreatedInPeriod", freeUsed) ?: freeUsed,
+                purchasedCreditsTotal = creditsTotal,
+                purchasedCreditsConsumed = creditsConsumed,
+                purchasedCreditsRemaining = creditsRemaining,
+                totalAvailableQuotations = totalAvailable,
+                canCreateQuotation = json.optBoolean("canCreateQuotation", isPremiumActive || freeRemaining > 0 || creditsRemaining > 0),
+                isServerSynced = true
+            )
+        }
 
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -294,7 +577,7 @@ class RazorpayPaymentClient(
                 throw RazorpayApiException(
                     503,
                     "BACKEND_URL_NOT_CONFIGURED",
-                    "Deploy the Firebase Cloud Functions payment backend and set PAYMENT_API_BASE_URL in the Secrets panel."
+                    "Deploy the BizQuote payment backend and set PAYMENT_API_BASE_URL in the Secrets panel."
                 )
             }
             val isLocalEmulator = trimmed.startsWith("http://10.0.2.2:") ||
@@ -307,10 +590,11 @@ class RazorpayPaymentClient(
                     "PAYMENT_API_BASE_URL must use HTTPS."
                 )
             }
-            // Strip accidental endpoint path suffixes if copied with /api/create-order or /api
             val normalized = listOf(
                 "/api/create-order",
                 "/api/verify-payment",
+                "/api/entitlements",
+                "/api/quotations",
                 "/api/health",
                 "/api"
             ).fold(trimmed) { acc, suffix ->
@@ -325,17 +609,14 @@ class RazorpayPaymentClient(
 
         fun defaultPlanTitle(planType: String, quantity: Int): String {
             return if (planType.equals(PLAN_MONTHLY_PREMIUM, ignoreCase = true)) {
-                "Monthly Premium Subscription (₹100 / Month)"
+                "Monthly Premium Subscription (₹100 / 30 Days)"
             } else {
                 val safeQty = quantity.coerceIn(1, 20)
-                if (safeQty == 1) "Pay-Per-Quotation Pass (₹10 / Quotation)"
-                else "$safeQty Quotation Passes (₹${safeQty * PER_QUOTATION_PRICE_INR})"
+                if (safeQty == 1) "1 Quotation Credit (₹10)"
+                else "$safeQty Quotation Credits (₹${safeQty * PER_QUOTATION_PRICE_INR})"
             }
         }
 
-        /**
-         * Builds trusted Razorpay Android Standard Checkout options JSON using server-generated order details.
-         */
         fun buildCheckoutOptions(
             order: RazorpayOrderResponse,
             businessProfile: BusinessProfile?,
@@ -381,9 +662,6 @@ class RazorpayPaymentClient(
             }
         }
 
-        /**
-         * Launches the official native Razorpay Standard Checkout SDK Activity.
-         */
         fun launchNativeCheckout(
             activity: Activity,
             order: RazorpayOrderResponse,
@@ -406,9 +684,6 @@ class RazorpayPaymentClient(
             }
         }
 
-        /**
-         * Maps Razorpay SDK `onPaymentError(code, response)` into (wasUserCancelled, userMessage).
-         */
         fun mapRazorpaySdkError(code: Int, rawResponse: String?): Pair<Boolean, String> {
             val parsedDescription = runCatching {
                 if (!rawResponse.isNullOrBlank() && rawResponse.trim().startsWith("{")) {

@@ -3,6 +3,7 @@ package com.example
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.UserPreferencesStore
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeSpec
 import com.example.ui.theme.BuiltInFonts
 import com.example.ui.theme.BuiltInThemes
@@ -13,6 +14,7 @@ import com.example.ui.theme.FontOption
 import com.example.ui.theme.InterFontFamily
 import com.example.ui.theme.LightSemanticStatusColors
 import com.example.ui.theme.UserAppearanceState
+import com.example.ui.theme.buildBizQuoteTypography
 import com.example.ui.theme.parseHexColorOrDefault
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -288,5 +290,61 @@ class UserPreferencesAndAppearanceTest {
         assertEquals(1, stateA.customThemes.size)
         assertEquals(1, stateA.customFonts.size)
         assertNotNull(stateA.customFonts.first().filePath)
+    }
+
+    @Test
+    fun `all built-in themes provide WCAG AA contrast on primaryContainer for text and muted text`() {
+        BuiltInThemes.ALL.forEach { theme ->
+            val scheme = theme.toColorScheme()
+            val onContainerRatio = ContrastUtils.calculateContrastRatio(
+                scheme.onPrimaryContainer,
+                scheme.primaryContainer
+            )
+            val onSurfaceOverContainerRatio = ContrastUtils.calculateContrastRatio(
+                scheme.onSurface,
+                scheme.primaryContainer
+            )
+            val mutedOverContainerRatio = ContrastUtils.calculateContrastRatio(
+                scheme.onSurfaceVariant,
+                scheme.primaryContainer
+            )
+            assertTrue(
+                "Theme ${theme.name} onPrimaryContainer on primaryContainer should be >= 4.5 (was $onContainerRatio)",
+                onContainerRatio >= 4.5
+            )
+            assertTrue(
+                "Theme ${theme.name} onSurface on primaryContainer should be >= 4.5 (was $onSurfaceOverContainerRatio)",
+                onSurfaceOverContainerRatio >= 4.5
+            )
+            assertTrue(
+                "Theme ${theme.name} onSurfaceVariant on primaryContainer should be >= 4.5 (was $mutedOverContainerRatio)",
+                mutedOverContainerRatio >= 4.5
+            )
+        }
+    }
+
+    @Test
+    fun `theme mode persists and resolves automatically with system dark mode`() {
+        val uid = "user_theme_mode_system"
+        val systemState = store.setThemeMode(uid, AppThemeMode.SYSTEM)
+        assertEquals(AppThemeMode.SYSTEM, systemState.themeMode)
+        assertFalse(systemState.resolveTheme(systemIsDark = false).isDark)
+        assertTrue(systemState.resolveTheme(systemIsDark = true).isDark)
+
+        val reloaded = UserPreferencesStore(context).loadState(uid)
+        assertEquals(AppThemeMode.SYSTEM, reloaded.themeMode)
+        assertTrue(reloaded.resolveTheme(systemIsDark = true).isDark)
+
+        val lockedLight = store.setThemeMode(uid, AppThemeMode.LIGHT)
+        assertFalse(lockedLight.resolveTheme(systemIsDark = true).isDark)
+
+        val lockedDark = store.setThemeMode(uid, AppThemeMode.DARK)
+        assertTrue(lockedDark.resolveTheme(systemIsDark = false).isDark)
+    }
+
+    @Test
+    fun `labelSmall uses primary UI font family instead of monospace`() {
+        val typo = buildBizQuoteTypography(primaryFont = InterFontFamily)
+        assertEquals(InterFontFamily, typo.labelSmall.fontFamily)
     }
 }

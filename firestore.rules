@@ -41,6 +41,7 @@ service cloud.firestore {
              (!('website' in data) || (data.website is string && data.website.size() <= 120)) &&
              (!('bankDetails' in data) || (data.bankDetails is string && data.bankDetails.size() <= 400)) &&
              (!('quotePrefix' in data) || (data.quotePrefix is string && data.quotePrefix.size() <= 20)) &&
+             (!('currency' in data) || (data.currency is string && data.currency == 'INR')) &&
              (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 10)) &&
              (!('passwordPin' in data) || (data.passwordPin is string && data.passwordPin.size() <= 120)) &&
              (!('logoBase64' in data) || (data.logoBase64 is string && data.logoBase64.size() <= 120000)) &&
@@ -49,8 +50,12 @@ service cloud.firestore {
              (!('footerBase64' in data) || (data.footerBase64 is string && data.footerBase64.size() <= 120000)) &&
              (!('onlyShowHeaderFooter' in data) || data.onlyShowHeaderFooter is bool) &&
              (!('subscriptionPlan' in data) || (data.subscriptionPlan is string && data.subscriptionPlan in ['FREE', 'MONTHLY_PREMIUM', 'PER_QUOTATION'])) &&
+             (!('subscriptionStartedAtMillis' in data) || (data.subscriptionStartedAtMillis is number && data.subscriptionStartedAtMillis >= 0)) &&
              (!('subscriptionExpiresAtMillis' in data) || (data.subscriptionExpiresAtMillis is number && data.subscriptionExpiresAtMillis >= 0)) &&
              (!('paidQuotationCredits' in data) || (data.paidQuotationCredits is number && data.paidQuotationCredits >= 0)) &&
+             (!('purchasedCreditsTotal' in data) || (data.purchasedCreditsTotal is number && data.purchasedCreditsTotal >= 0)) &&
+             (!('purchasedCreditsConsumed' in data) || (data.purchasedCreditsConsumed is number && data.purchasedCreditsConsumed >= 0)) &&
+             (!('entitlementUpdatedAtMillis' in data) || (data.entitlementUpdatedAtMillis is number && data.entitlementUpdatedAtMillis >= 0)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -76,6 +81,7 @@ service cloud.firestore {
              data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
              data.rate is number && data.rate >= 0 &&
              data.taxPercent is number && data.taxPercent >= 0 && data.taxPercent <= 100 &&
+             (!('currency' in data) || (data.currency is string && data.currency == 'INR')) &&
              (!('sku' in data) || (data.sku is string && data.sku.size() <= 60)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -110,16 +116,19 @@ service cloud.firestore {
              (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 50)) &&
              (!('invoiceDate' in data) || (data.invoiceDate is string && data.invoiceDate.size() <= 40)) &&
              (!('invoiceTerms' in data) || (data.invoiceTerms is list && data.invoiceTerms.size() <= 30 && (data.invoiceTerms.size() == 0 || data.invoiceTerms[0] is string))) &&
+             (!('currency' in data) || (data.currency is string && data.currency == 'INR')) &&
              data.subtotal is number && data.subtotal >= 0 &&
              data.taxAmount is number && data.taxAmount >= 0 &&
              data.discountAmount is number && data.discountAmount >= 0 &&
              data.grandTotal is number && data.grandTotal >= 0 &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('entitlementType' in data) || (data.entitlementType is string && data.entitlementType in ['FREE_MONTHLY', 'PURCHASED_CREDIT', 'PREMIUM_MEMBERSHIP'])) &&
+             (!('entitlementPeriodId' in data) || (data.entitlementPeriodId is string && data.entitlementPeriodId.size() <= 16)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // 6. Server-only Razorpay payment records (written exclusively via Firebase Admin SDK)
+    // 6. Server-only payment & entitlement records (written exclusively via Firebase Admin SDK)
 
     // 7. CloudBackupSnapshot Validation Blueprint
     function isValidCloudBackup(data) {
@@ -144,14 +153,20 @@ service cloud.firestore {
                        incoming().keys().hasAll(['userId', 'businessName', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly([
                          'userId', 'businessName', 'tagline', 'email', 'phone', 'address',
-                         'taxId', 'website', 'bankDetails', 'quotePrefix', 'currencySymbol', 'passwordPin',
+                         'taxId', 'website', 'bankDetails', 'quotePrefix', 'currency', 'currencySymbol', 'passwordPin',
                          'logoBase64', 'signatureBase64', 'headerBase64', 'footerBase64', 'onlyShowHeaderFooter',
-                         'subscriptionPlan', 'subscriptionExpiresAtMillis', 'paidQuotationCredits',
+                         'subscriptionPlan', 'subscriptionStartedAtMillis', 'subscriptionExpiresAtMillis',
+                         'paidQuotationCredits', 'purchasedCreditsTotal', 'purchasedCreditsConsumed',
+                         'entitlementUpdatedAtMillis',
                          'createdAt', 'updatedAt'
                        ]) &&
                        (!('subscriptionPlan' in incoming()) || incoming().subscriptionPlan == 'FREE') &&
+                       (!('subscriptionStartedAtMillis' in incoming()) || incoming().subscriptionStartedAtMillis == 0) &&
                        (!('subscriptionExpiresAtMillis' in incoming()) || incoming().subscriptionExpiresAtMillis == 0) &&
                        (!('paidQuotationCredits' in incoming()) || incoming().paidQuotationCredits == 0) &&
+                       (!('purchasedCreditsTotal' in incoming()) || incoming().purchasedCreditsTotal == 0) &&
+                       (!('purchasedCreditsConsumed' in incoming()) || incoming().purchasedCreditsConsumed == 0) &&
+                       (!('entitlementUpdatedAtMillis' in incoming()) || incoming().entitlementUpdatedAtMillis == 0) &&
                        isValidBusinessProfile(incoming());
 
       allow update: if isOwner(userId) &&
@@ -161,12 +176,13 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'businessName', 'tagline', 'email', 'phone', 'address',
-                         'taxId', 'website', 'bankDetails', 'quotePrefix', 'currencySymbol', 'passwordPin',
+                         'taxId', 'website', 'bankDetails', 'quotePrefix', 'currency', 'currencySymbol', 'passwordPin',
                          'logoBase64', 'signatureBase64', 'headerBase64', 'footerBase64', 'onlyShowHeaderFooter',
                          'updatedAt'
                        ]);
 
-      allow delete: if isOwner(userId) && isValidId(userId);
+      // Prevent clients from deleting their user profile to wipe server-managed entitlements/credits
+      allow delete: if false;
 
       // Customers Subcollection
       match /customers/{customerId} {
@@ -203,7 +219,7 @@ service cloud.firestore {
                          isValidId(productId) &&
                          incoming().keys().hasAll(['userId', 'name', 'unit', 'rate', 'taxPercent', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly([
-                           'userId', 'name', 'description', 'unit', 'rate', 'taxPercent', 'sku',
+                           'userId', 'name', 'description', 'unit', 'rate', 'taxPercent', 'currency', 'sku',
                            'createdAt', 'updatedAt'
                          ]) &&
                          isValidProduct(incoming());
@@ -214,7 +230,7 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'name', 'description', 'unit', 'rate', 'taxPercent', 'sku', 'updatedAt'
+                           'name', 'description', 'unit', 'rate', 'taxPercent', 'currency', 'sku', 'updatedAt'
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(productId);
@@ -246,25 +262,13 @@ service cloud.firestore {
       }
 
       // Quotations Subcollection
+      // Creation is strictly backend-only (POST /api/quotations) so quota/credit/premium entitlements cannot be bypassed.
+      // Editing, invoice conversion, and deletion remain owner-controlled; deleting never alters server usage/credit counters.
       match /quotations/{quotationId} {
         allow get: if isOwner(userId) && isValidId(quotationId);
         allow list: if isOwner(userId);
 
-        allow create: if isOwner(userId) &&
-                         isValidId(quotationId) &&
-                         incoming().keys().hasAll([
-                           'userId', 'quoteNumber', 'customerId', 'customerName', 'status',
-                           'items', 'selectedTerms', 'subtotal', 'taxAmount', 'discountAmount',
-                           'grandTotal', 'createdAt', 'updatedAt'
-                         ]) &&
-                         incoming().keys().hasOnly([
-                           'userId', 'quoteNumber', 'customerId', 'customerName', 'customerPhone',
-                           'customerEmail', 'customerAddress', 'status', 'validUntil',
-                           'items', 'selectedTerms', 'invoiceNumber', 'invoiceDate', 'invoiceTerms',
-                           'subtotal', 'taxAmount', 'discountAmount',
-                           'grandTotal', 'notes', 'createdAt', 'updatedAt'
-                         ]) &&
-                         isValidQuotation(incoming());
+        allow create: if false;
 
         allow update: if isOwner(userId) &&
                          isValidId(quotationId) &&
@@ -275,16 +279,37 @@ service cloud.firestore {
                            'quoteNumber', 'customerId', 'customerName', 'customerPhone',
                            'customerEmail', 'customerAddress', 'status', 'validUntil',
                            'items', 'selectedTerms', 'invoiceNumber', 'invoiceDate', 'invoiceTerms',
-                           'subtotal', 'taxAmount', 'discountAmount',
+                           'currency', 'subtotal', 'taxAmount', 'discountAmount',
                            'grandTotal', 'notes', 'updatedAt'
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(quotationId);
       }
 
-      // Razorpay Payments Subcollection (read-only for owner; written exclusively by Cloud Functions Admin SDK)
+      // Razorpay Payments Subcollection (read-only for owner; written exclusively by backend Admin SDK)
       match /payments/{paymentId} {
         allow get: if isOwner(userId) && isValidId(paymentId);
+        allow list: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      // Monthly Usage Counter Subcollection (IST calendar month YYYY-MM; server-managed, read-only for owner)
+      match /monthly_usage/{periodId} {
+        allow get: if isOwner(userId) && isValidId(periodId);
+        allow list: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      // Purchased Credit Grants Ledger (non-expiring credit packs per verified Razorpay order; server-managed)
+      match /credit_grants/{grantId} {
+        allow get: if isOwner(userId) && isValidId(grantId);
+        allow list: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      // Immutable Quotation Entitlement Usage History (server-managed, read-only for owner)
+      match /usage_history/{usageId} {
+        allow get: if isOwner(userId) && isValidId(usageId);
         allow list: if isOwner(userId);
         allow create, update, delete: if false;
       }

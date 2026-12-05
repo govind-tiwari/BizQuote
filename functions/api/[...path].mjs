@@ -3,10 +3,12 @@ import { getFirestore } from "firebase-admin/firestore";
 
 import httpRouterModule from "../src/httpRouter.js";
 import paymentServiceModule from "../src/paymentService.js";
+import entitlementServiceModule from "../src/entitlementService.js";
 import firestoreStoreModule from "../src/firestoreStore.js";
 
 const { createHttpHandler } = httpRouterModule;
 const { createPaymentService } = paymentServiceModule;
+const { createEntitlementService } = entitlementServiceModule;
 const { createFirestorePaymentStore } = firestoreStoreModule;
 
 export const DEFAULT_DATABASE_ID =
@@ -135,12 +137,31 @@ function normalizeResponse(res) {
   };
 }
 
-function extractPathname(urlValue) {
+export function extractPathname(reqOrUrl) {
+  const isReqObj = reqOrUrl && typeof reqOrUrl === "object";
+  const urlValue = isReqObj ? reqOrUrl.url : reqOrUrl;
+  let pathname = "/";
   try {
-    return new URL(String(urlValue || "/"), "https://localhost").pathname;
+    pathname = new URL(String(urlValue || "/"), "https://localhost").pathname;
   } catch (_) {
-    return String(urlValue || "/").split("?")[0] || "/";
+    pathname = String(urlValue || "/").split("?")[0] || "/";
   }
+
+  // Some Vercel catch-all invocations provide req.url as "/api/[...path]?path=quotations"
+  // while putting the matched path segments in req.query.path.
+  if (isReqObj && (pathname.includes("[...path]") || pathname === "/api" || pathname === "/")) {
+    const queryPath = reqOrUrl.query && reqOrUrl.query.path;
+    if (Array.isArray(queryPath) && queryPath.length > 0) {
+      const joined = queryPath.map((seg) => String(seg || "").trim()).filter(Boolean).join("/");
+      if (joined) {
+        return `/api/${joined}`;
+      }
+    } else if (typeof queryPath === "string" && queryPath.trim()) {
+      const cleaned = queryPath.trim().replace(/^\/+/, "");
+      return cleaned.startsWith("api/") ? `/${cleaned}` : `/api/${cleaned}`;
+    }
+  }
+  return pathname;
 }
 
 /**
@@ -188,8 +209,14 @@ export function createVercelHandler({
       ...(nowMs ? { nowMs } : {}),
     });
 
+    const entitlementService = createEntitlementService({
+      store: resolvedStore,
+      ...(nowMs ? { nowMs } : {}),
+    });
+
     const httpHandler = createHttpHandler({
       paymentService,
+      entitlementService,
       verifyIdToken: resolvedVerifyIdToken,
     });
 
@@ -201,7 +228,7 @@ export function createVercelHandler({
     applyCorsHeaders(res);
     const normalizedRes = normalizeResponse(res);
 
-    const pathname = extractPathname(req.url);
+    const pathname = extractPathname(req);
     const rawBuffer = await readRawBody(req);
     const rawText = rawBuffer.toString("utf8");
 

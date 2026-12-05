@@ -110,8 +110,11 @@ class BizQuoteRepository(
                             name = (data["name"] as? String).orEmpty(),
                             description = (data["description"] as? String).orEmpty(),
                             unit = (data["unit"] as? String).orEmpty().ifBlank { "pcs" },
-                            rate = (data["rate"] as? Number)?.toDouble() ?: 0.0,
-                            taxPercent = (data["taxPercent"] as? Number)?.toDouble() ?: 0.0,
+                            rate = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["rate"], 0.0)),
+                            taxPercent = CurrencyConfig.roundAmount(
+                                CurrencyConfig.parseNumericSafely(data["taxPercent"], 0.0).coerceIn(0.0, 100.0)
+                            ),
+                            currency = CurrencyConfig.normalizeCode(data["currency"] as? String),
                             sku = (data["sku"] as? String).orEmpty(),
                             createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
                             updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -223,11 +226,14 @@ class BizQuoteRepository(
                             invoiceNumber = invNo,
                             invoiceDate = invDate,
                             invoiceTerms = rawInvoiceTerms,
-                            subtotal = (data["subtotal"] as? Number)?.toDouble() ?: 0.0,
-                            taxAmount = (data["taxAmount"] as? Number)?.toDouble() ?: 0.0,
-                            discountAmount = (data["discountAmount"] as? Number)?.toDouble() ?: 0.0,
-                            grandTotal = (data["grandTotal"] as? Number)?.toDouble() ?: 0.0,
+                            currency = CurrencyConfig.normalizeCode(data["currency"] as? String),
+                            subtotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["subtotal"], 0.0)),
+                            taxAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["taxAmount"], 0.0)),
+                            discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["discountAmount"], 0.0)),
+                            grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["grandTotal"], 0.0)),
                             notes = (data["notes"] as? String).orEmpty(),
+                            entitlementType = (data["entitlementType"] as? String).orEmpty(),
+                            entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
                             createdAt = createdTs,
                             updatedAt = updatedTs
                         )
@@ -275,6 +281,10 @@ class BizQuoteRepository(
                             creditsAdded = (data["creditsAdded"] as? Number)?.toInt() ?: 0,
                             mode = (data["mode"] as? String).orEmpty().ifBlank { "TEST" },
                             status = (data["status"] as? String).orEmpty().ifBlank { "CREATED" },
+                            entitlementGrantStatus = (data["entitlementGrantStatus"] as? String).orEmpty(),
+                            entitlementGrantedAtMillis = (data["entitlementGrantedAtMillis"] as? Number)?.toLong() ?: 0L,
+                            membershipStartsAtMillis = (data["membershipStartsAtMillis"] as? Number)?.toLong() ?: 0L,
+                            membershipExpiresAtMillis = (data["membershipExpiresAtMillis"] as? Number)?.toLong() ?: 0L,
                             providerStatus = (data["providerStatus"] as? String).orEmpty(),
                             lastVerificationError = (data["lastVerificationError"] as? String).orEmpty(),
                             verifiedAtMillis = (data["verifiedAtMillis"] as? Number)?.toLong() ?: 0L,
@@ -291,6 +301,51 @@ class BizQuoteRepository(
                     val exceptionToLog = firestoreError ?: (error as? Exception)
                     if (exceptionToLog != null && auth.currentUser?.uid == uid) {
                         handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // 6b. Observe Current IST Month Usage Counter (/users/{uid}/monthly_usage/{YYYY-MM})
+    fun observeMonthlyUsage(userId: String, periodId: String): Flow<MonthlyUsageRecord?> = flow {
+        val uid = requireVerifiedUid(userId)
+        val cleanPeriodId = periodId.trim().ifBlank { QuotaPolicyHelper.currentIstPeriodId() }
+        val path = "users/$uid/monthly_usage/$cleanPeriodId"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("monthly_usage").document(cleanPeriodId)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else {
+                        val data = snapshot.data ?: return@map null
+                        MonthlyUsageRecord(
+                            id = snapshot.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            periodId = (data["periodId"] as? String).orEmpty().ifBlank { cleanPeriodId },
+                            timezone = (data["timezone"] as? String).orEmpty().ifBlank { QuotaPolicyHelper.IST_TIMEZONE },
+                            periodStartMillis = (data["periodStartMillis"] as? Number)?.toLong() ?: 0L,
+                            periodEndMillis = (data["periodEndMillis"] as? Number)?.toLong() ?: 0L,
+                            freeAllowance = (data["freeAllowance"] as? Number)?.toInt() ?: QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+                            freeUsed = (data["freeUsed"] as? Number)?.toInt() ?: 0,
+                            freeRemaining = (data["freeRemaining"] as? Number)?.toInt() ?: QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+                            totalCreatedInPeriod = (data["totalCreatedInPeriod"] as? Number)?.toInt() ?: 0,
+                            premiumCreatedInPeriod = (data["premiumCreatedInPeriod"] as? Number)?.toInt() ?: 0,
+                            creditCreatedInPeriod = (data["creditCreatedInPeriod"] as? Number)?.toInt() ?: 0,
+                            createdAt = snapshot.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = snapshot.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
                     }
                     throw error
                 }
@@ -315,7 +370,7 @@ class BizQuoteRepository(
                 website = profile.website,
                 bankDetails = profile.bankDetails,
                 quotePrefix = profile.quotePrefix.trim().ifBlank { "QT-" },
-                currencySymbol = profile.currencySymbol.trim().ifBlank { "₹" }
+                currencySymbol = CurrencyConfig.SYMBOL_INR
             )
             if (profileErrors.isNotEmpty()) {
                 return Result.failure(IllegalArgumentException(profileErrors.values.first()))
@@ -335,7 +390,8 @@ class BizQuoteRepository(
                 "website" to profile.website.trim().take(120),
                 "bankDetails" to profile.bankDetails.trim().take(400),
                 "quotePrefix" to profile.quotePrefix.trim().ifBlank { "QT-" }.take(20),
-                "currencySymbol" to profile.currencySymbol.trim().ifBlank { "₹" }.take(10),
+                "currency" to CurrencyConfig.CODE_INR,
+                "currencySymbol" to CurrencyConfig.SYMBOL_INR,
                 "passwordPin" to profile.passwordPin.trim().take(120),
                 "logoBase64" to profile.logoBase64.take(120000),
                 "signatureBase64" to profile.signatureBase64.take(120000),
@@ -351,8 +407,12 @@ class BizQuoteRepository(
                 val createPayload = mutableFields + mapOf(
                     "userId" to uid,
                     "subscriptionPlan" to "FREE",
+                    "subscriptionStartedAtMillis" to 0L,
                     "subscriptionExpiresAtMillis" to 0L,
                     "paidQuotationCredits" to 0,
+                    "purchasedCreditsTotal" to 0,
+                    "purchasedCreditsConsumed" to 0,
+                    "entitlementUpdatedAtMillis" to 0L,
                     "createdAt" to FieldValue.serverTimestamp()
                 )
                 docRef.set(createPayload).await()
@@ -507,8 +567,8 @@ class BizQuoteRepository(
             }
             val cleanName = product.name.trim().take(120)
             val cleanUnit = product.unit.trim().ifBlank { "pcs" }.take(30)
-            val safeRate = product.rate.coerceAtLeast(0.0)
-            val safeTax = product.taxPercent.coerceIn(0.0, 100.0)
+            val safeRate = CurrencyConfig.roundAmount(product.rate)
+            val safeTax = CurrencyConfig.roundAmount(product.taxPercent.coerceIn(0.0, 100.0))
 
             val colRef = db.collection("users").document(uid).collection("products")
             val mutableMap = mapOf<String, Any?>(
@@ -517,6 +577,7 @@ class BizQuoteRepository(
                 "unit" to cleanUnit,
                 "rate" to safeRate,
                 "taxPercent" to safeTax,
+                "currency" to CurrencyConfig.CODE_INR,
                 "sku" to product.sku.trim().take(60),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
@@ -678,30 +739,26 @@ class BizQuoteRepository(
                 "invoiceNumber" to quotation.invoiceNumber.trim().take(50),
                 "invoiceDate" to quotation.invoiceDate.trim().take(40),
                 "invoiceTerms" to serializedInvoiceTerms,
-                "subtotal" to quotation.subtotal.coerceAtLeast(0.0),
-                "taxAmount" to quotation.taxAmount.coerceAtLeast(0.0),
-                "discountAmount" to quotation.discountAmount.coerceAtLeast(0.0),
-                "grandTotal" to quotation.grandTotal.coerceAtLeast(0.0),
+                "currency" to CurrencyConfig.CODE_INR,
+                "subtotal" to CurrencyConfig.roundAmount(quotation.subtotal),
+                "taxAmount" to CurrencyConfig.roundAmount(quotation.taxAmount),
+                "discountAmount" to CurrencyConfig.roundAmount(quotation.discountAmount),
+                "grandTotal" to CurrencyConfig.roundAmount(quotation.grandTotal),
                 "notes" to quotation.notes.trim().take(500),
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
-            val savedId: String
             if (quotation.id.isBlank()) {
-                val docRef = colRef.document()
-                docPath = docRef.path
-                savedId = docRef.id
-                val createMap = mutableMap + mapOf(
-                    "userId" to uid,
-                    "createdAt" to FieldValue.serverTimestamp()
+                return Result.failure(
+                    IllegalStateException(
+                        "New quotations must be created through the authenticated BizQuote entitlement API."
+                    )
                 )
-                docRef.set(createMap).await()
-            } else {
-                val docRef = colRef.document(quotation.id)
-                docPath = docRef.path
-                savedId = quotation.id
-                docRef.update(mutableMap).await()
             }
+            val docRef = colRef.document(quotation.id)
+            docPath = docRef.path
+            val savedId = quotation.id
+            docRef.update(mutableMap).await()
 
             Result.success(
                 quotation.copy(
@@ -1090,7 +1147,8 @@ class BizQuoteRepository(
     // Restore Full Workspace Bundle (from Local Storage JSON or Cloud Backup Snapshot)
     suspend fun restoreWorkspaceBundle(
         userId: String,
-        bundle: com.example.util.WorkspaceBackupBundle
+        bundle: com.example.util.WorkspaceBackupBundle,
+        onCreateQuotation: (suspend (Quotation) -> Result<Quotation>)? = null
     ): Result<String> {
         return try {
             val uid = requireVerifiedUid(userId)
@@ -1161,17 +1219,30 @@ class BizQuoteRepository(
             }
 
             var restoredQuoteCount = 0
+            var skippedQuoteCount = 0
             bundle.quotations.forEach { q ->
                 val targetId = when {
                     q.id.isNotBlank() && q.id in existingQuoteIds -> q.id
                     else -> existingQuoteByNumber[q.quoteNumber.trim().lowercase()].orEmpty()
                 }
-                saveQuotation(uid, q.copy(id = targetId, userId = uid))
-                restoredQuoteCount++
+                if (targetId.isNotBlank()) {
+                    val res = saveQuotation(uid, q.copy(id = targetId, userId = uid))
+                    if (res.isSuccess) restoredQuoteCount++ else skippedQuoteCount++
+                } else if (onCreateQuotation != null) {
+                    val res = onCreateQuotation(q.copy(id = "", userId = uid))
+                    if (res.isSuccess) restoredQuoteCount++ else skippedQuoteCount++
+                } else {
+                    skippedQuoteCount++
+                }
             }
 
+            val skipNote = if (skippedQuoteCount > 0) {
+                " ($skippedQuoteCount new quotation(s) skipped due to quota or server policy.)"
+            } else {
+                ""
+            }
             Result.success(
-                "Restored $restoredCustCount customer(s), $restoredProdCount product(s), $restoredTermCount T&C(s), and $restoredQuoteCount quotation(s)/invoice(s)."
+                "Restored $restoredCustCount customer(s), $restoredProdCount product(s), $restoredTermCount T&C(s), and $restoredQuoteCount quotation(s)/invoice(s).$skipNote"
             )
         } catch (e: CancellationException) {
             throw e

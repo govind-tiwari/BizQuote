@@ -195,6 +195,8 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("quotation_card_q_101"))
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("quotation_more_menu_q_101").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("delete_quotation_button_q_101").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("destructive_confirmation_dialog").assertIsDisplayed()
@@ -206,6 +208,8 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         assertTrue(deletedIds.isEmpty())
 
         // Confirm deletes once
+        composeRule.onNodeWithTag("quotation_more_menu_q_101").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("delete_quotation_button_q_101").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("confirm_dialog_confirm_button").performClick()
@@ -228,14 +232,13 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     profileState = UiState.Success(BusinessProfile(businessName = "Apex Studio")),
                     userEmailOrPhone = "owner@apex.in",
                     onSaveProfile = {},
-                    onChangePassword = { _, _, _ -> },
                     onSignOut = { signOutCount++ }
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("sign_out_button").performClick()
+        composeRule.onNodeWithTag("sign_out_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("destructive_confirmation_dialog").assertIsDisplayed()
         assertEquals(0, signOutCount)
@@ -246,7 +249,7 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         assertEquals(0, signOutCount)
 
         // Confirm invokes onSignOut
-        composeRule.onNodeWithTag("sign_out_button").performClick()
+        composeRule.onNodeWithTag("sign_out_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("confirm_dialog_confirm_button").performClick()
         composeRule.waitForIdle()
@@ -502,15 +505,14 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     profileState = UiState.Success(BusinessProfile(businessName = "Studio Nova")),
                     userEmailOrPhone = "owner@novastudio.in",
                     onSaveProfile = { savedProfiles.add(it) },
-                    onChangePassword = { _, _, _ -> },
                     onSignOut = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Switch to Branding tab
-        composeRule.onNodeWithTag("settings_subtab_branding").performClick()
+        // Open Branding from Settings Hub
+        composeRule.onNodeWithTag("settings_subtab_branding").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("branding_autosave_notice").assertIsDisplayed()
 
@@ -659,8 +661,14 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         composeRule.waitForIdle()
         assertEquals(listOf("q_201" to "ACCEPTED"), statusUpdates)
 
-        // Tap Edit & Copy buttons
+        // Open overflow menu for Edit & Duplicate actions
+        composeRule.onNodeWithTag("quotation_more_menu_q_201").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("edit_quotation_button_q_201").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("quotation_more_menu_q_201").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("duplicate_quotation_button_q_201").performClick()
         composeRule.waitForIdle()
         assertEquals(listOf("q_201"), editedQuotes)
@@ -848,7 +856,7 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         }
         composeRule.mainClock.advanceTimeBy(200)
         composeRule.onAllNodes(hasScrollAction())[0].performSemanticsAction(SemanticsActions.ScrollToIndex) {
-            it(3)
+            it(2)
         }
         composeRule.mainClock.advanceTimeBy(200)
         composeRule.onNodeWithTag("quotations_loading_skeleton").assertIsDisplayed()
@@ -999,5 +1007,173 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         composeRule.onNodeWithTag("discount_preset_0").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quote_discount_input").assertTextContains("0")
+    }
+
+    // =========================================================================
+    // 10. Phase B UX — Vertical Settings Hub, Decluttered Empty Dashboard,
+    //     Inline Quick Start Checklist & Approved/Invoiced KPI Filter Parity
+    // =========================================================================
+
+    @Test
+    fun `settings hub exposes all six destinations and navigates into terms and back`() {
+        val sampleTerms = listOf(
+            TermCondition(id = "t_1", title = "Payment Schedule", content = "50% advance")
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                BusinessProfileScreen(
+                    userId = "uid_hub",
+                    profileState = UiState.Success(BusinessProfile(businessName = "Apex Studio")),
+                    userEmailOrPhone = "owner@apex.in",
+                    termsState = UiState.Success(sampleTerms),
+                    onSaveProfile = {},
+                    onSignOut = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // All 6 Settings Hub destinations are discoverable vertically
+        listOf(
+            "settings_subtab_info",
+            "settings_subtab_branding",
+            "settings_subtab_terms",
+            "settings_subtab_appearance",
+            "settings_subtab_backup",
+            "settings_subtab_billing"
+        ).forEach { tag ->
+            composeRule.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+        }
+
+        // Open Terms & Conditions sub-screen
+        composeRule.onNodeWithTag("settings_subtab_terms").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_back_to_hub_button").assertIsDisplayed()
+        composeRule.onNodeWithText("Payment Schedule", substring = true).assertIsDisplayed()
+
+        // Navigate back to Settings Hub
+        composeRule.onNodeWithTag("settings_back_to_hub_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("settings_subtab_info").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `empty dashboard hides zeroed chrome, shows dismissible quick start, and opens business profile`() {
+        var dismissed = false
+        var profileOpened = false
+        var createClicked = false
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                QuotationsDashboardScreen(
+                    quotationsState = UiState.Success(emptyList()),
+                    terms = emptyList(),
+                    businessProfile = BusinessProfile(businessName = "My Business"),
+                    quotaStatus = QuotaUsageStatus(
+                        dailyQuotationsCount = 0,
+                        monthlyQuotationsCount = 0,
+                        dailyInvoicesCount = 0,
+                        monthlyInvoicesCount = 0,
+                        effectiveDailyUsed = 0,
+                        effectiveMonthlyUsed = 0,
+                        isDailyLimitReached = false,
+                        isMonthlyLimitReached = false,
+                        isMonthlyPremiumActive = false,
+                        premiumRemainingDays = 0,
+                        paidQuotationCredits = 0,
+                        requiresPaymentToCreate = false,
+                        willConsumePaidCredit = false
+                    ),
+                    showQuickStartChecklist = !dismissed,
+                    onDismissQuickStart = { dismissed = true },
+                    onOpenBusinessProfile = { profileOpened = true },
+                    onCreateNewQuotation = { createClicked = true },
+                    onConvertToInvoice = { _, _, _, _, _ -> },
+                    onQuickAddTerm = {},
+                    onUpdateStatus = { _, _ -> },
+                    onDeleteQuotation = {},
+                    onSeedSampleData = {},
+                    onShowMessage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Zeroed KPI, search, and removed backup banner are hidden
+        composeRule.onNodeWithTag("kpi_total_quoted_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("search_quotations_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("dashboard_backup_quick_card").assertDoesNotExist()
+
+        // Calm header profile button & inline Quick Start checklist work
+        composeRule.onNodeWithTag("dashboard_business_profile_button").assertIsDisplayed().performClick()
+        assertTrue(profileOpened)
+
+        composeRule.onNodeWithTag("quick_start_checklist_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("dismiss_quick_start_button").performClick()
+        assertTrue(dismissed)
+
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("empty_create_quotation_button"))
+        composeRule.onNodeWithTag("empty_create_quotation_button").performClick()
+        assertTrue(createClicked)
+    }
+
+    @Test
+    fun `approved and invoiced KPI card filters both accepted and invoiced quotations`() {
+        val quotes = listOf(
+            Quotation(id = "q_draft", quoteNumber = "BQ-01", customerName = "Draft Co", status = "DRAFT", grandTotal = 1000.0),
+            Quotation(id = "q_accepted", quoteNumber = "BQ-02", customerName = "Approved Co", status = "ACCEPTED", grandTotal = 2000.0),
+            Quotation(
+                id = "q_invoiced",
+                quoteNumber = "BQ-03",
+                customerName = "Invoiced Co",
+                status = "INVOICED",
+                invoiceNumber = "INV-01",
+                grandTotal = 3000.0
+            )
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                QuotationsDashboardScreen(
+                    quotationsState = UiState.Success(quotes),
+                    terms = emptyList(),
+                    businessProfile = BusinessProfile(businessName = "Apex Studio"),
+                    quotaStatus = QuotaUsageStatus(
+                        dailyQuotationsCount = 3,
+                        monthlyQuotationsCount = 3,
+                        dailyInvoicesCount = 1,
+                        monthlyInvoicesCount = 1,
+                        effectiveDailyUsed = 3,
+                        effectiveMonthlyUsed = 3,
+                        isDailyLimitReached = false,
+                        isMonthlyLimitReached = false,
+                        isMonthlyPremiumActive = false,
+                        premiumRemainingDays = 0,
+                        paidQuotationCredits = 0,
+                        requiresPaymentToCreate = false,
+                        willConsumePaidCredit = false
+                    ),
+                    onCreateNewQuotation = {},
+                    onConvertToInvoice = { _, _, _, _, _ -> },
+                    onQuickAddTerm = {},
+                    onUpdateStatus = { _, _ -> },
+                    onDeleteQuotation = {},
+                    onSeedSampleData = {},
+                    onShowMessage = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap Approved & Invoiced KPI card -> keeps ACCEPTED + INVOICED, hides DRAFT
+        composeRule.onNodeWithTag("kpi_approved_card").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("quotation_card_q_accepted"))
+        composeRule.onNodeWithTag("quotation_card_q_accepted").assertIsDisplayed()
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("quotation_card_q_invoiced"))
+        composeRule.onNodeWithTag("quotation_card_q_invoiced").assertIsDisplayed()
+        composeRule.onNodeWithTag("quotation_card_q_draft").assertDoesNotExist()
     }
 }

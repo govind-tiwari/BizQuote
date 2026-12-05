@@ -186,12 +186,15 @@ fun buildBizQuoteTypography(
         lineHeight = 16.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = monoFont,
+        fontFamily = primaryFont,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
         lineHeight = 16.sp
     )
 )
+
+fun TextStyle.tabularNumeric(monoFont: FontFamily = JetBrainsMonoFontFamily): TextStyle =
+    copy(fontFamily = monoFont, fontFeatureSettings = "tnum")
 
 // Default Typography preserved for backward compatibility
 val Typography: Typography = buildBizQuoteTypography()

@@ -61,6 +61,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
 import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeSpec
 import com.example.ui.theme.BuiltInFonts
 import com.example.ui.theme.BuiltInThemes
@@ -88,6 +93,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AppearanceSettingsSection(
     appearanceState: UserAppearanceState,
+    onSelectThemeMode: (AppThemeMode) -> Unit = {},
     onSelectTheme: (String) -> Unit,
     onSaveCustomTheme: (AppThemeSpec) -> Result<Unit>,
     onDeleteCustomTheme: (String) -> Unit,
@@ -134,6 +140,80 @@ fun AppearanceSettingsSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // =====================================================================
+        // 0. Theme Mode (System Default / Light / Dark)
+        // =====================================================================
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("appearance_theme_mode_section")
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Appearance Mode",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Follow your device's Light/Dark setting automatically or lock a mode.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            val isSelected = appearanceState.themeMode == mode
+                            Surface(
+                                onClick = {
+                                    onSelectThemeMode(mode)
+                                    onNotify("Appearance mode set to ${mode.label}.")
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (isSelected) 1.dp else 0.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = isSelected
+                                    }
+                                    .testTag("theme_mode_${mode.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // =====================================================================
         // 1. Themes & Custom Theme Studio
         // =====================================================================

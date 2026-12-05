@@ -2,7 +2,7 @@
   "entities": {
     "BusinessProfile": {
       "title": "BusinessProfile",
-      "description": "Business account profile, branding images, quotation prefix, and password PIN for the authenticated business user.",
+      "description": "Business account profile, branding images, quotation prefix, password PIN, and server-managed subscription/credit entitlements for the authenticated business user.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
@@ -15,7 +15,8 @@
         "website": { "type": "string", "description": "Business website URL" },
         "bankDetails": { "type": "string", "description": "Payment and bank details shown on quotations" },
         "quotePrefix": { "type": "string", "description": "Prefix for generated quotation numbers (e.g. QT-)" },
-        "currencySymbol": { "type": "string", "description": "Currency symbol used across products and quotations (default ₹ for INR)" },
+        "currency": { "type": "string", "enum": ["INR"], "description": "Standardized ISO currency code (INR only)" },
+        "currencySymbol": { "type": "string", "description": "Display currency symbol (₹ for INR)" },
         "passwordPin": { "type": "string", "description": "In-app business account security password/PIN" },
         "logoBase64": { "type": "string", "description": "Compact Base64 encoded PNG/JPEG for business logo" },
         "signatureBase64": { "type": "string", "description": "Compact Base64 encoded PNG/JPEG for authorized signature" },
@@ -23,8 +24,12 @@
         "footerBase64": { "type": "string", "description": "Compact Base64 encoded PNG/JPEG for quotation footer image" },
         "onlyShowHeaderFooter": { "type": "boolean", "description": "When true and header/footer is present, hide company name & contact details text on quotations and invoices" },
         "subscriptionPlan": { "type": "string", "enum": ["FREE", "MONTHLY_PREMIUM", "PER_QUOTATION"], "description": "Server-managed billing tier verified via Razorpay" },
+        "subscriptionStartedAtMillis": { "type": "number", "description": "Epoch milliseconds when active Monthly Premium membership started (server-managed)" },
         "subscriptionExpiresAtMillis": { "type": "number", "description": "Epoch milliseconds when the ₹100/month premium subscription expires (server-managed)" },
-        "paidQuotationCredits": { "type": "number", "description": "Available pay-per-quotation/invoice credits purchased at ₹10/quotation (server-managed)" },
+        "paidQuotationCredits": { "type": "number", "description": "Remaining non-expiring quotation credits purchased at ₹10/quotation (server-managed)" },
+        "purchasedCreditsTotal": { "type": "number", "description": "Cumulative total purchased quotation credits across all verified orders (server-managed)" },
+        "purchasedCreditsConsumed": { "type": "number", "description": "Cumulative consumed purchased quotation credits (server-managed, never reduced on delete)" },
+        "entitlementUpdatedAtMillis": { "type": "number", "description": "Epoch milliseconds of latest server entitlement state update" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation (FieldValue.serverTimestamp())" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())" }
       },
@@ -56,8 +61,9 @@
         "name": { "type": "string", "description": "Product or service name" },
         "description": { "type": "string", "description": "Optional item description or specifications" },
         "unit": { "type": "string", "description": "Unit of measure (e.g., pcs, hrs, kg, service)" },
-        "rate": { "type": "number", "description": "Default unit rate/price" },
+        "rate": { "type": "number", "description": "Default unit rate/price in INR" },
         "taxPercent": { "type": "number", "description": "Default tax percentage (0 to 100)" },
+        "currency": { "type": "string", "enum": ["INR"], "description": "Standardized ISO currency code (INR only)" },
         "sku": { "type": "string", "description": "Optional SKU or item code" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
@@ -83,7 +89,7 @@
     },
     "Quotation": {
       "title": "Quotation",
-      "description": "Generated quotation for a customer including line items, totals, and selected terms.",
+      "description": "Generated quotation for a customer created atomically by the backend entitlement API.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
@@ -93,18 +99,21 @@
         "customerPhone": { "type": "string", "description": "Snapshot of customer phone" },
         "customerEmail": { "type": "string", "description": "Snapshot of customer email" },
         "customerAddress": { "type": "string", "description": "Snapshot of customer billing address" },
-        "status": { "type": "string", "enum": ["DRAFT", "SENT", "ACCEPTED", "INVOICED", "REJECTED", "DECLINED"], "description": "Lifecycle status of the quotation (auto-REJECTED if SENT and not converted to invoice within 30 days)" },
+        "status": { "type": "string", "enum": ["DRAFT", "SENT", "ACCEPTED", "INVOICED", "REJECTED", "DECLINED"], "description": "Lifecycle status of the quotation" },
         "validUntil": { "type": "string", "description": "Formatted expiration date of the quotation" },
         "items": { "type": "array", "description": "Bounded list (1..50) of line item maps" },
         "selectedTerms": { "type": "array", "description": "Bounded list (0..30) of selected quotation terms & conditions strings" },
         "invoiceNumber": { "type": "string", "description": "Generated invoice number when quotation is converted to an invoice" },
         "invoiceDate": { "type": "string", "description": "Formatted date when quotation was converted to an invoice" },
         "invoiceTerms": { "type": "array", "description": "Bounded list (0..30) of selected invoice terms & conditions strings" },
+        "currency": { "type": "string", "enum": ["INR"], "description": "Standardized ISO currency code (INR only)" },
         "subtotal": { "type": "number", "description": "Sum of line item base amounts before tax/discount" },
         "taxAmount": { "type": "number", "description": "Total calculated tax amount" },
         "discountAmount": { "type": "number", "description": "Discount amount applied" },
         "grandTotal": { "type": "number", "description": "Final quotation payable total" },
         "notes": { "type": "string", "description": "Optional custom notes for the customer" },
+        "entitlementType": { "type": "string", "enum": ["FREE_MONTHLY", "PURCHASED_CREDIT", "PREMIUM_MEMBERSHIP"], "description": "Server-stamped entitlement bucket used to authorize creation" },
+        "entitlementPeriodId": { "type": "string", "description": "IST calendar month period ID (YYYY-MM) when quotation was created" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
       },
@@ -139,9 +148,13 @@
         "amountPaise": { "type": "number", "description": "Authoritative server-calculated amount in paise (>= 100)" },
         "amountInr": { "type": "number", "description": "Transaction amount in INR" },
         "currency": { "type": "string", "description": "ISO currency code (INR)" },
-        "creditsAdded": { "type": "number", "description": "Number of quotation/invoice credits unlocked" },
+        "creditsAdded": { "type": "number", "description": "Number of quotation credits unlocked" },
         "mode": { "type": "string", "enum": ["TEST", "LIVE"], "description": "Razorpay mode (TEST or LIVE)" },
         "status": { "type": "string", "enum": ["CREATED", "PENDING", "VERIFIED", "FAILED"], "description": "Server-verified payment lifecycle status" },
+        "entitlementGrantStatus": { "type": "string", "enum": ["PENDING", "GRANTED", "FAILED"], "description": "Entitlement activation status linked to this payment" },
+        "entitlementGrantedAtMillis": { "type": "number", "description": "Epoch milliseconds when entitlement was atomically granted" },
+        "membershipStartsAtMillis": { "type": "number", "description": "Premium start timestamp for MONTHLY_PREMIUM payments" },
+        "membershipExpiresAtMillis": { "type": "number", "description": "Premium expiry timestamp for MONTHLY_PREMIUM payments" },
         "providerStatus": { "type": "string", "description": "Latest status confirmed with Razorpay API" },
         "lastVerificationError": { "type": "string", "description": "Optional failure reason if verification failed" },
         "verifiedAtMillis": { "type": "number", "description": "Epoch milliseconds when payment verification succeeded" },
@@ -163,9 +176,67 @@
         "updatedAt"
       ]
     },
+    "MonthlyUsage": {
+      "title": "MonthlyUsage",
+      "description": "Server-authoritative quotation usage counter for one IST calendar month (YYYY-MM). Never reduced when quotations are deleted.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "periodId": { "type": "string", "description": "IST calendar month identifier (YYYY-MM)" },
+        "timezone": { "type": "string", "description": "Period timezone (Asia/Kolkata)" },
+        "periodStartMillis": { "type": "number", "description": "Period inclusive start in epoch millis" },
+        "periodEndMillis": { "type": "number", "description": "Period exclusive end in epoch millis" },
+        "freeAllowance": { "type": "number", "description": "Monthly free quotation allowance (10)" },
+        "freeUsed": { "type": "number", "description": "Free monthly quotations consumed in this period" },
+        "freeRemaining": { "type": "number", "description": "Remaining free monthly quotations in this period" },
+        "totalCreatedInPeriod": { "type": "number", "description": "Total quotations created in this period across all entitlement types" },
+        "premiumCreatedInPeriod": { "type": "number", "description": "Quotations created under active Premium membership in this period" },
+        "creditCreatedInPeriod": { "type": "number", "description": "Quotations created using purchased credits in this period" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
+      },
+      "required": ["userId", "periodId", "freeAllowance", "freeUsed", "freeRemaining", "createdAt", "updatedAt"]
+    },
+    "CreditGrant": {
+      "title": "CreditGrant",
+      "description": "Server-managed non-expiring purchased quotation credit grant linked to a verified Razorpay order.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "orderId": { "type": "string", "description": "Verified Razorpay order ID" },
+        "razorpayPaymentId": { "type": "string", "description": "Verified Razorpay payment ID" },
+        "planType": { "type": "string", "description": "Purchased plan type (PER_QUOTATION)" },
+        "creditsPurchased": { "type": "number", "description": "Credits granted in this purchase" },
+        "creditsConsumed": { "type": "number", "description": "Credits consumed from this grant" },
+        "creditsRemaining": { "type": "number", "description": "Credits remaining in this grant" },
+        "amountPaise": { "type": "number", "description": "Verified amount in paise" },
+        "amountInr": { "type": "number", "description": "Verified amount in INR" },
+        "expiresAtMillis": { "type": "number", "description": "0 indicates credits never expire" },
+        "purchasedAtMillis": { "type": "number", "description": "Epoch millis of grant creation" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
+      },
+      "required": ["userId", "orderId", "creditsPurchased", "creditsConsumed", "creditsRemaining", "createdAt", "updatedAt"]
+    },
+    "UsageHistory": {
+      "title": "UsageHistory",
+      "description": "Immutable server-written audit record for each quotation entitlement consumption event.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "quotationId": { "type": "string", "description": "Created quotation document ID" },
+        "quoteNumber": { "type": "string", "description": "Quotation number at creation time" },
+        "entitlementType": { "type": "string", "enum": ["FREE_MONTHLY", "PURCHASED_CREDIT", "PREMIUM_MEMBERSHIP"], "description": "Entitlement bucket consumed" },
+        "periodId": { "type": "string", "description": "IST calendar month period ID (YYYY-MM)" },
+        "creditGrantOrderId": { "type": "string", "description": "Credit grant order ID if PURCHASED_CREDIT was consumed" },
+        "consumedAtMillis": { "type": "number", "description": "Epoch millis when entitlement was consumed" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" }
+      },
+      "required": ["userId", "quotationId", "entitlementType", "periodId", "consumedAtMillis", "createdAt"]
+    },
     "CloudBackupSnapshot": {
       "title": "CloudBackupSnapshot",
-      "description": "Full cloud backup snapshot of the authenticated business user's workspace (BusinessProfile, Customers, Products, Terms, Quotations & Invoices).",
+      "description": "Full cloud backup snapshot of the authenticated business user's workspace.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
@@ -194,7 +265,7 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/BusinessProfile" },
-      "description": "Business profile, password PIN, branding assets, and server-managed Razorpay subscription status for each authenticated user"
+      "description": "Business profile, password PIN, branding assets, and server-managed Razorpay subscription/credit entitlements"
     },
     "/users/{userId}/customers/{customerId}": {
       "schema": { "$ref": "#/entities/Customer" },
@@ -210,11 +281,23 @@
     },
     "/users/{userId}/quotations/{quotationId}": {
       "schema": { "$ref": "#/entities/Quotation" },
-      "description": "Quotations created by the authenticated business"
+      "description": "Quotations created via backend entitlement API; owner can read, edit, convert to invoice, and delete"
     },
     "/users/{userId}/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/RazorpayPayment" },
-      "description": "Server-managed Razorpay payment records (read-only for owner; written exclusively by Cloud Functions Admin SDK)"
+      "description": "Server-managed Razorpay payment records (read-only for owner)"
+    },
+    "/users/{userId}/monthly_usage/{periodId}": {
+      "schema": { "$ref": "#/entities/MonthlyUsage" },
+      "description": "Server-managed monthly free quotation usage counters by IST calendar month YYYY-MM (read-only for owner)"
+    },
+    "/users/{userId}/credit_grants/{grantId}": {
+      "schema": { "$ref": "#/entities/CreditGrant" },
+      "description": "Server-managed non-expiring purchased quotation credit grants (read-only for owner)"
+    },
+    "/users/{userId}/usage_history/{usageId}": {
+      "schema": { "$ref": "#/entities/UsageHistory" },
+      "description": "Immutable server-written quotation entitlement usage audit trail (read-only for owner)"
     },
     "/users/{userId}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/CloudBackupSnapshot" },

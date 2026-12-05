@@ -271,3 +271,29 @@ test("Vercel adapter preserves exact raw body bytes across streamed chunks for w
   assert.equal(replayRes.statusCode, 200);
   assert.deepEqual(replayRes.body, { received: true, duplicate: true });
 });
+
+test("Vercel adapter extractPathname resolves catch-all /api/[...path] with req.query.path to /api/quotations", async () => {
+  const adapter = await import("../api/[...path].mjs");
+
+  assert.equal(
+    adapter.extractPathname({
+      url: "/api/[...path]?path=quotations",
+      query: { path: ["quotations"] },
+    }),
+    "/api/quotations"
+  );
+  assert.equal(
+    adapter.extractPathname({
+      url: "/api/quotations?debug=1",
+    }),
+    "/api/quotations"
+  );
+  assert.equal(
+    adapter.extractPathname({
+      url: "/api/[...path]?path=entitlements",
+      query: { path: "entitlements" },
+    }),
+    "/api/entitlements"
+  );
+});
+

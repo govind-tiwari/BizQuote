@@ -15,6 +15,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.example.data.BusinessProfile
+import com.example.data.CurrencyConfig
 import com.example.data.Quotation
 import com.example.data.TermStyleHelper
 import java.io.File
@@ -462,7 +463,7 @@ object PdfAndWhatsAppHelper {
             startNewPageIfNeeded(54f)
             drawTableHeader()
 
-            val currency = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹"
+            val currency = CurrencyConfig.SYMBOL_INR
             val itemTitlePaint = Paint(boldPaint).apply {
                 color = navyColor
                 textSize = 9.5f
@@ -850,7 +851,7 @@ object PdfAndWhatsAppHelper {
         isInvoice: Boolean = false
     ) {
         val bizName = businessProfile?.businessName?.ifBlank { "BizQuote" } ?: "BizQuote"
-        val currency = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹"
+        val currency = CurrencyConfig.SYMBOL_INR
         val invNo = quotation.invoiceNumber.ifBlank { "INV-${quotation.quoteNumber.removePrefix("QT-")}" }
         val messageBody = buildString {
             append("Hello *${quotation.customerName}*,\n\n")
@@ -905,9 +906,10 @@ object PdfAndWhatsAppHelper {
         }
     }
 
-    fun formatCurrency(amount: Double, currencySymbol: String = "₹"): String {
-        val sym = currencySymbol.ifBlank { "₹" }
-        return String.format(Locale.US, "%s%,.2f", sym, amount)
+    fun formatCurrency(amount: Double, currencySymbol: String = CurrencyConfig.SYMBOL_INR): String {
+        val sym = CurrencyConfig.SYMBOL_INR
+        val rounded = CurrencyConfig.roundAmount(amount)
+        return String.format(Locale.US, "%s%,.2f", sym, rounded)
     }
 
     fun formatNumber(value: Double): String {

@@ -1,0 +1,1016 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+
+const {
+  createPaymentService,
+  PLAN_MONTHLY_PREMIUM,
+  PLAN_PER_QUOTATION,
+  THIRTY_DAYS_MS,
+} = require("../src/paymentService");
+const {
+  FREE_MONTHLY_QUOTA,
+  ENTITLEMENT_TYPE_PREMIUM,
+  ENTITLEMENT_TYPE_FREE,
+  ENTITLEMENT_TYPE_CREDIT,
+  QUOTA_EXCEEDED_MESSAGE,
+  getIstMonthlyPeriod,
+  createEntitlementService,
+} = require("../src/entitlementService");
+const { createHttpHandler } = require("../src/httpRouter");
+const nodeCrypto = require("node:crypto");
+const { computePaymentSignature } = require("../src/razorpayCrypto");
+
+const TEST_KEY_ID = "rzp_test_entitlement123";
+const TEST_KEY_SECRET = "test_secret_entitlement_xyz";
+const TEST_WEBHOOK_SECRET = "test_webhook_secret_entitlement";
+
+/**
+ * Atomic in-memory store faithfully mirroring functions/src/firestoreStore.js
+ * including serialized transactions (for concurrency tests), credit_grants,
+ * monthly_usage, usage_history, and quotations collections.
+ */
+function createFullInMemoryStore() {
+  const users = new Map();
+  const orders = new Map();
+  const orderOwners = new Map();
+  const webhookEvents = new Set();
+  const monthlyUsages = new Map(); // `${uid}/${periodId}` -> doc
+  const quotations = new Map(); // `${uid}/${quoteId}` -> doc
+  const creditGrants = new Map(); // `${uid}/${orderId}` -> doc
+  const usageHistory = [];
+  let quoteSeq = 0;
+
+  // Simple async mutex to mirror Firestore transaction serialization on a user doc
+  let txChain = Promise.resolve();
+  function runSerialized(fn) {
+    const next = txChain.then(fn, fn);
+    txChain = next.catch(() => {});
+    return next;
+  }
+
+  return {
+    users,
+    orders,
+    monthlyUsages,
+    quotations,
+    creditGrants,
+    usageHistory,
+
+    // Helper simulating client deleting a quotation (only removes quotation doc, NEVER touches usage/credits)
+    deleteQuotationDocument(uid, quotationId) {
+      return quotations.delete(`${uid}/${quotationId}`);
+    },
+
+    listUserQuotations(uid) {
+      const prefix = `${uid}/`;
+      const result = [];
+      for (const [k, v] of quotations.entries()) {
+        if (k.startsWith(prefix)) result.push(v);
+      }
+      return result;
+    },
+
+    async createOrderRecord(uid, orderId, orderData) {
+      orders.set(`${uid}/${orderId}`, {
+        ...orderData,
+        entitlementGrantStatus: "PENDING",
+        entitlementGrantedAtMillis: 0,
+      });
+      orderOwners.set(orderId, uid);
+    },
+
+    async getOrderRecord(uid, orderId) {
+      return orders.get(`${uid}/${orderId}`) || null;
+    },
+
+    async lookupOrderOwner(orderId) {
+      return orderOwners.get(orderId) || null;
+    },
+
+    async markOrderVerificationFailed(uid, orderId, details) {
+      const existing = orders.get(`${uid}/${orderId}`);
+      if (existing) {
+        orders.set(`${uid}/${orderId}`, {
+          ...existing,
+          lastVerificationError: details.failureReason,
+        });
+      }
+    },
+
+    async markOrderPending(uid, orderId, details) {
+      const existing = orders.get(`${uid}/${orderId}`);
+      if (existing) {
+        orders.set(`${uid}/${orderId}`, {
+          ...existing,
+          status: "PENDING",
+          entitlementGrantStatus: "PENDING",
+          razorpayPaymentId: details.razorpayPaymentId,
+          providerStatus: details.providerStatus,
+        });
+      }
+    },
+
+    async markOrderFailed(uid, orderId, details) {
+      const existing = orders.get(`${uid}/${orderId}`);
+      if (existing && existing.status !== "VERIFIED") {
+        orders.set(`${uid}/${orderId}`, {
+          ...existing,
+          status: "FAILED",
+          entitlementGrantStatus: "FAILED",
+          razorpayPaymentId: details.razorpayPaymentId || existing.razorpayPaymentId,
+          providerStatus: details.providerStatus,
+          lastVerificationError: details.failureReason,
+        });
+      }
+    },
+
+    async markOrderVerifiedAndActivate({
+      uid,
+      orderId,
+      paymentId,
+      providerStatus,
+      nowMillis,
+      thirtyDaysMs,
+    }) {
+      return runSerialized(async () => {
+        const orderKey = `${uid}/${orderId}`;
+        const order = orders.get(orderKey);
+        if (!order) throw new Error("Order missing");
+        const user = users.get(uid) || {};
+
+        if (order.status === "VERIFIED") {
+          const remaining = Number(user.paidQuotationCredits || 0);
+          const consumed = Number(user.purchasedCreditsConsumed || 0);
+          return {
+            alreadyProcessed: true,
+            subscriptionPlan: user.subscriptionPlan || "FREE",
+            subscriptionStartedAtMillis: Number(user.subscriptionStartedAtMillis || 0),
+            subscriptionExpiresAtMillis: Number(user.subscriptionExpiresAtMillis || 0),
+            paidQuotationCredits: remaining,
+            purchasedCreditsTotal: Math.max(remaining + consumed, Number(user.purchasedCreditsTotal || 0)),
+            purchasedCreditsConsumed: consumed,
+            entitlementGrantStatus: "GRANTED",
+          };
+        }
+
+        const isMonthly = order.planType === PLAN_MONTHLY_PREMIUM;
+        const existingStarted = Number(user.subscriptionStartedAtMillis || 0);
+        const existingExpires = Number(user.subscriptionExpiresAtMillis || 0);
+        const existingCredits = Number(user.paidQuotationCredits || 0);
+        const existingConsumed = Number(user.purchasedCreditsConsumed || 0);
+        const existingTotal = Math.max(
+          existingCredits + existingConsumed,
+          Number(user.purchasedCreditsTotal || 0)
+        );
+        const existingMonthlyActive =
+          String(user.subscriptionPlan || "").toUpperCase() === PLAN_MONTHLY_PREMIUM &&
+          existingExpires > nowMillis;
+
+        const nextPlan =
+          isMonthly || existingMonthlyActive ? PLAN_MONTHLY_PREMIUM : PLAN_PER_QUOTATION;
+        const nextStarted = isMonthly
+          ? existingMonthlyActive && existingStarted > 0
+            ? existingStarted
+            : nowMillis
+          : existingStarted;
+        const nextExpires = isMonthly
+          ? Math.max(nowMillis, existingExpires) + thirtyDaysMs
+          : existingExpires;
+        const creditsAdded = Number(order.creditsAdded || 0);
+        const nextCredits = existingCredits + creditsAdded;
+        const nextTotal = existingTotal + creditsAdded;
+
+        orders.set(orderKey, {
+          ...order,
+          status: "VERIFIED",
+          entitlementGrantStatus: "GRANTED",
+          entitlementGrantedAtMillis: nowMillis,
+          membershipStartsAtMillis: isMonthly ? nextStarted : 0,
+          membershipExpiresAtMillis: isMonthly ? nextExpires : 0,
+          razorpayPaymentId: paymentId,
+          providerStatus,
+          verifiedAtMillis: nowMillis,
+        });
+
+        if (!isMonthly && creditsAdded > 0) {
+          creditGrants.set(`${uid}/${orderId}`, {
+            userId: uid,
+            orderId,
+            razorpayPaymentId: paymentId,
+            planType: order.planType,
+            creditsPurchased: creditsAdded,
+            creditsConsumed: 0,
+            creditsRemaining: creditsAdded,
+            expiresAtMillis: 0,
+            purchasedAtMillis: nowMillis,
+          });
+        }
+
+        users.set(uid, {
+          ...user,
+          userId: uid,
+          subscriptionPlan: nextPlan,
+          subscriptionStartedAtMillis: nextStarted,
+          subscriptionExpiresAtMillis: nextExpires,
+          paidQuotationCredits: nextCredits,
+          purchasedCreditsTotal: nextTotal,
+          purchasedCreditsConsumed: existingConsumed,
+          entitlementUpdatedAtMillis: nowMillis,
+        });
+
+        return {
+          alreadyProcessed: false,
+          subscriptionPlan: nextPlan,
+          subscriptionStartedAtMillis: nextStarted,
+          subscriptionExpiresAtMillis: nextExpires,
+          paidQuotationCredits: nextCredits,
+          purchasedCreditsTotal: nextTotal,
+          purchasedCreditsConsumed: existingConsumed,
+          entitlementGrantStatus: "GRANTED",
+        };
+      });
+    },
+
+    async getEntitlementState(uid, periodId) {
+      return {
+        userData: users.get(uid) || {},
+        monthlyUsage: monthlyUsages.get(`${uid}/${periodId}`) || null,
+      };
+    },
+
+    async consumeEntitlementAndCreateQuotation({
+      uid,
+      quotationData,
+      period,
+      nowMillis,
+      freeQuotaLimit = FREE_MONTHLY_QUOTA,
+    }) {
+      return runSerialized(async () => {
+        // Yield once to exercise real concurrent interleaving
+        await Promise.resolve();
+
+        const user = users.get(uid) || {};
+        const usageKey = `${uid}/${period.periodId}`;
+        const usage = monthlyUsages.get(usageKey) || {};
+
+        const isPremiumActive =
+          String(user.subscriptionPlan || "").toUpperCase() === PLAN_MONTHLY_PREMIUM &&
+          Number(user.subscriptionExpiresAtMillis || 0) > nowMillis;
+        const currentFreeUsed = Number(usage.freeUsed || 0);
+        const existingCredits = Number(user.paidQuotationCredits || 0);
+        const existingConsumed = Number(user.purchasedCreditsConsumed || 0);
+        const existingTotal = Math.max(
+          existingCredits + existingConsumed,
+          Number(user.purchasedCreditsTotal || 0)
+        );
+
+        let entitlementTypeUsed = null;
+        if (isPremiumActive) {
+          entitlementTypeUsed = ENTITLEMENT_TYPE_PREMIUM;
+        } else if (currentFreeUsed < freeQuotaLimit) {
+          entitlementTypeUsed = ENTITLEMENT_TYPE_FREE;
+        } else if (existingCredits > 0) {
+          entitlementTypeUsed = ENTITLEMENT_TYPE_CREDIT;
+        } else {
+          return {
+            allowed: false,
+            userData: user,
+            monthlyUsage: monthlyUsages.get(usageKey) || null,
+          };
+        }
+
+        const nextFreeUsed =
+          entitlementTypeUsed === ENTITLEMENT_TYPE_FREE ? currentFreeUsed + 1 : currentFreeUsed;
+        const nextMonthlyUsage = {
+          userId: uid,
+          periodId: period.periodId,
+          timezone: period.timezone,
+          periodStartMillis: period.periodStartMillis,
+          periodEndMillis: period.periodEndMillis,
+          freeAllowance: freeQuotaLimit,
+          freeUsed: nextFreeUsed,
+          freeRemaining: Math.max(0, freeQuotaLimit - nextFreeUsed),
+          totalCreatedInPeriod: Number(usage.totalCreatedInPeriod || 0) + 1,
+          premiumCreatedInPeriod:
+            Number(usage.premiumCreatedInPeriod || 0) +
+            (entitlementTypeUsed === ENTITLEMENT_TYPE_PREMIUM ? 1 : 0),
+          creditCreatedInPeriod:
+            Number(usage.creditCreatedInPeriod || 0) +
+            (entitlementTypeUsed === ENTITLEMENT_TYPE_CREDIT ? 1 : 0),
+        };
+        monthlyUsages.set(usageKey, nextMonthlyUsage);
+
+        let updatedUser = { ...user };
+        let consumedGrantOrderId = "";
+        if (entitlementTypeUsed === ENTITLEMENT_TYPE_CREDIT) {
+          updatedUser = {
+            ...user,
+            paidQuotationCredits: Math.max(0, existingCredits - 1),
+            purchasedCreditsTotal: existingTotal,
+            purchasedCreditsConsumed: existingConsumed + 1,
+            entitlementUpdatedAtMillis: nowMillis,
+          };
+          users.set(uid, updatedUser);
+
+          // FIFO credit grant deduction
+          const matchingGrants = [];
+          for (const [k, g] of creditGrants.entries()) {
+            if (k.startsWith(`${uid}/`) && g.creditsRemaining > 0) {
+              matchingGrants.push({ key: k, grant: g });
+            }
+          }
+          matchingGrants.sort((a, b) => a.grant.purchasedAtMillis - b.grant.purchasedAtMillis);
+          if (matchingGrants.length > 0) {
+            const oldest = matchingGrants[0];
+            consumedGrantOrderId = oldest.grant.orderId;
+            creditGrants.set(oldest.key, {
+              ...oldest.grant,
+              creditsRemaining: oldest.grant.creditsRemaining - 1,
+              creditsConsumed: oldest.grant.creditsConsumed + 1,
+            });
+          }
+        }
+
+        quoteSeq += 1;
+        const quotationId = `quote_${quoteSeq}`;
+        const savedQuotation = {
+          ...quotationData,
+          id: quotationId,
+          userId: uid,
+          entitlementType: entitlementTypeUsed,
+          entitlementPeriodId: period.periodId,
+          createdAtMillis: nowMillis,
+        };
+        quotations.set(`${uid}/${quotationId}`, savedQuotation);
+        usageHistory.push({
+          userId: uid,
+          quotationId,
+          quoteNumber: quotationData.quoteNumber,
+          entitlementType: entitlementTypeUsed,
+          periodId: period.periodId,
+          creditGrantOrderId: consumedGrantOrderId,
+          consumedAtMillis: nowMillis,
+        });
+
+        return {
+          allowed: true,
+          entitlementTypeUsed,
+          quotation: savedQuotation,
+          userData: updatedUser,
+          monthlyUsage: nextMonthlyUsage,
+        };
+      });
+    },
+
+    async recordWebhookEventIfNew(eventId) {
+      if (webhookEvents.has(eventId)) return false;
+      webhookEvents.add(eventId);
+      return true;
+    },
+  };
+}
+
+function createSampleQuotation(seq = 1) {
+  return {
+    quoteNumber: `BQ-2026-${String(seq).padStart(3, "0")}`,
+    customerId: "cust_1",
+    customerName: "Acme Corp",
+    customerPhone: "+919876543210",
+    status: "SENT",
+    validUntil: "2027-01-15",
+    items: [
+      {
+        productId: "prod_1",
+        productName: "Modular Paneling",
+        quantity: 2,
+        rate: 500,
+        taxPercent: 18,
+      },
+    ],
+    selectedTerms: ["50% advance"],
+  };
+}
+
+function createMockRes() {
+  return {
+    statusCode: 200,
+    headers: {},
+    body: null,
+    set(k, v) {
+      this.headers[k] = v;
+      return this;
+    },
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(payload) {
+      this.body = payload;
+      return this;
+    },
+    send(payload) {
+      this.body = payload;
+      return this;
+    },
+  };
+}
+
+test("IST calendar month period boundary transitions cleanly at 00:00 IST (18:30 UTC)", () => {
+  // 2026-12-31 23:59:59.999 IST == 2026-12-31T18:29:59.999Z
+  const beforeMidnightIst = Date.UTC(2026, 11, 31, 18, 29, 59, 999);
+  const pDec = getIstMonthlyPeriod(beforeMidnightIst);
+  assert.equal(pDec.periodId, "2026-12");
+  assert.equal(pDec.timezone, "Asia/Kolkata");
+
+  // 2027-01-01 00:00:00.000 IST == 2026-12-31T18:30:00.000Z
+  const atMidnightIst = Date.UTC(2026, 11, 31, 18, 30, 0, 0);
+  const pJan = getIstMonthlyPeriod(atMidnightIst);
+  assert.equal(pJan.periodId, "2027-01");
+  assert.equal(pDec.periodEndMillis, pJan.periodStartMillis);
+});
+
+test("Free monthly quota (10 quotes), 11th blocked, buying 1 credit unlocks 11th, 12th blocked, deleting quotes NEVER restores quota", async () => {
+  const store = createFullInMemoryStore();
+  let currentNow = Date.UTC(2026, 11, 10, 10, 0, 0); // Dec 2026 IST
+  let orderCounter = 0;
+
+  const mockRzpClient = {
+    async createOrder({ amountPaise, currency }) {
+      orderCounter += 1;
+      return { id: `order_ent_${orderCounter}`, amount: amountPaise, currency, status: "created" };
+    },
+    async fetchPayment(paymentId) {
+      return {
+        id: paymentId,
+        order_id: `order_ent_${orderCounter}`,
+        amount: 1000,
+        currency: "INR",
+        status: "captured",
+      };
+    },
+  };
+
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: mockRzpClient,
+    nowMs: () => currentNow,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => currentNow });
+
+  const uid = "uid_quota_flow";
+
+  // 1. New user initial entitlement: 10 free remaining, 0 used
+  const initial = await entitlementService.getEntitlements({ uid });
+  assert.equal(initial.monthlyFree.allowance, 10);
+  assert.equal(initial.monthlyFree.used, 0);
+  assert.equal(initial.monthlyFree.remaining, 10);
+  assert.equal(initial.purchasedCredits.remaining, 0);
+  assert.equal(initial.canCreateQuotation, true);
+
+  // 2. Create 10 free quotations
+  const createdIds = [];
+  for (let i = 1; i <= 10; i++) {
+    const res = await entitlementService.createAuthorizedQuotation({
+      uid,
+      quotation: createSampleQuotation(i),
+    });
+    assert.equal(res.entitlementTypeUsed, ENTITLEMENT_TYPE_FREE);
+    assert.equal(res.entitlement.monthlyFree.used, i);
+    assert.equal(res.entitlement.monthlyFree.remaining, 10 - i);
+    createdIds.push(res.quotation.id);
+  }
+  assert.equal(store.listUserQuotations(uid).length, 10);
+
+  // 3. 11th quotation blocked with 403 QUOTA_EXCEEDED
+  await assert.rejects(
+    () =>
+      entitlementService.createAuthorizedQuotation({
+        uid,
+        quotation: createSampleQuotation(11),
+      }),
+    (err) => {
+      assert.equal(err.status, 403);
+      assert.equal(err.code, "QUOTA_EXCEEDED");
+      assert.equal(err.message, QUOTA_EXCEEDED_MESSAGE);
+      assert.equal(err.details.entitlement.monthlyFree.remaining, 0);
+      assert.equal(err.details.entitlement.canCreateQuotation, false);
+      return true;
+    }
+  );
+
+  // 4. Delete 5 quotations from Dashboard — Dashboard drops to 5, but monthly usage remains 10/10!
+  for (let i = 0; i < 5; i++) {
+    store.deleteQuotationDocument(uid, createdIds[i]);
+  }
+  assert.equal(store.listUserQuotations(uid).length, 5);
+  const afterDelete = await entitlementService.getEntitlements({ uid });
+  assert.equal(afterDelete.monthlyFree.used, 10);
+  assert.equal(afterDelete.monthlyFree.remaining, 0);
+  assert.equal(afterDelete.canCreateQuotation, false);
+
+  // Still blocked after deleting quotations
+  await assert.rejects(
+    () =>
+      entitlementService.createAuthorizedQuotation({
+        uid,
+        quotation: createSampleQuotation(11),
+      }),
+    (err) => err.code === "QUOTA_EXCEEDED"
+  );
+
+  // 5. Purchase 1 credit via Razorpay
+  const order = await paymentService.createOrder({
+    uid,
+    planType: PLAN_PER_QUOTATION,
+    quantity: 1,
+  });
+  const paymentId = "pay_credit_001";
+  const sig = computePaymentSignature(order.orderId, paymentId, TEST_KEY_SECRET);
+  const verified = await paymentService.verifyPayment({
+    uid,
+    razorpayOrderId: order.orderId,
+    razorpayPaymentId: paymentId,
+    razorpaySignature: sig,
+  });
+  assert.equal(verified.verified, true);
+  assert.equal(verified.paidQuotationCredits, 1);
+  assert.equal(verified.purchasedCreditsTotal, 1);
+  assert.equal(verified.purchasedCreditsConsumed, 0);
+
+  // 6. 11th quotation now succeeds using PURCHASED_CREDIT
+  const q11 = await entitlementService.createAuthorizedQuotation({
+    uid,
+    quotation: createSampleQuotation(11),
+  });
+  assert.equal(q11.entitlementTypeUsed, ENTITLEMENT_TYPE_CREDIT);
+  assert.equal(q11.entitlement.purchasedCredits.total, 1);
+  assert.equal(q11.entitlement.purchasedCredits.consumed, 1);
+  assert.equal(q11.entitlement.purchasedCredits.remaining, 0);
+  assert.equal(q11.entitlement.monthlyFree.used, 10);
+
+  // Deleting q11 NEVER restores the purchased credit
+  store.deleteQuotationDocument(uid, q11.quotation.id);
+  const afterDeleteCreditQuote = await entitlementService.getEntitlements({ uid });
+  assert.equal(afterDeleteCreditQuote.purchasedCredits.remaining, 0);
+  assert.equal(afterDeleteCreditQuote.purchasedCredits.consumed, 1);
+
+  // 7. 12th quotation is blocked again
+  await assert.rejects(
+    () =>
+      entitlementService.createAuthorizedQuotation({
+        uid,
+        quotation: createSampleQuotation(12),
+      }),
+    (err) => err.code === "QUOTA_EXCEEDED"
+  );
+});
+
+test("Monthly reset in IST restores 10 free quotations while preserving unconsumed purchased credits forever", async () => {
+  const store = createFullInMemoryStore();
+  let currentNow = Date.UTC(2026, 11, 20, 12, 0, 0); // Dec 2026 IST
+
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: {
+      async createOrder({ amountPaise, currency }) {
+        return { id: "order_pack_5", amount: amountPaise, currency, status: "created" };
+      },
+      async fetchPayment(paymentId) {
+        return { id: paymentId, order_id: "order_pack_5", amount: 5000, currency: "INR", status: "captured" };
+      },
+    },
+    nowMs: () => currentNow,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => currentNow });
+  const uid = "uid_monthly_reset";
+
+  // Buy 5 credits and use 10 free + 2 credits in December -> 3 credits remain
+  const order = await paymentService.createOrder({ uid, planType: PLAN_PER_QUOTATION, quantity: 5 });
+  const sig = computePaymentSignature(order.orderId, "pay_pack_5", TEST_KEY_SECRET);
+  await paymentService.verifyPayment({
+    uid,
+    razorpayOrderId: order.orderId,
+    razorpayPaymentId: "pay_pack_5",
+    razorpaySignature: sig,
+  });
+
+  for (let i = 1; i <= 12; i++) {
+    await entitlementService.createAuthorizedQuotation({ uid, quotation: createSampleQuotation(i) });
+  }
+  const decSnap = await entitlementService.getEntitlements({ uid });
+  assert.equal(decSnap.period.periodId, "2026-12");
+  assert.equal(decSnap.monthlyFree.used, 10);
+  assert.equal(decSnap.monthlyFree.remaining, 0);
+  assert.equal(decSnap.purchasedCredits.remaining, 3);
+
+  // Advance clock into Jan 2027 IST
+  currentNow = Date.UTC(2027, 0, 2, 6, 0, 0);
+  const janSnap = await entitlementService.getEntitlements({ uid });
+  assert.equal(janSnap.period.periodId, "2027-01");
+  assert.equal(janSnap.monthlyFree.used, 0);
+  assert.equal(janSnap.monthlyFree.remaining, 10);
+  assert.equal(janSnap.purchasedCredits.remaining, 3); // Survived reset!
+  assert.equal(janSnap.totalAvailableQuotations, 13);
+
+  // Creating a quotation in Jan consumes FREE_MONTHLY first, leaving 3 credits untouched
+  const janQ1 = await entitlementService.createAuthorizedQuotation({
+    uid,
+    quotation: createSampleQuotation(101),
+  });
+  assert.equal(janQ1.entitlementTypeUsed, ENTITLEMENT_TYPE_FREE);
+  assert.equal(janQ1.entitlement.monthlyFree.used, 1);
+  assert.equal(janQ1.entitlement.purchasedCredits.remaining, 3);
+});
+
+test("Premium membership grants unlimited quotations without consuming free quota or credits, stacks on renewal, and auto-expires", async () => {
+  const store = createFullInMemoryStore();
+  let currentNow = Date.UTC(2026, 11, 1, 10, 0, 0);
+  let orderSeq = 0;
+
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: {
+      async createOrder({ amountPaise, currency }) {
+        orderSeq += 1;
+        return { id: `order_prem_${orderSeq}`, amount: amountPaise, currency, status: "created" };
+      },
+      async fetchPayment(paymentId) {
+        return {
+          id: paymentId,
+          order_id: `order_prem_${orderSeq}`,
+          amount: 10000,
+          currency: "INR",
+          status: "captured",
+        };
+      },
+    },
+    nowMs: () => currentNow,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => currentNow });
+  const uid = "uid_premium_lifecycle";
+
+  // Seed 2 purchased credits first to verify Premium does NOT consume them
+  store.users.set(uid, {
+    userId: uid,
+    subscriptionPlan: "PER_QUOTATION",
+    paidQuotationCredits: 2,
+    purchasedCreditsTotal: 2,
+    purchasedCreditsConsumed: 0,
+  });
+
+  // Activate 30-day Monthly Premium
+  const o1 = await paymentService.createOrder({ uid, planType: PLAN_MONTHLY_PREMIUM, quantity: 1 });
+  const sig1 = computePaymentSignature(o1.orderId, "pay_prem_1", TEST_KEY_SECRET);
+  const v1 = await paymentService.verifyPayment({
+    uid,
+    razorpayOrderId: o1.orderId,
+    razorpayPaymentId: "pay_prem_1",
+    razorpaySignature: sig1,
+  });
+  assert.equal(v1.subscriptionPlan, PLAN_MONTHLY_PREMIUM);
+  assert.equal(v1.subscriptionExpiresAtMillis, currentNow + THIRTY_DAYS_MS);
+
+  // Create 15 quotations while Premium -> all succeed via PREMIUM_MEMBERSHIP, freeUsed stays 0, credits stay 2
+  for (let i = 1; i <= 15; i++) {
+    const res = await entitlementService.createAuthorizedQuotation({
+      uid,
+      quotation: createSampleQuotation(i),
+    });
+    assert.equal(res.entitlementTypeUsed, ENTITLEMENT_TYPE_PREMIUM);
+    assert.equal(res.entitlement.unlimited, true);
+    assert.equal(res.entitlement.monthlyFree.used, 0);
+    assert.equal(res.entitlement.purchasedCredits.remaining, 2);
+  }
+
+  // Renew after 10 days -> stacks +30 days onto original expiry (total 60 days from start)
+  currentNow += 10 * 24 * 60 * 60 * 1000;
+  const o2 = await paymentService.createOrder({ uid, planType: PLAN_MONTHLY_PREMIUM, quantity: 1 });
+  const sig2 = computePaymentSignature(o2.orderId, "pay_prem_2", TEST_KEY_SECRET);
+  const v2 = await paymentService.verifyPayment({
+    uid,
+    razorpayOrderId: o2.orderId,
+    razorpayPaymentId: "pay_prem_2",
+    razorpaySignature: sig2,
+  });
+  const originalStart = Date.UTC(2026, 11, 1, 10, 0, 0);
+  assert.equal(v2.subscriptionExpiresAtMillis, originalStart + 2 * THIRTY_DAYS_MS);
+
+  // Advance clock past expiry -> automatically reverts to EXPIRED without opening app
+  currentNow = originalStart + 2 * THIRTY_DAYS_MS + 1000;
+  const expiredSnap = await entitlementService.getEntitlements({ uid });
+  assert.equal(expiredSnap.premium.active, false);
+  assert.equal(expiredSnap.premium.status, "EXPIRED");
+  assert.equal(expiredSnap.unlimited, false);
+  assert.equal(expiredSnap.monthlyFree.remaining, 10);
+  assert.equal(expiredSnap.purchasedCredits.remaining, 2);
+
+  // Next quote consumes FREE_MONTHLY again
+  const postExpiryQuote = await entitlementService.createAuthorizedQuotation({
+    uid,
+    quotation: createSampleQuotation(99),
+  });
+  assert.equal(postExpiryQuote.entitlementTypeUsed, ENTITLEMENT_TYPE_FREE);
+});
+
+test("Concurrent quotation requests competing for 1 last remaining slot allow strictly 1 and reject the rest", async () => {
+  const store = createFullInMemoryStore();
+  const nowMillis = Date.UTC(2026, 11, 15, 10, 0, 0);
+  const entitlementService = createEntitlementService({ store, nowMs: () => nowMillis });
+  const uid = "uid_concurrency";
+
+  // Exhaust 9 of 10 free quotations -> only 1 slot left
+  for (let i = 1; i <= 9; i++) {
+    await entitlementService.createAuthorizedQuotation({ uid, quotation: createSampleQuotation(i) });
+  }
+
+  // Fire 4 concurrent requests simultaneously
+  const results = await Promise.allSettled([
+    entitlementService.createAuthorizedQuotation({ uid, quotation: createSampleQuotation(101) }),
+    entitlementService.createAuthorizedQuotation({ uid, quotation: createSampleQuotation(102) }),
+    entitlementService.createAuthorizedQuotation({ uid, quotation: createSampleQuotation(103) }),
+    entitlementService.createAuthorizedQuotation({ uid, quotation: createSampleQuotation(104) }),
+  ]);
+
+  const fulfilled = results.filter((r) => r.status === "fulfilled");
+  const rejected = results.filter((r) => r.status === "rejected");
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 3);
+  for (const r of rejected) {
+    assert.equal(r.reason.status, 403);
+    assert.equal(r.reason.code, "QUOTA_EXCEEDED");
+  }
+
+  const finalSnap = await entitlementService.getEntitlements({ uid });
+  assert.equal(finalSnap.monthlyFree.used, 10);
+  assert.equal(finalSnap.monthlyFree.remaining, 0);
+  assert.equal(store.listUserQuotations(uid).length, 10);
+});
+
+test("Failed/pending payment grants zero entitlements and duplicate webhook/verify is idempotent", async () => {
+  const store = createFullInMemoryStore();
+  const nowMillis = Date.UTC(2026, 11, 15, 10, 0, 0);
+  let providerStatus = "authorized";
+
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: {
+      async createOrder({ amountPaise, currency }) {
+        return { id: "order_idemp_1", amount: amountPaise, currency, status: "created" };
+      },
+      async fetchPayment(paymentId) {
+        return {
+          id: paymentId,
+          order_id: "order_idemp_1",
+          amount: 2000,
+          currency: "INR",
+          status: providerStatus,
+        };
+      },
+    },
+    nowMs: () => nowMillis,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => nowMillis });
+  const uid = "uid_idemp";
+
+  const order = await paymentService.createOrder({ uid, planType: PLAN_PER_QUOTATION, quantity: 2 });
+  const sig = computePaymentSignature(order.orderId, "pay_idemp_1", TEST_KEY_SECRET);
+
+  // Pending -> 0 credits granted
+  const pendingRes = await paymentService.verifyPayment({
+    uid,
+    razorpayOrderId: order.orderId,
+    razorpayPaymentId: "pay_idemp_1",
+    razorpaySignature: sig,
+  });
+  assert.equal(pendingRes.pending, true);
+  assert.equal((await entitlementService.getEntitlements({ uid })).purchasedCredits.remaining, 0);
+
+  // Failed -> 0 credits granted
+  providerStatus = "failed";
+  await assert.rejects(
+    () =>
+      paymentService.verifyPayment({
+        uid,
+        razorpayOrderId: order.orderId,
+        razorpayPaymentId: "pay_idemp_1",
+        razorpaySignature: sig,
+      }),
+    (err) => err.code === "PAYMENT_NOT_CAPTURED"
+  );
+  assert.equal((await entitlementService.getEntitlements({ uid })).purchasedCredits.remaining, 0);
+
+  // Now captured -> grants +2 once; repeated verify + webhook grant 0 additional credits
+  providerStatus = "captured";
+  await paymentService.verifyPayment({
+    uid,
+    razorpayOrderId: order.orderId,
+    razorpayPaymentId: "pay_idemp_1",
+    razorpaySignature: sig,
+  });
+  const secondVerify = await paymentService.verifyPayment({
+    uid,
+    razorpayOrderId: order.orderId,
+    razorpayPaymentId: "pay_idemp_1",
+    razorpaySignature: sig,
+  });
+  assert.equal(secondVerify.alreadyProcessed, true);
+
+  const webhookBody = JSON.stringify({
+    event: "payment.captured",
+    created_at: 1700000000,
+    payload: {
+      payment: {
+        entity: { id: "pay_idemp_1", order_id: order.orderId, amount: 2000, currency: "INR" },
+      },
+    },
+  });
+  const webhookSig = nodeCrypto
+    .createHmac("sha256", TEST_WEBHOOK_SECRET)
+    .update(webhookBody)
+    .digest("hex");
+  await paymentService.handleWebhook({
+    rawBody: webhookBody,
+    signature: webhookSig,
+    eventId: "evt_idemp_1",
+  });
+
+  const finalEnt = await entitlementService.getEntitlements({ uid });
+  assert.equal(finalEnt.purchasedCredits.total, 2);
+  assert.equal(finalEnt.purchasedCredits.remaining, 2);
+});
+
+test("HTTP router enforces Bearer auth on GET /api/entitlements and POST /api/quotations and returns structured 403 QUOTA_EXCEEDED", async () => {
+  const store = createFullInMemoryStore();
+  const nowMillis = Date.UTC(2026, 11, 15, 10, 0, 0);
+  const paymentService = createPaymentService({
+    config: { razorpayKeyId: TEST_KEY_ID, razorpayKeySecret: TEST_KEY_SECRET },
+    store,
+    nowMs: () => nowMillis,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => nowMillis });
+  const handler = createHttpHandler({
+    paymentService,
+    entitlementService,
+    verifyIdToken: async (token) => {
+      if (token === "valid_token_a") return { uid: "uid_http_a" };
+      throw new Error("Invalid");
+    },
+  });
+
+  // Unauthenticated rejected with 401
+  const res401 = createMockRes();
+  await handler({ method: "GET", path: "/api/entitlements", headers: {} }, res401);
+  assert.equal(res401.statusCode, 401);
+
+  // Authenticated GET /api/entitlements succeeds
+  const res200 = createMockRes();
+  await handler(
+    { method: "GET", path: "/api/entitlements", headers: { Authorization: "Bearer valid_token_a" } },
+    res200
+  );
+  assert.equal(res200.statusCode, 200);
+  assert.equal(res200.body.monthlyFree.allowance, 10);
+
+  // Authenticated POST /api/quotations succeeds with 201
+  const res201 = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/quotations",
+      headers: { Authorization: "Bearer valid_token_a" },
+      body: { quotation: createSampleQuotation(1) },
+    },
+    res201
+  );
+  assert.equal(res201.statusCode, 201);
+  assert.equal(res201.body.created, true);
+  assert.equal(res201.body.entitlement.monthlyFree.used, 1);
+
+  // Exhaust remaining 9 quotes, then verify HTTP 403 response shape
+  for (let i = 2; i <= 10; i++) {
+    const r = createMockRes();
+    await handler(
+      {
+        method: "POST",
+        path: "/api/quotations",
+        headers: { Authorization: "Bearer valid_token_a" },
+        body: { quotation: createSampleQuotation(i) },
+      },
+      r
+    );
+    assert.equal(r.statusCode, 201);
+  }
+
+  const res403 = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/quotations",
+      headers: { Authorization: "Bearer valid_token_a" },
+      body: { quotation: createSampleQuotation(11) },
+    },
+    res403
+  );
+  assert.equal(res403.statusCode, 403);
+  assert.equal(res403.body.error.code, "QUOTA_EXCEEDED");
+  assert.equal(res403.body.error.message, QUOTA_EXCEEDED_MESSAGE);
+  assert.equal(res403.body.error.details.entitlement.monthlyFree.remaining, 0);
+});
+
+test("POST /api/quotations enforces INR currency, computes exact 2-decimal numeric totals, rejects non-INR, and normalizes duplicate /api paths", async () => {
+  const store = createFullInMemoryStore();
+  const nowMillis = Date.UTC(2026, 11, 15, 10, 0, 0);
+  const paymentService = createPaymentService({
+    config: { razorpayKeyId: TEST_KEY_ID, razorpayKeySecret: TEST_KEY_SECRET },
+    store,
+    nowMs: () => nowMillis,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => nowMillis });
+  const handler = createHttpHandler({
+    paymentService,
+    entitlementService,
+    verifyIdToken: async (token) => {
+      if (token === "valid_token_inr") return { uid: "uid_http_inr" };
+      throw new Error("Invalid");
+    },
+  });
+
+  // 1. Non-INR currency rejected with 400 UNSUPPORTED_CURRENCY
+  const badCurrencyRes = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/quotations",
+      headers: { Authorization: "Bearer valid_token_inr" },
+      body: {
+        quotation: {
+          ...createSampleQuotation(1),
+          currency: "USD",
+        },
+      },
+    },
+    badCurrencyRes
+  );
+  assert.equal(badCurrencyRes.statusCode, 400);
+  assert.equal(badCurrencyRes.body.error.code, "UNSUPPORTED_CURRENCY");
+
+  // 2. Duplicate /api/api/quotations/ path normalized cleanly + exact 2-decimal numeric totals (no floating-point drift)
+  const numericRes = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/api/quotations/",
+      headers: { Authorization: "Bearer valid_token_inr" },
+      body: {
+        quotation: {
+          ...createSampleQuotation(2),
+          currency: "INR",
+          items: [
+            {
+              productId: "prod_decimal",
+              productName: "Precision Bolt",
+              quantity: 3,
+              rate: 19.99,
+              taxPercent: 18,
+            },
+          ],
+        },
+      },
+    },
+    numericRes
+  );
+  assert.equal(numericRes.statusCode, 201);
+  assert.equal(numericRes.body.quotation.currency, "INR");
+  assert.equal(typeof numericRes.body.quotation.subtotal, "number");
+  assert.equal(typeof numericRes.body.quotation.taxAmount, "number");
+  assert.equal(typeof numericRes.body.quotation.grandTotal, "number");
+  assert.equal(numericRes.body.quotation.subtotal, 59.97);
+  assert.equal(numericRes.body.quotation.taxAmount, 10.79);
+  assert.equal(numericRes.body.quotation.grandTotal, 70.76);
+  assert.equal(typeof numericRes.body.quotation.items[0].rate, "number");
+  assert.equal(typeof numericRes.body.quotation.items[0].amount, "number");
+  assert.equal(numericRes.body.quotation.items[0].amount, 70.76);
+});
+

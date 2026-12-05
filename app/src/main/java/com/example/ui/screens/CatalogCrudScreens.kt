@@ -72,6 +72,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1535,6 +1539,10 @@ fun TermsSectionSegmentedBar(
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 48.dp)
+                        .semantics {
+                            role = Role.Tab
+                            selected = isSelected
+                        }
                         .testTag(testTagName)
                 ) {
                     Box(
@@ -1615,15 +1623,20 @@ private fun TermConditionItemCard(
                             onClick = onToggleDefault,
                             shape = RoundedCornerShape(50),
                             color = if (term.defaultSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier.heightIn(min = 36.dp)
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    role = Role.Switch
+                                    selected = term.defaultSelected
+                                }
                         ) {
                             Box(
                                 contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 Text(
                                     text = if (term.defaultSelected) "Default" else "Optional",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Medium,
                                     color = if (term.defaultSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                                 )

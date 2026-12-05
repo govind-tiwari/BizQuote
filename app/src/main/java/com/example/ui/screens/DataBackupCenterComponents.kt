@@ -373,7 +373,7 @@ fun DataBackupAndCloudSectionCard(
                                 localBackupStatusInfo = DataBackupHelper.getLatestLocalBackupInfo(context)
                                 onShowMessage("Full backup saved to ${export.savedDisplayPath}")
                             }.onFailure { err ->
-                                onShowMessage(err.localizedMessage ?: "Local backup failed.")
+                                onShowMessage(AppErrorHandler.mapException(err, "save local backup").userSummary)
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -488,7 +488,7 @@ fun DataBackupAndCloudSectionCard(
                                                     jsonPayload = json
                                                 )
                                             }.onFailure { err ->
-                                                onShowMessage(err.localizedMessage ?: "No local backup found.")
+                                                onShowMessage(AppErrorHandler.mapException(err, "read local backup").userSummary)
                                             }
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),

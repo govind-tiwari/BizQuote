@@ -6,6 +6,7 @@ import android.graphics.Color as AndroidColor
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,19 +37,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -80,6 +88,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
@@ -87,15 +99,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.BusinessProfile
 import com.example.data.CloudBackupSnapshot
+import com.example.data.CurrencyConfig
 import com.example.data.Customer
+import com.example.data.EntitlementSummary
 import com.example.data.Product
 import com.example.data.Quotation
+import com.example.data.QuotaPolicyHelper
 import com.example.data.RazorpayPayment
 import com.example.data.TermCondition
 import com.example.data.UiState
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.AppThemeSpec
 import com.example.ui.theme.FontOption
 import com.example.ui.theme.Ink950
@@ -128,12 +145,24 @@ fun BusinessProfileScreen(
     customers: List<Customer> = emptyList(),
     products: List<Product> = emptyList(),
     terms: List<TermCondition> = emptyList(),
+    termsState: UiState<List<TermCondition>> = UiState.Success(terms),
     quotations: List<Quotation> = emptyList(),
     payments: List<RazorpayPayment> = emptyList(),
     cloudBackups: List<CloudBackupSnapshot> = emptyList(),
+    entitlementSummary: EntitlementSummary = QuotaPolicyHelper.computeEntitlementSummary((profileState as? UiState.Success)?.data, null),
     isBusy: Boolean = false,
     appearanceState: UserAppearanceState = UserAppearanceState.DEFAULT,
+    requestedSection: String? = null,
+    openedDirectlyFromHome: Boolean = false,
+    hubResetSignal: Int = 0,
+    onSectionConsumed: () -> Unit = {},
+    onReturnToHome: () -> Unit = {},
+    onSaveTerm: (TermCondition) -> Unit = {},
+    onDeleteTerm: (String) -> Unit = {},
+    onSeedSampleData: () -> Unit = {},
+    onRetrySync: () -> Unit = {},
     onOpenPlansAndBilling: () -> Unit = {},
+    onSelectThemeMode: (AppThemeMode) -> Unit = {},
     onSelectTheme: (String) -> Unit = {},
     onSaveCustomTheme: (AppThemeSpec) -> Result<Unit> = { Result.success(Unit) },
     onDeleteCustomTheme: (String) -> Unit = {},
@@ -148,17 +177,22 @@ fun BusinessProfileScreen(
     onRestoreFromJson: (String) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     onSaveProfile: (BusinessProfile) -> Unit,
-    @Suppress("UNUSED_PARAMETER")
-    onChangePassword: (BusinessProfile?, String, String) -> Unit = { _, _, _ -> },
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     val semanticColors = LocalSemanticStatusColors.current
     val currentProfile = (profileState as? UiState.Success)?.data
 
-    // Focused 4-tab Settings architecture (defaults to Business Info)
-    var activeSubTab by remember { mutableStateOf("INFO") }
+    // Vertical Settings Hub (null = Hub Overview, non-null = focused sub-screen)
+    var activeSubTab by remember { mutableStateOf<String?>(null) }
     var pendingSubTabSwitch by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(requestedSection) {
+        if (!requestedSection.isNullOrBlank()) {
+            activeSubTab = requestedSection
+            onSectionConsumed()
+        }
+    }
 
     var businessName by remember { mutableStateOf("") }
     var tagline by remember { mutableStateOf("") }
@@ -169,7 +203,6 @@ fun BusinessProfileScreen(
     var website by remember { mutableStateOf("") }
     var bankDetails by remember { mutableStateOf("") }
     var quotePrefix by remember { mutableStateOf("BQ-") }
-    var currencySymbol by remember { mutableStateOf("₹") }
     var logoBase64 by remember { mutableStateOf("") }
     var signatureBase64 by remember { mutableStateOf("") }
     var headerBase64 by remember { mutableStateOf("") }
@@ -195,7 +228,6 @@ fun BusinessProfileScreen(
             website = profile.website
             bankDetails = profile.bankDetails
             quotePrefix = profile.quotePrefix.ifBlank { "BQ-" }
-            currencySymbol = profile.currencySymbol.ifBlank { "₹" }
             logoBase64 = profile.logoBase64
             signatureBase64 = profile.signatureBase64
             headerBase64 = profile.headerBase64
@@ -218,8 +250,7 @@ fun BusinessProfileScreen(
         taxId,
         website,
         bankDetails,
-        quotePrefix,
-        currencySymbol
+        quotePrefix
     ) {
         val base = currentProfile
         if (base == null) {
@@ -240,8 +271,7 @@ fun BusinessProfileScreen(
                 taxId != base.taxId ||
                 website != base.website ||
                 bankDetails != base.bankDetails ||
-                quotePrefix != base.quotePrefix.ifBlank { "BQ-" } ||
-                currencySymbol != base.currencySymbol.ifBlank { "₹" }
+                quotePrefix != base.quotePrefix.ifBlank { "BQ-" }
         }
     }
 
@@ -266,7 +296,8 @@ fun BusinessProfileScreen(
             website = website.trim(),
             bankDetails = bankDetails.trim(),
             quotePrefix = quotePrefix.trim().ifBlank { "BQ-" },
-            currencySymbol = currencySymbol.ifBlank { "₹" },
+            currency = CurrencyConfig.CODE_INR,
+            currencySymbol = CurrencyConfig.SYMBOL_INR,
             passwordPin = currentProfile?.passwordPin.orEmpty(),
             logoBase64 = overrideLogo,
             signatureBase64 = overrideSignature,
@@ -329,102 +360,113 @@ fun BusinessProfileScreen(
 
     val dashedOutlineColor = MaterialTheme.colorScheme.outline
 
+    fun requestNavigateToSubTab(target: String?) {
+        if (target == activeSubTab) return
+        if (activeSubTab == "INFO" && hasUnsavedInfoChanges) {
+            pendingSubTabSwitch = target ?: "HUB"
+        } else {
+            activeSubTab = target
+        }
+    }
+
+    fun requestNavigateBack() {
+        if (openedDirectlyFromHome && activeSubTab == "INFO") {
+            if (hasUnsavedInfoChanges) {
+                pendingSubTabSwitch = "HOME"
+            } else {
+                activeSubTab = null
+                onReturnToHome()
+            }
+        } else {
+            requestNavigateToSubTab(null)
+        }
+    }
+
+    var lastHandledHubReset by remember { mutableStateOf(hubResetSignal) }
+    LaunchedEffect(hubResetSignal) {
+        if (hubResetSignal != lastHandledHubReset) {
+            lastHandledHubReset = hubResetSignal
+            if (activeSubTab != null) {
+                requestNavigateToSubTab(null)
+            }
+        }
+    }
+
+    BackHandler(enabled = activeSubTab != null) {
+        requestNavigateBack()
+    }
+
+    val subScreenTitle = when (activeSubTab) {
+        "INFO" -> "Business Profile"
+        "BRANDING" -> "PDF Branding & Signature"
+        "TERMS" -> "Terms & Conditions"
+        "APPEARANCE" -> "Appearance"
+        "BACKUP" -> "Backup & Restore"
+        "BILLING" -> "Plans & Billing"
+        else -> "Settings"
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Top Header Bar + 4 Focused Sub-Tabs
-        Column(
+        // Top Header Bar (Hub vs Sub-Screen with Back button)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
             ) {
-                Text(
-                    text = "Business & Settings",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Surface(
-                    onClick = { showSignOutConfirm = true },
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("sign_out_button")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                if (activeSubTab != null) {
+                    IconButton(
+                        onClick = { requestNavigateBack() },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("settings_back_to_hub_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
-                            contentDescription = "Sign Out",
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Sign Out",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            fontWeight = FontWeight.SemiBold
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = if (openedDirectlyFromHome && activeSubTab == "INFO") {
+                                "Back to Home"
+                            } else {
+                                "Back to Settings"
+                            },
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                    Spacer(Modifier.width(4.dp))
                 }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val subTabs = listOf(
-                    "INFO" to "Business Info",
-                    "BRANDING" to "Branding",
-                    "APPEARANCE" to "Appearance",
-                    "BACKUP" to "Backup & Data",
-                    "BILLING" to "Plans & Billing"
-                )
-                subTabs.forEach { (tabKey, label) ->
-                    val isSelected = activeSubTab == tabKey
-                    Surface(
-                        onClick = {
-                            if (tabKey != activeSubTab) {
-                                if (activeSubTab == "INFO" && hasUnsavedInfoChanges) {
-                                    pendingSubTabSwitch = tabKey
-                                } else {
-                                    activeSubTab = tabKey
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("settings_subtab_${tabKey.lowercase()}")
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        Text(
+                            text = subScreenTitle,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (activeSubTab == null && entitlementSummary.isPremiumActive) {
+                            PremiumIdentityBadge(
+                                label = "PREMIUM",
+                                compact = true,
+                                testTagValue = "settings_hub_premium_badge"
                             )
                         }
+                    }
+                    if (activeSubTab == null && userEmailOrPhone.isNotBlank()) {
+                        Text(
+                            text = userEmailOrPhone,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -432,21 +474,130 @@ fun BusinessProfileScreen(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
 
-        // Scrollable Settings Body
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (!brandingUploadError.isNullOrBlank()) {
-                ValidationErrorBanner(
-                    message = brandingUploadError,
-                    testTagValue = "branding_upload_error_banner"
+        if (activeSubTab == "TERMS") {
+            Box(modifier = Modifier.weight(1f)) {
+                TermsCrudScreen(
+                    termsState = termsState,
+                    isBusy = isBusy,
+                    onSaveTerm = onSaveTerm,
+                    onDeleteTerm = onDeleteTerm,
+                    onSeedSampleData = onSeedSampleData,
+                    onRetrySync = onRetrySync
                 )
             }
+        } else {
+            // Scrollable Settings Body (Hub Overview OR Focused Sub-Screen)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (activeSubTab == null) {
+                    val configuredAssetsCount = listOf(logoBase64, signatureBase64, headerBase64, footerBase64)
+                        .count { it.isNotBlank() }
+                    val planSummary = entitlementSummary.shortStatusLabel()
+
+                    SettingsGroupSection(title = "Workspace") {
+                        SettingsHubRow(
+                            icon = Icons.Default.Business,
+                            title = "Business Profile",
+                            subtitle = businessName.ifBlank { "Add company name, GSTIN & bank details" },
+                            testTagValue = "settings_subtab_info",
+                            onClick = { requestNavigateToSubTab("INFO") }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsHubRow(
+                            icon = Icons.Default.Brush,
+                            title = "PDF Branding & Signature",
+                            subtitle = if (configuredAssetsCount > 0) {
+                                "$configuredAssetsCount of 4 brand assets configured"
+                            } else {
+                                "Logo, signature, header & footer banners"
+                            },
+                            testTagValue = "settings_subtab_branding",
+                            onClick = { requestNavigateToSubTab("BRANDING") }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsHubRow(
+                            icon = Icons.Default.Description,
+                            title = "Terms & Conditions",
+                            subtitle = "${terms.size} saved clause(s) for quotes & invoices",
+                            testTagValue = "settings_subtab_terms",
+                            onClick = { requestNavigateToSubTab("TERMS") }
+                        )
+                    }
+
+                    SettingsGroupSection(title = "Preferences & Data") {
+                        SettingsHubRow(
+                            icon = Icons.Default.Palette,
+                            title = "Appearance",
+                            subtitle = "${appearanceState.themeMode.label} · ${appearanceState.activeTheme.name} · ${appearanceState.activeFont.displayName}",
+                            testTagValue = "settings_subtab_appearance",
+                            onClick = { requestNavigateToSubTab("APPEARANCE") }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsHubRow(
+                            icon = Icons.Default.CloudUpload,
+                            title = "Backup & Restore",
+                            subtitle = "Cloud sync active · ${cloudBackups.size} cloud snapshot(s)",
+                            testTagValue = "settings_subtab_backup",
+                            onClick = { requestNavigateToSubTab("BACKUP") }
+                        )
+                    }
+
+                    SettingsGroupSection(title = "Account & Plan") {
+                        SettingsHubRow(
+                            icon = Icons.Default.WorkspacePremium,
+                            title = "Plans & Billing",
+                            subtitle = planSummary,
+                            testTagValue = "settings_subtab_billing",
+                            onClick = { requestNavigateToSubTab("BILLING") }
+                        )
+                    }
+
+                    Surface(
+                        onClick = { showSignOutConfirm = true },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("sign_out_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                contentDescription = "Sign Out",
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Sign Out",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+
+                if (!brandingUploadError.isNullOrBlank()) {
+                    ValidationErrorBanner(
+                        message = brandingUploadError,
+                        testTagValue = "branding_upload_error_banner"
+                    )
+                }
 
             // ================================================================
             // TAB 1: BUSINESS INFO
@@ -483,11 +634,23 @@ fun BusinessProfileScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = "Business Details on Documents",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Business Details on Documents",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (entitlementSummary.isPremiumActive) {
+                                    PremiumIdentityBadge(
+                                        label = "PREMIUM",
+                                        compact = true,
+                                        testTagValue = "business_info_premium_badge"
+                                    )
+                                }
+                            }
                             Text(
                                 text = "Contact details are optional. When 'Only Show Header & Footer' is active in Branding, Company Name text is hidden whenever a Header banner is uploaded.",
                                 style = MaterialTheme.typography.bodySmall,
@@ -509,7 +672,7 @@ fun BusinessProfileScreen(
                                     businessName = it
                                     profileErrors = profileErrors - "businessName"
                                 },
-                                label = { Text("Business / Company Name (Optional)") },
+                                label = { Text("Business / Company Name") },
                                 leadingIcon = { Icon(Icons.Default.Business, contentDescription = null) },
                                 isError = profileErrors.containsKey("businessName"),
                                 singleLine = true,
@@ -579,53 +742,30 @@ fun BusinessProfileScreen(
                                 FieldErrorText(profileErrors["quotePrefix"], testTagValue = "business_quote_prefix_error")
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                OutlinedTextField(
-                                    value = currencySymbol,
-                                    onValueChange = {
-                                        currencySymbol = it
-                                        profileErrors = profileErrors - "currencySymbol"
-                                    },
-                                    label = { Text("Currency *") },
-                                    isError = profileErrors.containsKey("currencySymbol"),
-                                    singleLine = true,
+                                Surface(
                                     shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("business_currency_input")
-                                )
-                                FieldErrorText(profileErrors["currencySymbol"], testTagValue = "business_currency_error")
-                            }
-                        }
-
-                        // Quick Currency Selector (48dp touch targets)
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val currencies = listOf("₹" to "₹ INR", "$" to "$ USD", "€" to "€ EUR", "£" to "£ GBP", "AED " to "AED")
-                            currencies.forEach { (sym, label) ->
-                                val isSelected = currencySymbol == sym
-                                Surface(
-                                    onClick = {
-                                        currencySymbol = sym
-                                        profileErrors = profileErrors - "currencySymbol"
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("currency_chip_${sym.trim()}")
+                                        .heightIn(min = 56.dp)
+                                        .padding(top = 8.dp)
+                                        .testTag("business_currency_inr_display")
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    Column(
+                                        verticalArrangement = Arrangement.Center,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                                     ) {
                                         Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            text = "Currency",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "${CurrencyConfig.CODE_INR} (${CurrencyConfig.SYMBOL_INR})",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -734,7 +874,7 @@ fun BusinessProfileScreen(
                                     website = website,
                                     bankDetails = bankDetails,
                                     quotePrefix = quotePrefix,
-                                    currencySymbol = currencySymbol
+                                    currencySymbol = CurrencyConfig.SYMBOL_INR
                                 )
                                 profileErrors = validationErrors
                                 if (validationErrors.isEmpty()) {
@@ -1376,6 +1516,7 @@ fun BusinessProfileScreen(
             if (activeSubTab == "APPEARANCE") {
                 AppearanceSettingsSection(
                     appearanceState = appearanceState,
+                    onSelectThemeMode = onSelectThemeMode,
                     onSelectTheme = onSelectTheme,
                     onSaveCustomTheme = onSaveCustomTheme,
                     onDeleteCustomTheme = onDeleteCustomTheme,
@@ -1415,11 +1556,13 @@ fun BusinessProfileScreen(
                 BillingPlanSummaryCard(
                     businessProfile = currentProfile,
                     payments = payments,
+                    entitlementSummary = entitlementSummary,
                     onOpenPlansAndBilling = onOpenPlansAndBilling
                 )
             }
 
             Spacer(Modifier.height(80.dp))
+            }
         }
     }
 
@@ -1464,14 +1607,19 @@ fun BusinessProfileScreen(
     pendingSubTabSwitch?.let { targetTab ->
         DestructiveConfirmationDialog(
             title = "Discard unsaved changes?",
-            message = "You have unsaved edits in Business Info. If you switch tabs now, those changes will be discarded.",
-            confirmButtonText = "Discard & Switch",
+            message = "You have unsaved edits in Business Profile. If you leave now, those changes will be discarded.",
+            confirmButtonText = "Discard & Leave",
             cancelButtonText = "Keep Editing",
             onConfirm = {
                 syncFieldsFromProfile(currentProfile)
                 profileErrors = emptyMap()
-                activeSubTab = targetTab
                 pendingSubTabSwitch = null
+                if (targetTab == "HOME") {
+                    activeSubTab = null
+                    onReturnToHome()
+                } else {
+                    activeSubTab = if (targetTab == "HUB") null else targetTab
+                }
             },
             onDismiss = { pendingSubTabSwitch = null }
         )
@@ -1504,6 +1652,88 @@ fun BusinessProfileScreen(
                 onSignOut()
             },
             onDismiss = { showSignOutConfirm = false }
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroupSection(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHubRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    testTagValue: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag(testTagValue),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "Open $title",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
         )
     }
 }

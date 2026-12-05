@@ -59,20 +59,23 @@ function parseJsonBody(req) {
 }
 
 /**
- * Framework-agnostic HTTP handler for Firebase Cloud Functions v2 `onRequest`.
+ * Framework-agnostic HTTP handler for Firebase Cloud Functions v2 `onRequest` and Vercel.
  * Supports:
  * - GET  /api/health
+ * - GET  /api/entitlements
+ * - POST /api/quotations
  * - POST /api/create-order
  * - POST /api/verify-payment
  * - POST /api/razorpay-webhook
  */
-function createHttpHandler({ paymentService, verifyIdToken }) {
+function createHttpHandler({ paymentService, entitlementService = null, verifyIdToken }) {
   return async function handleRequest(req, res) {
     const method = String(req.method || "GET").toUpperCase();
     const rawPath = String(req.path || req.url || "/").split("?")[0];
     const normalizedPath =
       rawPath
         .replace(/^\/paymentApi(?=\/|$)/i, "")
+        .replace(/^(\/api)+(?=\/|$)/i, "/api")
         .replace(/\/+$/, "") || "/";
 
     try {
@@ -85,6 +88,43 @@ function createHttpHandler({ paymentService, verifyIdToken }) {
 
       if (method === "GET" && (normalizedPath === "/api/health" || normalizedPath === "/health")) {
         return sendJson(res, 200, { ok: true, service: "bizquote-razorpay-payments" });
+      }
+
+      if (
+        method === "GET" &&
+        (normalizedPath === "/api/entitlements" || normalizedPath === "/entitlements")
+      ) {
+        if (!entitlementService) {
+          throw new PaymentHttpError(
+            503,
+            "ENTITLEMENT_SERVICE_UNAVAILABLE",
+            "Entitlement service is not configured on this endpoint."
+          );
+        }
+        const user = await authenticateRequest(req, verifyIdToken);
+        const result = await entitlementService.getEntitlements({ uid: user.uid });
+        return sendJson(res, 200, result);
+      }
+
+      if (
+        method === "POST" &&
+        (normalizedPath === "/api/quotations" || normalizedPath === "/quotations")
+      ) {
+        if (!entitlementService) {
+          throw new PaymentHttpError(
+            503,
+            "ENTITLEMENT_SERVICE_UNAVAILABLE",
+            "Entitlement service is not configured on this endpoint."
+          );
+        }
+        const user = await authenticateRequest(req, verifyIdToken);
+        const body = parseJsonBody(req);
+        const payload = body && typeof body.quotation === "object" ? body.quotation : body;
+        const result = await entitlementService.createAuthorizedQuotation({
+          uid: user.uid,
+          quotation: payload,
+        });
+        return sendJson(res, 201, result);
       }
 
       if (
@@ -148,6 +188,7 @@ function createHttpHandler({ paymentService, verifyIdToken }) {
           error: {
             code: err.code,
             message: err.message,
+            ...(err.details ? { details: err.details } : {}),
           },
         });
       }

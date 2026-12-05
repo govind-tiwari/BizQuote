@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.example.data.BusinessProfile
+import com.example.data.CurrencyConfig
 import com.example.data.Customer
 import com.example.data.Product
 import com.example.data.Quotation
@@ -83,7 +84,8 @@ object DataBackupHelper {
                 put("website", businessProfile.website)
                 put("bankDetails", businessProfile.bankDetails)
                 put("quotePrefix", businessProfile.quotePrefix)
-                put("currencySymbol", businessProfile.currencySymbol)
+                put("currency", CurrencyConfig.CODE_INR)
+                put("currencySymbol", CurrencyConfig.SYMBOL_INR)
                 put("passwordPin", businessProfile.passwordPin)
                 put("onlyShowHeaderFooter", businessProfile.onlyShowHeaderFooter)
                 if (includeBannerImages) {
@@ -127,8 +129,9 @@ object DataBackupHelper {
                     put("name", p.name)
                     put("description", p.description)
                     put("unit", p.unit)
-                    put("rate", p.rate)
-                    put("taxPercent", p.taxPercent)
+                    put("rate", CurrencyConfig.roundAmount(p.rate))
+                    put("taxPercent", CurrencyConfig.roundAmount(p.taxPercent))
+                    put("currency", CurrencyConfig.CODE_INR)
                     put("sku", p.sku)
                 }
             )
@@ -192,10 +195,11 @@ object DataBackupHelper {
                     put("invoiceNumber", q.invoiceNumber)
                     put("invoiceDate", q.invoiceDate)
                     put("invoiceTerms", invoiceTermsArray)
-                    put("subtotal", q.subtotal)
-                    put("taxAmount", q.taxAmount)
-                    put("discountAmount", q.discountAmount)
-                    put("grandTotal", q.grandTotal)
+                    put("currency", CurrencyConfig.CODE_INR)
+                    put("subtotal", CurrencyConfig.roundAmount(q.subtotal))
+                    put("taxAmount", CurrencyConfig.roundAmount(q.taxAmount))
+                    put("discountAmount", CurrencyConfig.roundAmount(q.discountAmount))
+                    put("grandTotal", CurrencyConfig.roundAmount(q.grandTotal))
                     put("notes", q.notes)
                 }
             )
@@ -230,7 +234,8 @@ object DataBackupHelper {
                     website = p.optString("website", ""),
                     bankDetails = p.optString("bankDetails", ""),
                     quotePrefix = p.optString("quotePrefix", "QT-"),
-                    currencySymbol = p.optString("currencySymbol", "₹"),
+                    currency = CurrencyConfig.CODE_INR,
+                    currencySymbol = CurrencyConfig.SYMBOL_INR,
                     passwordPin = p.optString("passwordPin", ""),
                     logoBase64 = p.optString("logoBase64", ""),
                     signatureBase64 = p.optString("signatureBase64", ""),
@@ -274,8 +279,11 @@ object DataBackupHelper {
                             name = name,
                             description = p.optString("description", ""),
                             unit = p.optString("unit", "sq/ft").ifBlank { "sq/ft" },
-                            rate = p.optDouble("rate", 0.0).coerceAtLeast(0.0),
-                            taxPercent = p.optDouble("taxPercent", 0.0).coerceIn(0.0, 100.0),
+                            rate = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(p.opt("rate"), 0.0)),
+                            taxPercent = CurrencyConfig.roundAmount(
+                                CurrencyConfig.parseNumericSafely(p.opt("taxPercent"), 0.0).coerceIn(0.0, 100.0)
+                            ),
+                            currency = CurrencyConfig.CODE_INR,
                             sku = p.optString("sku", "")
                         )
                     )
@@ -312,11 +320,21 @@ object DataBackupHelper {
                 val lineItems = mutableListOf<QuoteLineItem>()
                 for (j in 0 until itemsArr.length()) {
                     val itemObj = itemsArr.optJSONObject(j) ?: continue
-                    val qty = itemObj.optDouble("quantity", 1.0).coerceAtLeast(0.01)
-                    val rate = itemObj.optDouble("rate", 0.0).coerceAtLeast(0.0)
-                    val tax = itemObj.optDouble("taxPercent", 0.0).coerceIn(0.0, 100.0)
-                    val base = qty * rate
-                    val amt = itemObj.optDouble("amount", base + (base * tax / 100.0)).coerceAtLeast(0.0)
+                    val qty = CurrencyConfig.roundQuantity(
+                        CurrencyConfig.parseNumericSafely(itemObj.opt("quantity"), 1.0).coerceAtLeast(0.01)
+                    )
+                    val rate = CurrencyConfig.roundAmount(
+                        CurrencyConfig.parseNumericSafely(itemObj.opt("rate"), 0.0).coerceAtLeast(0.0)
+                    )
+                    val tax = CurrencyConfig.roundAmount(
+                        CurrencyConfig.parseNumericSafely(itemObj.opt("taxPercent"), 0.0).coerceIn(0.0, 100.0)
+                    )
+                    val computedAmt = CurrencyConfig.computeLineAmount(qty, rate, tax)
+                    val amt = if (itemObj.has("amount")) {
+                        CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(itemObj.opt("amount"), computedAmt))
+                    } else {
+                        computedAmt
+                    }
                     lineItems.add(
                         QuoteLineItem(
                             productId = itemObj.optString("productId", "custom"),
@@ -364,10 +382,11 @@ object DataBackupHelper {
                             invoiceNumber = q.optString("invoiceNumber", ""),
                             invoiceDate = q.optString("invoiceDate", ""),
                             invoiceTerms = invoiceTerms,
-                            subtotal = q.optDouble("subtotal", 0.0).coerceAtLeast(0.0),
-                            taxAmount = q.optDouble("taxAmount", 0.0).coerceAtLeast(0.0),
-                            discountAmount = q.optDouble("discountAmount", 0.0).coerceAtLeast(0.0),
-                            grandTotal = q.optDouble("grandTotal", 0.0).coerceAtLeast(0.0),
+                            currency = CurrencyConfig.CODE_INR,
+                            subtotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("subtotal"), 0.0)),
+                            taxAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("taxAmount"), 0.0)),
+                            discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("discountAmount"), 0.0)),
+                            grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("grandTotal"), 0.0)),
                             notes = q.optString("notes", "")
                         )
                     )

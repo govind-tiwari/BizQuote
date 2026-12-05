@@ -5,6 +5,118 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.ceil
+
+/**
+ * Single standardized currency configuration for BizQuote (INR only).
+ * Keeps monetary values strictly numeric with 2-decimal HALF_UP rounding while keeping
+ * ISO currency code ("INR") and display symbol ("₹") cleanly separated from stored numbers.
+ */
+object CurrencyConfig {
+    const val CODE_INR = "INR"
+    const val SYMBOL_INR = "₹"
+
+    fun normalizeCode(raw: String?): String {
+        val cleaned = raw?.trim()?.uppercase(Locale.US).orEmpty()
+        return if (cleaned.isEmpty() || cleaned == CODE_INR) CODE_INR else CODE_INR
+    }
+
+    fun isSupportedCode(raw: String?): Boolean {
+        val cleaned = raw?.trim()?.uppercase(Locale.US).orEmpty()
+        return cleaned.isEmpty() || cleaned == CODE_INR
+    }
+
+    fun roundAmount(value: Double): Double {
+        if (!value.isFinite() || value <= 0.0) return 0.0
+        return BigDecimal.valueOf(value)
+            .setScale(2, RoundingMode.HALF_UP)
+            .toDouble()
+    }
+
+    fun roundQuantity(value: Double): Double {
+        if (!value.isFinite() || value <= 0.0) return 0.0
+        return BigDecimal.valueOf(value)
+            .setScale(4, RoundingMode.HALF_UP)
+            .stripTrailingZeros()
+            .toDouble()
+    }
+
+    fun computeLineBase(quantity: Double, rate: Double): BigDecimal {
+        val safeQty = if (quantity.isFinite() && quantity > 0.0) BigDecimal.valueOf(quantity) else BigDecimal.ZERO
+        val safeRate = if (rate.isFinite() && rate > 0.0) BigDecimal.valueOf(rate) else BigDecimal.ZERO
+        return safeQty.multiply(safeRate).setScale(2, RoundingMode.HALF_UP)
+    }
+
+    fun computeLineTax(quantity: Double, rate: Double, taxPercent: Double): BigDecimal {
+        val base = computeLineBase(quantity, rate)
+        val clampedTax = if (taxPercent.isFinite()) taxPercent.coerceIn(0.0, 100.0) else 0.0
+        return base.multiply(BigDecimal.valueOf(clampedTax))
+            .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP)
+    }
+
+    fun computeLineAmount(quantity: Double, rate: Double, taxPercent: Double): Double {
+        val base = computeLineBase(quantity, rate)
+        val tax = computeLineTax(quantity, rate, taxPercent)
+        return base.add(tax).setScale(2, RoundingMode.HALF_UP).toDouble()
+    }
+
+    data class QuotationTotals(
+        val subtotal: Double,
+        val taxAmount: Double,
+        val discountAmount: Double,
+        val grandTotal: Double
+    )
+
+    fun computeQuotationTotals(
+        items: List<QuoteLineItem>,
+        rawDiscount: Double = 0.0
+    ): QuotationTotals {
+        var subtotalBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+        var taxBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+        for (item in items) {
+            subtotalBd = subtotalBd.add(computeLineBase(item.quantity, item.rate))
+            taxBd = taxBd.add(computeLineTax(item.quantity, item.rate, item.taxPercent))
+        }
+        val discountBd = if (rawDiscount.isFinite() && rawDiscount > 0.0) {
+            BigDecimal.valueOf(rawDiscount).setScale(2, RoundingMode.HALF_UP)
+        } else {
+            BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+        }
+        val grandBd = subtotalBd.add(taxBd).subtract(discountBd).max(BigDecimal.ZERO)
+            .setScale(2, RoundingMode.HALF_UP)
+        return QuotationTotals(
+            subtotal = subtotalBd.toDouble(),
+            taxAmount = taxBd.toDouble(),
+            discountAmount = discountBd.toDouble(),
+            grandTotal = grandBd.toDouble()
+        )
+    }
+
+    /**
+     * Safely coerces Firestore/JSON numeric fields — including legacy string-encoded values
+     * (e.g. "1250.50" or "₹1,250.50") — into clean finite Doubles without mutating historical data.
+     */
+    fun parseNumericSafely(raw: Any?, fallback: Double = 0.0): Double {
+        val parsed = when (raw) {
+            is Number -> raw.toDouble()
+            is String -> raw.trim()
+                .replace("₹", "")
+                .replace("INR", "", ignoreCase = true)
+                .replace(",", "")
+                .trim()
+                .toDoubleOrNull()
+            else -> null
+        }
+        return if (parsed != null && parsed.isFinite()) parsed else fallback
+    }
+}
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -26,7 +138,8 @@ data class BusinessProfile(
     val website: String = "",
     val bankDetails: String = "",
     val quotePrefix: String = "QT-",
-    val currencySymbol: String = "₹",
+    val currency: String = CurrencyConfig.CODE_INR,
+    val currencySymbol: String = CurrencyConfig.SYMBOL_INR,
     val passwordPin: String = "",
     val logoBase64: String = "",
     val signatureBase64: String = "",
@@ -34,8 +147,12 @@ data class BusinessProfile(
     val footerBase64: String = "",
     val onlyShowHeaderFooter: Boolean = true,
     val subscriptionPlan: String = "FREE",
+    val subscriptionStartedAtMillis: Long = 0L,
     val subscriptionExpiresAtMillis: Long = 0L,
     val paidQuotationCredits: Int = 0,
+    val purchasedCreditsTotal: Int = 0,
+    val purchasedCreditsConsumed: Int = 0,
+    val entitlementUpdatedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -52,10 +169,24 @@ data class BusinessProfile(
             subscriptionExpiresAtMillis > nowMillis
     }
 
+    fun isMonthlyPremiumExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        return !isMonthlyPremiumActive(nowMillis) &&
+            subscriptionExpiresAtMillis > 0L &&
+            subscriptionExpiresAtMillis <= nowMillis
+    }
+
+    fun premiumMembershipStatus(nowMillis: Long = System.currentTimeMillis()): String {
+        return when {
+            isMonthlyPremiumActive(nowMillis) -> "ACTIVE"
+            isMonthlyPremiumExpired(nowMillis) -> "EXPIRED"
+            else -> "NONE"
+        }
+    }
+
     fun subscriptionRemainingDays(nowMillis: Long = System.currentTimeMillis()): Int {
         if (!isMonthlyPremiumActive(nowMillis)) return 0
         val diff = (subscriptionExpiresAtMillis - nowMillis).coerceAtLeast(0L)
-        return ((diff / Quotation.ONE_DAY_MS) + 1L).toInt()
+        return maxOf(1, ceil(diff.toDouble() / Quotation.ONE_DAY_MS.toDouble()).toInt())
     }
 }
 
@@ -84,6 +215,7 @@ data class Product(
     val unit: String = "pcs",
     val rate: Double = 0.0,
     val taxPercent: Double = 0.0,
+    val currency: String = CurrencyConfig.CODE_INR,
     val sku: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -187,27 +319,31 @@ data class QuoteLineItem(
         "productName" to productName.take(120),
         "description" to description.take(400),
         "unit" to unit.ifBlank { "pcs" }.take(30),
-        "quantity" to quantity,
-        "rate" to rate,
-        "taxPercent" to taxPercent,
-        "amount" to amount
+        "quantity" to CurrencyConfig.roundQuantity(quantity),
+        "rate" to CurrencyConfig.roundAmount(rate),
+        "taxPercent" to CurrencyConfig.roundAmount(taxPercent.coerceIn(0.0, 100.0)),
+        "amount" to CurrencyConfig.roundAmount(amount)
     )
 
     companion object {
         fun fromMap(map: Map<*, *>): QuoteLineItem {
-            val qty = (map["quantity"] as? Number)?.toDouble() ?: 1.0
-            val r = (map["rate"] as? Number)?.toDouble() ?: 0.0
-            val tax = (map["taxPercent"] as? Number)?.toDouble() ?: 0.0
-            val base = qty * r
-            val computedAmount = (map["amount"] as? Number)?.toDouble() ?: (base + (base * tax / 100.0))
+            val qty = CurrencyConfig.parseNumericSafely(map["quantity"], 1.0).coerceAtLeast(0.0001)
+            val r = CurrencyConfig.parseNumericSafely(map["rate"], 0.0).coerceAtLeast(0.0)
+            val tax = CurrencyConfig.parseNumericSafely(map["taxPercent"], 0.0).coerceIn(0.0, 100.0)
+            val fallbackAmount = CurrencyConfig.computeLineAmount(qty, r, tax)
+            val computedAmount = if (map.containsKey("amount")) {
+                CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(map["amount"], fallbackAmount))
+            } else {
+                fallbackAmount
+            }
             return QuoteLineItem(
                 productId = (map["productId"] as? String).orEmpty(),
                 productName = (map["productName"] as? String).orEmpty(),
                 description = (map["description"] as? String).orEmpty(),
                 unit = (map["unit"] as? String).orEmpty().ifBlank { "pcs" },
                 quantity = qty,
-                rate = r,
-                taxPercent = tax,
+                rate = CurrencyConfig.roundAmount(r),
+                taxPercent = CurrencyConfig.roundAmount(tax),
                 amount = computedAmount
             )
         }
@@ -232,11 +368,14 @@ data class Quotation(
     val invoiceNumber: String = "",
     val invoiceDate: String = "",
     val invoiceTerms: List<String> = emptyList(),
+    val currency: String = CurrencyConfig.CODE_INR,
     val subtotal: Double = 0.0,
     val taxAmount: Double = 0.0,
     val discountAmount: Double = 0.0,
     val grandTotal: Double = 0.0,
     val notes: String = "",
+    val entitlementType: String = "",
+    val entitlementPeriodId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -290,11 +429,67 @@ data class RazorpayPayment(
     val creditsAdded: Int = 0,
     val mode: String = "TEST",
     val status: String = "CREATED", // CREATED, PENDING, VERIFIED, FAILED
+    val entitlementGrantStatus: String = "", // PENDING, GRANTED, FAILED
+    val entitlementGrantedAtMillis: Long = 0L,
+    val membershipStartsAtMillis: Long = 0L,
+    val membershipExpiresAtMillis: Long = 0L,
     val providerStatus: String = "",
     val lastVerificationError: String = "",
     val verifiedAtMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MonthlyUsageRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val periodId: String = "",
+    val timezone: String = QuotaPolicyHelper.IST_TIMEZONE,
+    val periodStartMillis: Long = 0L,
+    val periodEndMillis: Long = 0L,
+    val freeAllowance: Int = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+    val freeUsed: Int = 0,
+    val freeRemaining: Int = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+    val totalCreatedInPeriod: Int = 0,
+    val premiumCreatedInPeriod: Int = 0,
+    val creditCreatedInPeriod: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CreditGrantRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val orderId: String = "",
+    val razorpayPaymentId: String = "",
+    val planType: String = "PER_QUOTATION",
+    val creditsPurchased: Int = 0,
+    val creditsConsumed: Int = 0,
+    val creditsRemaining: Int = 0,
+    val amountPaise: Long = 0L,
+    val amountInr: Double = 0.0,
+    val expiresAtMillis: Long = 0L,
+    val purchasedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UsageHistoryRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val quotationId: String = "",
+    val quoteNumber: String = "",
+    val entitlementType: String = "",
+    val periodId: String = "",
+    val creditGrantOrderId: String = "",
+    val consumedAtMillis: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep
@@ -312,6 +507,64 @@ data class CloudBackupSnapshot(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+/**
+ * Authoritative entitlement snapshot used across Dashboard, Settings, Plans & Billing, and Builder.
+ * Strictly separated from stored Quotation document counts so deleting quotations NEVER restores quota.
+ */
+data class EntitlementSummary(
+    val periodId: String = QuotaPolicyHelper.currentIstPeriodId(),
+    val periodStartMillis: Long = 0L,
+    val periodEndMillis: Long = 0L,
+    val effectivePlan: String = "FREE", // MONTHLY_PREMIUM, CREDITS, FREE
+    val isPremiumActive: Boolean = false,
+    val isPremiumExpired: Boolean = false,
+    val premiumStatus: String = "NONE", // ACTIVE, EXPIRED, NONE
+    val premiumStartedAtMillis: Long = 0L,
+    val premiumExpiresAtMillis: Long = 0L,
+    val premiumRemainingDays: Int = 0,
+    val monthlyFreeAllowance: Int = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+    val monthlyFreeUsed: Int = 0,
+    val monthlyFreeRemaining: Int = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+    val totalCreatedInPeriod: Int = 0,
+    val purchasedCreditsTotal: Int = 0,
+    val purchasedCreditsConsumed: Int = 0,
+    val purchasedCreditsRemaining: Int = 0,
+    val totalAvailableQuotations: Int? = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
+    val canCreateQuotation: Boolean = true,
+    val isServerSynced: Boolean = false
+) {
+    val isMonthlyFreeExhausted: Boolean
+        get() = monthlyFreeRemaining <= 0
+
+    fun formattedExpiryDate(): String {
+        if (premiumExpiresAtMillis <= 0L) return ""
+        return SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(premiumExpiresAtMillis))
+    }
+
+    fun formattedResetDate(): String {
+        if (periodEndMillis <= 0L) return "1st of next month"
+        return SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).apply {
+            timeZone = TimeZone.getTimeZone(QuotaPolicyHelper.IST_TIMEZONE)
+        }.format(Date(periodEndMillis))
+    }
+
+    fun limitReachedMessage(): String = QuotaPolicyHelper.QUOTA_EXCEEDED_MESSAGE
+
+    fun shortStatusLabel(): String {
+        return when {
+            isPremiumActive -> "Premium · ${premiumRemainingDays}d left · Unlimited"
+            isPremiumExpired && purchasedCreditsRemaining > 0 ->
+                "Premium Expired · $monthlyFreeRemaining free + $purchasedCreditsRemaining credit(s)"
+            isPremiumExpired ->
+                "Premium Expired · $monthlyFreeRemaining/$monthlyFreeAllowance free left"
+            purchasedCreditsRemaining > 0 ->
+                "$monthlyFreeRemaining/$monthlyFreeAllowance free + $purchasedCreditsRemaining credit(s)"
+            else ->
+                "$monthlyFreeRemaining/$monthlyFreeAllowance free left this month"
+        }
+    }
+}
+
 data class QuotaUsageStatus(
     val dailyInvoicesCount: Int,
     val monthlyInvoicesCount: Int,
@@ -319,7 +572,7 @@ data class QuotaUsageStatus(
     val monthlyQuotationsCount: Int,
     val effectiveDailyUsed: Int,
     val effectiveMonthlyUsed: Int,
-    val dailyLimit: Int = QuotaPolicyHelper.FREE_DAILY_LIMIT,
+    val dailyLimit: Int = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
     val monthlyLimit: Int = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
     val isDailyLimitReached: Boolean,
     val isMonthlyLimitReached: Boolean,
@@ -331,101 +584,162 @@ data class QuotaUsageStatus(
 ) {
     fun limitReasonMessage(): String {
         return when {
-            isDailyLimitReached && isMonthlyLimitReached ->
-                "Free tier limit reached: $effectiveDailyUsed/$dailyLimit today and $effectiveMonthlyUsed/$monthlyLimit this month."
-            isDailyLimitReached ->
-                "Daily limit reached: $effectiveDailyUsed/$dailyLimit invoices/quotations created today (Max 3/day on Free plan)."
-            isMonthlyLimitReached ->
-                "Monthly limit reached: $effectiveMonthlyUsed/$monthlyLimit invoices/quotations created this month (Max 5/month on Free plan)."
+            isMonthlyLimitReached && !isMonthlyPremiumActive && paidQuotationCredits <= 0 ->
+                QuotaPolicyHelper.QUOTA_EXCEEDED_MESSAGE
+            isMonthlyLimitReached && !isMonthlyPremiumActive && paidQuotationCredits > 0 ->
+                "Monthly free allowance used ($effectiveMonthlyUsed/$monthlyLimit). Next quotation will use 1 purchased credit ($paidQuotationCredits remaining)."
             else ->
-                "Free quota used: $effectiveDailyUsed/$dailyLimit today • $effectiveMonthlyUsed/$monthlyLimit this month."
+                "Monthly free quota: $effectiveMonthlyUsed/$monthlyLimit used this month."
         }
     }
 }
 
 object QuotaPolicyHelper {
-    const val FREE_DAILY_LIMIT = 3
-    const val FREE_MONTHLY_LIMIT = 5
+    const val FREE_MONTHLY_LIMIT = 10
     const val MONTHLY_PREMIUM_PRICE_INR = 100.0
     const val PER_QUOTATION_PRICE_INR = 10.0
+    const val IST_TIMEZONE = "Asia/Kolkata"
+    val CREDIT_PACK_OPTIONS: List<Int> = listOf(1, 2, 5, 10)
+    const val QUOTA_EXCEEDED_MESSAGE =
+        "You have used all 10 free quotations for this month. Purchase additional quotation credits or upgrade to Monthly Premium to continue creating quotations."
 
-    fun evaluateQuota(
-        quotations: List<Quotation>,
+    fun currentIstPeriodId(nowMillis: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone(IST_TIMEZONE)).apply {
+            timeInMillis = nowMillis
+        }
+        val year = cal.get(Calendar.YEAR)
+        val month = cal.get(Calendar.MONTH) + 1
+        return String.format(Locale.US, "%04d-%02d", year, month)
+    }
+
+    fun istPeriodBounds(nowMillis: Long = System.currentTimeMillis()): Pair<Long, Long> {
+        val tz = TimeZone.getTimeZone(IST_TIMEZONE)
+        val startCal = Calendar.getInstance(tz).apply {
+            timeInMillis = nowMillis
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val endCal = (startCal.clone() as Calendar).apply {
+            add(Calendar.MONTH, 1)
+        }
+        return startCal.timeInMillis to endCal.timeInMillis
+    }
+
+    /**
+     * Computes authoritative EntitlementSummary purely from BusinessProfile + MonthlyUsageRecord.
+     * NEVER counts stored quotation documents so deleting quotations never alters plan usage.
+     */
+    fun computeEntitlementSummary(
         profile: BusinessProfile?,
-        simulateQuotaExceeded: Boolean = false,
-        nowMillis: Long = System.currentTimeMillis()
-    ): QuotaUsageStatus {
-        val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
-        val currentYear = nowCal.get(java.util.Calendar.YEAR)
-        val currentMonth = nowCal.get(java.util.Calendar.MONTH)
-        val currentDayOfYear = nowCal.get(java.util.Calendar.DAY_OF_YEAR)
-
-        var dailyInv = 0
-        var monthlyInv = 0
-        var dailyQuotes = 0
-        var monthlyQuotes = 0
-
-        val itemCal = java.util.Calendar.getInstance()
-        quotations.forEach { q ->
-            val createdMs = q.createdAt?.toDate()?.time ?: nowMillis
-            itemCal.timeInMillis = createdMs
-            val isSameYear = itemCal.get(java.util.Calendar.YEAR) == currentYear
-            val isSameMonth = isSameYear && itemCal.get(java.util.Calendar.MONTH) == currentMonth
-            val isSameDay = isSameYear && itemCal.get(java.util.Calendar.DAY_OF_YEAR) == currentDayOfYear
-
-            if (isSameDay) dailyQuotes++
-            if (isSameMonth) monthlyQuotes++
-
-            if (q.isConvertedToInvoice()) {
-                val updatedMs = (q.updatedAt ?: q.createdAt)?.toDate()?.time ?: createdMs
-                itemCal.timeInMillis = updatedMs
-                val invSameYear = itemCal.get(java.util.Calendar.YEAR) == currentYear
-                val invSameMonth = invSameYear && itemCal.get(java.util.Calendar.MONTH) == currentMonth
-                val invSameDay = invSameYear && itemCal.get(java.util.Calendar.DAY_OF_YEAR) == currentDayOfYear
-
-                if (invSameDay) dailyInv++
-                if (invSameMonth) monthlyInv++
-            }
+        monthlyUsage: MonthlyUsageRecord?,
+        nowMillis: Long = System.currentTimeMillis(),
+        isServerSynced: Boolean = false
+    ): EntitlementSummary {
+        val periodId = currentIstPeriodId(nowMillis)
+        val (defaultStart, defaultEnd) = istPeriodBounds(nowMillis)
+        val matchingUsage = monthlyUsage?.takeIf {
+            it.periodId.isBlank() || it.periodId == periodId
         }
 
-        val effectiveDaily = if (simulateQuotaExceeded) maxOf(dailyInv, dailyQuotes, FREE_DAILY_LIMIT) else maxOf(dailyInv, dailyQuotes)
-        val effectiveMonthly = if (simulateQuotaExceeded) maxOf(monthlyInv, monthlyQuotes, FREE_MONTHLY_LIMIT) else maxOf(monthlyInv, monthlyQuotes)
-
-        val premiumActive = profile?.isMonthlyPremiumActive(nowMillis) == true
+        val isPremiumActive = profile?.isMonthlyPremiumActive(nowMillis) == true
+        val isPremiumExpired = profile?.isMonthlyPremiumExpired(nowMillis) == true
+        val premiumStatus = profile?.premiumMembershipStatus(nowMillis) ?: "NONE"
         val remainingDays = profile?.subscriptionRemainingDays(nowMillis) ?: 0
-        val paidCredits = profile?.paidQuotationCredits ?: 0
 
-        /*
-         * NOTE: Premium charges & quota limits are commented out for future use so quotations and
-         * invoices remain 100% free and unlimited for all users right now.
-         *
-         * val dailyReached = effectiveDaily >= FREE_DAILY_LIMIT
-         * val monthlyReached = effectiveMonthly >= FREE_MONTHLY_LIMIT
-         * val overFreeQuota = dailyReached || monthlyReached
-         * val requiresPayment = overFreeQuota && !premiumActive && paidCredits <= 0
-         * val consumesCredit = overFreeQuota && !premiumActive && paidCredits > 0
-         */
-        val dailyReached = false
-        val monthlyReached = false
-        val requiresPayment = false
-        val consumesCredit = false
+        val allowance = FREE_MONTHLY_LIMIT
+        val freeUsed = (matchingUsage?.freeUsed ?: 0).coerceAtLeast(0)
+        val freeRemaining = (allowance - freeUsed).coerceAtLeast(0)
+        val totalCreated = maxOf(freeUsed, matchingUsage?.totalCreatedInPeriod ?: 0)
 
-        return QuotaUsageStatus(
-            dailyInvoicesCount = dailyInv,
-            monthlyInvoicesCount = monthlyInv,
-            dailyQuotationsCount = dailyQuotes,
-            monthlyQuotationsCount = monthlyQuotes,
-            effectiveDailyUsed = effectiveDaily,
-            effectiveMonthlyUsed = effectiveMonthly,
-            isDailyLimitReached = dailyReached,
-            isMonthlyLimitReached = monthlyReached,
-            isMonthlyPremiumActive = premiumActive,
+        val creditsRemaining = (profile?.paidQuotationCredits ?: 0).coerceAtLeast(0)
+        val creditsConsumed = (profile?.purchasedCreditsConsumed ?: 0).coerceAtLeast(0)
+        val creditsTotal = maxOf(
+            creditsRemaining + creditsConsumed,
+            (profile?.purchasedCreditsTotal ?: 0).coerceAtLeast(0)
+        )
+
+        val canCreate = isPremiumActive || freeRemaining > 0 || creditsRemaining > 0
+        val totalAvailable = if (isPremiumActive) null else (freeRemaining + creditsRemaining)
+        val effectivePlan = when {
+            isPremiumActive -> "MONTHLY_PREMIUM"
+            creditsRemaining > 0 -> "CREDITS"
+            else -> "FREE"
+        }
+
+        return EntitlementSummary(
+            periodId = periodId,
+            periodStartMillis = matchingUsage?.periodStartMillis?.takeIf { it > 0L } ?: defaultStart,
+            periodEndMillis = matchingUsage?.periodEndMillis?.takeIf { it > 0L } ?: defaultEnd,
+            effectivePlan = effectivePlan,
+            isPremiumActive = isPremiumActive,
+            isPremiumExpired = isPremiumExpired,
+            premiumStatus = premiumStatus,
+            premiumStartedAtMillis = profile?.subscriptionStartedAtMillis ?: 0L,
+            premiumExpiresAtMillis = profile?.subscriptionExpiresAtMillis ?: 0L,
             premiumRemainingDays = remainingDays,
-            paidQuotationCredits = paidCredits,
+            monthlyFreeAllowance = allowance,
+            monthlyFreeUsed = freeUsed,
+            monthlyFreeRemaining = freeRemaining,
+            totalCreatedInPeriod = totalCreated,
+            purchasedCreditsTotal = creditsTotal,
+            purchasedCreditsConsumed = creditsConsumed,
+            purchasedCreditsRemaining = creditsRemaining,
+            totalAvailableQuotations = totalAvailable,
+            canCreateQuotation = canCreate,
+            isServerSynced = isServerSynced
+        )
+    }
+
+    fun toQuotaUsageStatus(summary: EntitlementSummary): QuotaUsageStatus {
+        val monthlyReached = summary.monthlyFreeRemaining <= 0
+        val requiresPayment = !summary.isPremiumActive && monthlyReached && summary.purchasedCreditsRemaining <= 0
+        val consumesCredit = !summary.isPremiumActive && monthlyReached && summary.purchasedCreditsRemaining > 0
+        return QuotaUsageStatus(
+            dailyInvoicesCount = 0,
+            monthlyInvoicesCount = 0,
+            dailyQuotationsCount = 0,
+            monthlyQuotationsCount = summary.monthlyFreeUsed,
+            effectiveDailyUsed = 0,
+            effectiveMonthlyUsed = summary.monthlyFreeUsed,
+            dailyLimit = summary.monthlyFreeAllowance,
+            monthlyLimit = summary.monthlyFreeAllowance,
+            isDailyLimitReached = false,
+            isMonthlyLimitReached = monthlyReached,
+            isMonthlyPremiumActive = summary.isPremiumActive,
+            premiumRemainingDays = summary.premiumRemainingDays,
+            paidQuotationCredits = summary.purchasedCreditsRemaining,
             requiresPaymentToCreate = requiresPayment,
             willConsumePaidCredit = consumesCredit
         )
     }
+
+    /**
+     * Backwards-compatible helper delegating to EntitlementSummary (never reads quotations.size).
+     */
+    fun evaluateQuota(
+        @Suppress("UNUSED_PARAMETER") quotations: List<Quotation>,
+        profile: BusinessProfile?,
+        monthlyUsage: MonthlyUsageRecord? = null,
+        simulateQuotaExceeded: Boolean = false,
+        nowMillis: Long = System.currentTimeMillis()
+    ): QuotaUsageStatus {
+        val effectiveUsage = if (simulateQuotaExceeded) {
+            (monthlyUsage ?: MonthlyUsageRecord(periodId = currentIstPeriodId(nowMillis))).copy(
+                freeUsed = FREE_MONTHLY_LIMIT,
+                freeRemaining = 0
+            )
+        } else {
+            monthlyUsage
+        }
+        return toQuotaUsageStatus(
+            computeEntitlementSummary(
+                profile = profile,
+                monthlyUsage = effectiveUsage,
+                nowMillis = nowMillis
+            )
+        )
+    }
 }
-
-

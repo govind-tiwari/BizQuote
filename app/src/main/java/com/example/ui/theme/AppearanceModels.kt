@@ -5,6 +5,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import com.example.data.CurrencyConfig
 import kotlin.math.max
 import kotlin.math.min
 
@@ -42,13 +43,17 @@ data class AppThemeSpec(
         val onPrimary = ContrastUtils.bestForegroundFor(primary)
         val onSecondary = ContrastUtils.bestForegroundFor(secondary)
         val onError = ContrastUtils.bestForegroundFor(error)
+        val lightPrimaryContainer = blendColors(base = surface, overlay = primary, alpha = 0.08f)
+        val onLightPrimaryContainer = ContrastUtils.bestForegroundFor(lightPrimaryContainer)
+        val darkPrimaryContainer = blendColors(base = surface, overlay = primary, alpha = 0.10f)
+        val onDarkPrimaryContainer = ContrastUtils.bestForegroundFor(darkPrimaryContainer)
 
         return if (isDark) {
             darkColorScheme(
                 primary = primary,
                 onPrimary = onPrimary,
-                primaryContainer = surfaceVar,
-                onPrimaryContainer = text,
+                primaryContainer = darkPrimaryContainer,
+                onPrimaryContainer = onDarkPrimaryContainer,
                 secondary = secondary,
                 onSecondary = onSecondary,
                 secondaryContainer = Color(0xFF064E3B),
@@ -74,8 +79,8 @@ data class AppThemeSpec(
             lightColorScheme(
                 primary = primary,
                 onPrimary = onPrimary,
-                primaryContainer = primary.copy(alpha = 0.9f),
-                onPrimaryContainer = onPrimary,
+                primaryContainer = lightPrimaryContainer,
+                onPrimaryContainer = onLightPrimaryContainer,
                 secondary = secondary,
                 onSecondary = onSecondary,
                 secondaryContainer = Emerald50,
@@ -101,6 +106,29 @@ data class AppThemeSpec(
     }
 }
 
+private fun blendColors(base: Color, overlay: Color, alpha: Float): Color {
+    val a = alpha.coerceIn(0f, 1f)
+    val inv = 1f - a
+    return Color(
+        red = base.red * inv + overlay.red * a,
+        green = base.green * inv + overlay.green * a,
+        blue = base.blue * inv + overlay.blue * a,
+        alpha = 1f
+    )
+}
+
+enum class AppThemeMode(val id: String, val label: String) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark");
+
+    companion object {
+        fun fromId(raw: String?): AppThemeMode {
+            return entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: LIGHT
+        }
+    }
+}
+
 data class FontOption(
     val id: String,
     val displayName: String,
@@ -117,7 +145,9 @@ enum class FontSizePreset(val label: String, val scale: Float) {
 }
 
 data class UserAppearanceState(
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val selectedThemeId: String = BuiltInThemes.DEFAULT_THEME_ID,
+    val currencyCode: String = CurrencyConfig.CODE_INR,
     val customThemes: List<AppThemeSpec> = emptyList(),
     val selectedFontId: String = BuiltInFonts.DEFAULT_FONT_ID,
     val customFonts: List<FontOption> = emptyList(),
@@ -129,6 +159,30 @@ data class UserAppearanceState(
 
     val activeTheme: AppThemeSpec
         get() = allThemes.firstOrNull { it.id == selectedThemeId } ?: BuiltInThemes.MinimalistLight
+
+    /**
+     * Resolves the effective theme taking [themeMode] and Android's system dark mode into account.
+     */
+    fun resolveTheme(systemIsDark: Boolean): AppThemeSpec {
+        val chosen = activeTheme
+        val wantDark = when (themeMode) {
+            AppThemeMode.SYSTEM -> systemIsDark
+            AppThemeMode.LIGHT -> false
+            AppThemeMode.DARK -> true
+        }
+        if (chosen.isDark == wantDark) return chosen
+        return if (wantDark) {
+            when (chosen.id) {
+                BuiltInThemes.ForestEmerald.id -> BuiltInThemes.ObsidianEmerald
+                else -> BuiltInThemes.MidnightDark
+            }
+        } else {
+            when (chosen.id) {
+                BuiltInThemes.ObsidianEmerald.id -> BuiltInThemes.ForestEmerald
+                else -> BuiltInThemes.MinimalistLight
+            }
+        }
+    }
 
     val allFonts: List<FontOption>
         get() = BuiltInFonts.ALL + customFonts
