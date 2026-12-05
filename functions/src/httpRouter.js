@@ -1,0 +1,168 @@
+"use strict";
+
+const { PaymentHttpError } = require("./paymentService");
+
+/**
+ * Extracts and verifies Firebase ID token from `Authorization: Bearer <token>`.
+ */
+async function authenticateRequest(req, verifyIdToken) {
+  const authHeader =
+    (req.headers && (req.headers.authorization || req.headers.Authorization)) || "";
+  if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) {
+    throw new PaymentHttpError(401, "MISSING_AUTH_TOKEN", "Authorization Bearer token is required.");
+  }
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken) {
+    throw new PaymentHttpError(401, "MISSING_AUTH_TOKEN", "Authorization Bearer token is empty.");
+  }
+  try {
+    const decoded = await verifyIdToken(idToken);
+    if (!decoded || !decoded.uid) {
+      throw new Error("Decoded token missing uid");
+    }
+    return decoded;
+  } catch (_) {
+    throw new PaymentHttpError(401, "INVALID_AUTH_TOKEN", "Invalid or expired authentication token.");
+  }
+}
+
+function sendJson(res, statusCode, body) {
+  if (typeof res.set === "function") {
+    res.set("Content-Type", "application/json; charset=utf-8");
+  }
+  res.status(statusCode).json(body);
+}
+
+function parseJsonBody(req) {
+  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) {
+    return req.body;
+  }
+  const raw =
+    typeof req.body === "string"
+      ? req.body
+      : Buffer.isBuffer(req.body)
+        ? req.body.toString("utf8")
+        : Buffer.isBuffer(req.rawBody)
+          ? req.rawBody.toString("utf8")
+          : typeof req.rawBody === "string"
+            ? req.rawBody
+            : "";
+  if (!raw.trim()) {
+    return {};
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (_) {
+    throw new PaymentHttpError(400, "INVALID_JSON_BODY", "Request body must be valid JSON.");
+  }
+}
+
+/**
+ * Framework-agnostic HTTP handler for Firebase Cloud Functions v2 `onRequest`.
+ * Supports:
+ * - GET  /api/health
+ * - POST /api/create-order
+ * - POST /api/verify-payment
+ * - POST /api/razorpay-webhook
+ */
+function createHttpHandler({ paymentService, verifyIdToken }) {
+  return async function handleRequest(req, res) {
+    const method = String(req.method || "GET").toUpperCase();
+    const rawPath = String(req.path || req.url || "/").split("?")[0];
+    const normalizedPath =
+      rawPath
+        .replace(/^\/paymentApi(?=\/|$)/i, "")
+        .replace(/\/+$/, "") || "/";
+
+    try {
+      if (method === "OPTIONS") {
+        if (typeof res.send === "function") {
+          return res.status(204).send("");
+        }
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (method === "GET" && (normalizedPath === "/api/health" || normalizedPath === "/health")) {
+        return sendJson(res, 200, { ok: true, service: "bizquote-razorpay-payments" });
+      }
+
+      if (
+        method === "POST" &&
+        (normalizedPath === "/api/create-order" || normalizedPath === "/create-order")
+      ) {
+        const user = await authenticateRequest(req, verifyIdToken);
+        const body = parseJsonBody(req);
+        const result = await paymentService.createOrder({
+          uid: user.uid,
+          planType: body.planType,
+          quantity: body.quantity === undefined ? 1 : body.quantity,
+          clientAmountPaise: body.amountPaise,
+          checkoutRef: body.checkoutRef,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      if (
+        method === "POST" &&
+        (normalizedPath === "/api/verify-payment" || normalizedPath === "/verify-payment")
+      ) {
+        const user = await authenticateRequest(req, verifyIdToken);
+        const body = parseJsonBody(req);
+        const result = await paymentService.verifyPayment({
+          uid: user.uid,
+          razorpayOrderId: body.razorpay_order_id,
+          razorpayPaymentId: body.razorpay_payment_id,
+          razorpaySignature: body.razorpay_signature,
+        });
+        const statusCode = result.pending ? 202 : 200;
+        return sendJson(res, statusCode, result);
+      }
+
+      if (
+        method === "POST" &&
+        (normalizedPath === "/api/razorpay-webhook" || normalizedPath === "/razorpay-webhook")
+      ) {
+        const signature =
+          (req.headers && (req.headers["x-razorpay-signature"] || req.headers["X-Razorpay-Signature"])) || "";
+        const eventId =
+          (req.headers && (req.headers["x-razorpay-event-id"] || req.headers["X-Razorpay-Event-id"])) || "";
+        const rawBody = req.rawBody || (typeof req.body === "string" ? req.body : JSON.stringify(req.body || {}));
+        const result = await paymentService.handleWebhook({
+          rawBody,
+          signature: String(signature),
+          eventId: String(eventId),
+        });
+        return sendJson(res, 200, result);
+      }
+
+      return sendJson(res, 404, {
+        error: {
+          code: "ROUTE_NOT_FOUND",
+          message: `Unsupported endpoint: ${method} ${normalizedPath}`,
+        },
+      });
+    } catch (err) {
+      if (err instanceof PaymentHttpError) {
+        return sendJson(res, err.status, {
+          error: {
+            code: err.code,
+            message: err.message,
+          },
+        });
+      }
+      // Never leak internal stack traces or secrets in HTTP error responses
+      return sendJson(res, 500, {
+        error: {
+          code: "INTERNAL_SERVER_ERROR",
+          message: "An unexpected payment processing error occurred.",
+        },
+      });
+    }
+  };
+}
+
+module.exports = {
+  authenticateRequest,
+  createHttpHandler,
+};

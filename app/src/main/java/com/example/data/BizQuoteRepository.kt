@@ -1,0 +1,1183 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.util.FormValidators
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+
+class BizQuoteRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireVerifiedUid(expectedUserId: String): String {
+        val uid = auth.currentUser?.uid
+            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+        check(uid == expectedUserId && uid.isNotBlank()) {
+            "Authenticated user mismatch; refusing cross-user operation."
+        }
+        return uid
+    }
+
+    // 1. Observe Business Profile
+    fun observeBusinessProfile(userId: String): Flow<BusinessProfile?> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid"
+        emitAll(
+            db.collection("users").document(uid)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else snapshot.toObject(
+                        BusinessProfile::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // 2. Observe Customers
+    fun observeCustomers(userId: String): Flow<List<Customer>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/customers"
+        emitAll(
+            db.collection("users").document(uid).collection("customers")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        Customer::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // 3. Observe Products
+    fun observeProducts(userId: String): Flow<List<Product>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/products"
+        emitAll(
+            db.collection("users").document(uid).collection("products")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        Product(
+                            id = doc.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            name = (data["name"] as? String).orEmpty(),
+                            description = (data["description"] as? String).orEmpty(),
+                            unit = (data["unit"] as? String).orEmpty().ifBlank { "pcs" },
+                            rate = (data["rate"] as? Number)?.toDouble() ?: 0.0,
+                            taxPercent = (data["taxPercent"] as? Number)?.toDouble() ?: 0.0,
+                            sku = (data["sku"] as? String).orEmpty(),
+                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        )
+                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // 4. Observe Terms & Conditions
+    fun observeTerms(userId: String): Flow<List<TermCondition>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/terms"
+        emitAll(
+            db.collection("users").document(uid).collection("terms")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        TermCondition::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // 5. Observe Quotations
+    fun observeQuotations(userId: String): Flow<List<Quotation>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/quotations"
+        emitAll(
+            db.collection("users").document(uid).collection("quotations")
+                .snapshots()
+                .map { snapshot ->
+                    val nowMillis = System.currentTimeMillis()
+                    snapshot.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        val rawItems = (data["items"] as? List<*>)
+                            ?.mapNotNull { it as? Map<*, *> }
+                            ?.map { QuoteLineItem.fromMap(it) }
+                            ?: emptyList()
+                        val rawTerms = (data["selectedTerms"] as? List<*>)
+                            ?.mapNotNull { it as? String }
+                            ?: emptyList()
+                        val rawInvoiceTerms = (data["invoiceTerms"] as? List<*>)
+                            ?.mapNotNull { it as? String }
+                            ?: emptyList()
+                        val rawStatus = (data["status"] as? String).orEmpty().ifBlank { "SENT" }
+                        val invNo = (data["invoiceNumber"] as? String).orEmpty()
+                        val invDate = (data["invoiceDate"] as? String).orEmpty()
+                        val createdTs = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        val updatedTs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+
+                        val isExpiredSent = rawStatus == "SENT" &&
+                            invNo.isBlank() &&
+                            createdTs != null &&
+                            (nowMillis - createdTs.toDate().time) >= Quotation.THIRTY_DAYS_MS
+
+                        if (isExpiredSent) {
+                            // Auto-update status to REJECTED in Firestore when SENT and not converted to invoice within 30 days
+                            doc.reference.update(
+                                mapOf(
+                                    "status" to "REJECTED",
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+
+                        val resolvedStatus = when {
+                            isExpiredSent -> "REJECTED"
+                            invNo.isNotBlank() && rawStatus != "INVOICED" -> "INVOICED"
+                            else -> rawStatus
+                        }
+
+                        Quotation(
+                            id = doc.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            quoteNumber = (data["quoteNumber"] as? String).orEmpty(),
+                            customerId = (data["customerId"] as? String).orEmpty(),
+                            customerName = (data["customerName"] as? String).orEmpty(),
+                            customerPhone = (data["customerPhone"] as? String).orEmpty(),
+                            customerEmail = (data["customerEmail"] as? String).orEmpty(),
+                            customerAddress = (data["customerAddress"] as? String).orEmpty(),
+                            status = resolvedStatus,
+                            validUntil = (data["validUntil"] as? String).orEmpty(),
+                            items = rawItems,
+                            selectedTerms = rawTerms,
+                            invoiceNumber = invNo,
+                            invoiceDate = invDate,
+                            invoiceTerms = rawInvoiceTerms,
+                            subtotal = (data["subtotal"] as? Number)?.toDouble() ?: 0.0,
+                            taxAmount = (data["taxAmount"] as? Number)?.toDouble() ?: 0.0,
+                            discountAmount = (data["discountAmount"] as? Number)?.toDouble() ?: 0.0,
+                            grandTotal = (data["grandTotal"] as? Number)?.toDouble() ?: 0.0,
+                            notes = (data["notes"] as? String).orEmpty(),
+                            createdAt = createdTs,
+                            updatedAt = updatedTs
+                        )
+                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // 6. Observe Server-Verified Razorpay Payments
+    fun observePayments(userId: String): Flow<List<RazorpayPayment>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/payments"
+        emitAll(
+            db.collection("users").document(uid).collection("payments")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        val amountPaise = (data["amountPaise"] as? Number)?.toLong() ?: 0L
+                        val amountInr = (data["amountInr"] as? Number)?.toDouble()
+                            ?: (amountPaise / 100.0)
+                        RazorpayPayment(
+                            id = doc.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            razorpayOrderId = (data["razorpayOrderId"] as? String).orEmpty(),
+                            razorpayPaymentId = (data["razorpayPaymentId"] as? String).orEmpty(),
+                            receipt = (data["receipt"] as? String).orEmpty(),
+                            planType = (data["planType"] as? String).orEmpty().ifBlank { "MONTHLY_PREMIUM" },
+                            planTitle = (data["planTitle"] as? String).orEmpty(),
+                            quantity = (data["quantity"] as? Number)?.toInt() ?: 1,
+                            amountPaise = amountPaise,
+                            amountInr = amountInr,
+                            currency = (data["currency"] as? String).orEmpty().ifBlank { "INR" },
+                            creditsAdded = (data["creditsAdded"] as? Number)?.toInt() ?: 0,
+                            mode = (data["mode"] as? String).orEmpty().ifBlank { "TEST" },
+                            status = (data["status"] as? String).orEmpty().ifBlank { "CREATED" },
+                            providerStatus = (data["providerStatus"] as? String).orEmpty(),
+                            lastVerificationError = (data["lastVerificationError"] as? String).orEmpty(),
+                            verifiedAtMillis = (data["verifiedAtMillis"] as? Number)?.toLong() ?: 0L,
+                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        )
+                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // Save or Update Business Profile (subscription entitlements are strictly server-managed)
+    suspend fun saveBusinessProfile(
+        userId: String,
+        profile: BusinessProfile
+    ): Result<Unit> {
+        var docPath = "users/$userId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val profileErrors = FormValidators.validateBusinessProfileForm(
+                businessName = profile.businessName.trim().ifBlank { "My Business" },
+                tagline = profile.tagline,
+                phone = profile.phone,
+                email = profile.email,
+                address = profile.address,
+                taxId = profile.taxId,
+                website = profile.website,
+                bankDetails = profile.bankDetails,
+                quotePrefix = profile.quotePrefix.trim().ifBlank { "QT-" },
+                currencySymbol = profile.currencySymbol.trim().ifBlank { "₹" }
+            )
+            if (profileErrors.isNotEmpty()) {
+                return Result.failure(IllegalArgumentException(profileErrors.values.first()))
+            }
+            val cleanName = profile.businessName.trim().ifBlank { "My Business" }.take(120)
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val snapshot = docRef.get().await()
+
+            val mutableFields = mapOf<String, Any?>(
+                "businessName" to cleanName,
+                "tagline" to profile.tagline.trim().take(150),
+                "email" to profile.email.trim().take(120),
+                "phone" to profile.phone.trim().take(40),
+                "address" to profile.address.trim().take(300),
+                "taxId" to profile.taxId.trim().take(60),
+                "website" to profile.website.trim().take(120),
+                "bankDetails" to profile.bankDetails.trim().take(400),
+                "quotePrefix" to profile.quotePrefix.trim().ifBlank { "QT-" }.take(20),
+                "currencySymbol" to profile.currencySymbol.trim().ifBlank { "₹" }.take(10),
+                "passwordPin" to profile.passwordPin.trim().take(120),
+                "logoBase64" to profile.logoBase64.take(120000),
+                "signatureBase64" to profile.signatureBase64.take(120000),
+                "headerBase64" to profile.headerBase64.take(120000),
+                "footerBase64" to profile.footerBase64.take(120000),
+                "onlyShowHeaderFooter" to profile.onlyShowHeaderFooter,
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            if (snapshot.exists()) {
+                docRef.update(mutableFields).await()
+            } else {
+                val createPayload = mutableFields + mapOf(
+                    "userId" to uid,
+                    "subscriptionPlan" to "FREE",
+                    "subscriptionExpiresAtMillis" to 0L,
+                    "paidQuotationCredits" to 0,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(createPayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // Change Password / Account Security PIN
+    suspend fun changePasswordPin(
+        userId: String,
+        currentProfile: BusinessProfile?,
+        oldPasswordInput: String,
+        newPasswordInput: String
+    ): Result<Unit> {
+        var docPath = "users/$userId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val existingPin = currentProfile?.passwordPin.orEmpty()
+            if (existingPin.isNotBlank() && existingPin != oldPasswordInput.trim()) {
+                return Result.failure(IllegalArgumentException("Current password does not match."))
+            }
+            val cleanNewPin = newPasswordInput.trim()
+            require(cleanNewPin.length in 4..60) {
+                "New password must be between 4 and 60 characters."
+            }
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val snapshot = docRef.get().await()
+            if (snapshot.exists()) {
+                docRef.update(
+                    mapOf(
+                        "passwordPin" to cleanNewPin,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "businessName" to (auth.currentUser?.displayName?.take(120) ?: "My Business"),
+                        "email" to (auth.currentUser?.email?.take(120).orEmpty()),
+                        "passwordPin" to cleanNewPin,
+                        "quotePrefix" to "QT-",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // Customer CRUD
+    suspend fun saveCustomer(userId: String, customer: Customer): Result<Unit> {
+        var docPath = "users/$userId/customers"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val customerErrors = FormValidators.validateCustomerForm(
+                name = customer.name,
+                companyName = customer.companyName,
+                phone = customer.phone,
+                email = customer.email,
+                address = customer.address,
+                taxId = customer.taxId
+            )
+            if (customerErrors.isNotEmpty()) {
+                return Result.failure(IllegalArgumentException(customerErrors.values.first()))
+            }
+            val cleanName = customer.name.trim().take(120)
+            val cleanPhone = customer.phone.trim().take(40)
+
+            val colRef = db.collection("users").document(uid).collection("customers")
+            val mutableMap = mapOf<String, Any?>(
+                "name" to cleanName,
+                "companyName" to customer.companyName.trim().take(120),
+                "phone" to cleanPhone,
+                "email" to customer.email.trim().take(120),
+                "address" to customer.address.trim().take(300),
+                "taxId" to customer.taxId.trim().take(60),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            if (customer.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                val createMap = mutableMap + mapOf(
+                    "userId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(createMap).await()
+            } else {
+                val docRef = colRef.document(customer.id)
+                docPath = docRef.path
+                docRef.update(mutableMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (customer.id.isBlank()) OperationType.CREATE else OperationType.UPDATE,
+                docPath
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCustomer(userId: String, customerId: String): Result<Unit> {
+        var docPath = "users/$userId/customers/$customerId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(customerId.isNotBlank()) { "Customer ID is required." }
+            val docRef = db.collection("users").document(uid).collection("customers").document(customerId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // Product CRUD
+    suspend fun saveProduct(userId: String, product: Product): Result<Unit> {
+        var docPath = "users/$userId/products"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val productErrors = FormValidators.validateProductForm(
+                name = product.name,
+                unit = product.unit.ifBlank { "pcs" },
+                rateText = product.rate.toString(),
+                taxText = product.taxPercent.toString(),
+                sku = product.sku,
+                description = product.description
+            )
+            if (productErrors.isNotEmpty()) {
+                return Result.failure(IllegalArgumentException(productErrors.values.first()))
+            }
+            val cleanName = product.name.trim().take(120)
+            val cleanUnit = product.unit.trim().ifBlank { "pcs" }.take(30)
+            val safeRate = product.rate.coerceAtLeast(0.0)
+            val safeTax = product.taxPercent.coerceIn(0.0, 100.0)
+
+            val colRef = db.collection("users").document(uid).collection("products")
+            val mutableMap = mapOf<String, Any?>(
+                "name" to cleanName,
+                "description" to product.description.trim().take(400),
+                "unit" to cleanUnit,
+                "rate" to safeRate,
+                "taxPercent" to safeTax,
+                "sku" to product.sku.trim().take(60),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            if (product.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                val createMap = mutableMap + mapOf(
+                    "userId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(createMap).await()
+            } else {
+                val docRef = colRef.document(product.id)
+                docPath = docRef.path
+                docRef.update(mutableMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (product.id.isBlank()) OperationType.CREATE else OperationType.UPDATE,
+                docPath
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteProduct(userId: String, productId: String): Result<Unit> {
+        var docPath = "users/$userId/products/$productId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(productId.isNotBlank()) { "Product ID is required." }
+            val docRef = db.collection("users").document(uid).collection("products").document(productId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // Term & Condition CRUD
+    suspend fun saveTerm(userId: String, term: TermCondition): Result<Unit> {
+        var docPath = "users/$userId/terms"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val termErrors = FormValidators.validateTermForm(
+                title = term.title,
+                content = term.content
+            )
+            if (termErrors.isNotEmpty()) {
+                return Result.failure(IllegalArgumentException(termErrors.values.first()))
+            }
+            val cleanTitle = term.title.trim().take(120)
+            val cleanContent = term.content.trim().take(1000)
+
+            val colRef = db.collection("users").document(uid).collection("terms")
+            val cleanTermType = if (term.termType.equals("INVOICE", ignoreCase = true)) "INVOICE" else "QUOTATION"
+            val mutableMap = mapOf<String, Any?>(
+                "title" to cleanTitle,
+                "content" to cleanContent,
+                "defaultSelected" to term.defaultSelected,
+                "termType" to cleanTermType,
+                "fontStyle" to term.fontStyle.trim().ifBlank { "NORMAL" }.take(30),
+                "fontColor" to term.fontColor.trim().ifBlank { "#0F172A" }.take(20),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            if (term.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                val createMap = mutableMap + mapOf(
+                    "userId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(createMap).await()
+            } else {
+                val docRef = colRef.document(term.id)
+                docPath = docRef.path
+                docRef.update(mutableMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (term.id.isBlank()) OperationType.CREATE else OperationType.UPDATE,
+                docPath
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTerm(userId: String, termId: String): Result<Unit> {
+        var docPath = "users/$userId/terms/$termId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(termId.isNotBlank()) { "Term ID is required." }
+            val docRef = db.collection("users").document(uid).collection("terms").document(termId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // Quotation CRUD
+    suspend fun saveQuotation(userId: String, quotation: Quotation): Result<Quotation> {
+        var docPath = "users/$userId/quotations"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val quoteErrors = FormValidators.validateQuotationForm(
+                hasCustomer = quotation.customerName.isNotBlank(),
+                quoteNumber = quotation.quoteNumber.ifBlank { "QT-${System.currentTimeMillis() % 100000}" },
+                validUntil = quotation.validUntil,
+                itemsCount = quotation.items.size,
+                discountText = quotation.discountAmount.toString(),
+                subtotalPlusTax = (quotation.subtotal + quotation.taxAmount).coerceAtLeast(0.0),
+                notes = quotation.notes
+            )
+            if (quoteErrors.isNotEmpty()) {
+                return Result.failure(IllegalArgumentException(quoteErrors.values.first()))
+            }
+
+            val colRef = db.collection("users").document(uid).collection("quotations")
+            val cleanQuoteNo = quotation.quoteNumber.trim().ifBlank { "QT-${System.currentTimeMillis() % 100000}" }.take(50)
+            val cleanStatus = if (quotation.status in listOf("DRAFT", "SENT", "ACCEPTED", "INVOICED", "REJECTED", "DECLINED")) {
+                quotation.status
+            } else {
+                "SENT"
+            }
+
+            val serializedItems = quotation.items.take(50).map { it.toMap() }
+            val serializedTerms = quotation.selectedTerms.take(30).map { it.trim().take(1000) }.filter { it.isNotBlank() }
+            val serializedInvoiceTerms = quotation.invoiceTerms.take(30).map { it.trim().take(1000) }.filter { it.isNotBlank() }
+
+            val mutableMap = mapOf<String, Any?>(
+                "quoteNumber" to cleanQuoteNo,
+                "customerId" to quotation.customerId.ifBlank { "custom_client" }.take(128),
+                "customerName" to quotation.customerName.trim().take(120),
+                "customerPhone" to quotation.customerPhone.trim().take(40),
+                "customerEmail" to quotation.customerEmail.trim().take(120),
+                "customerAddress" to quotation.customerAddress.trim().take(300),
+                "status" to cleanStatus,
+                "validUntil" to quotation.validUntil.trim().take(40),
+                "items" to serializedItems,
+                "selectedTerms" to serializedTerms,
+                "invoiceNumber" to quotation.invoiceNumber.trim().take(50),
+                "invoiceDate" to quotation.invoiceDate.trim().take(40),
+                "invoiceTerms" to serializedInvoiceTerms,
+                "subtotal" to quotation.subtotal.coerceAtLeast(0.0),
+                "taxAmount" to quotation.taxAmount.coerceAtLeast(0.0),
+                "discountAmount" to quotation.discountAmount.coerceAtLeast(0.0),
+                "grandTotal" to quotation.grandTotal.coerceAtLeast(0.0),
+                "notes" to quotation.notes.trim().take(500),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+
+            val savedId: String
+            if (quotation.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                savedId = docRef.id
+                val createMap = mutableMap + mapOf(
+                    "userId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(createMap).await()
+            } else {
+                val docRef = colRef.document(quotation.id)
+                docPath = docRef.path
+                savedId = quotation.id
+                docRef.update(mutableMap).await()
+            }
+
+            Result.success(
+                quotation.copy(
+                    id = savedId,
+                    userId = uid,
+                    quoteNumber = cleanQuoteNo,
+                    status = cleanStatus,
+                    selectedTerms = serializedTerms,
+                    invoiceTerms = serializedInvoiceTerms
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (quotation.id.isBlank()) OperationType.CREATE else OperationType.UPDATE,
+                docPath
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun convertQuotationToInvoice(
+        userId: String,
+        quotation: Quotation,
+        invoiceNumber: String,
+        invoiceDate: String,
+        invoiceTerms: List<String>
+    ): Result<Quotation> {
+        var docPath = "users/$userId/quotations/${quotation.id}"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(quotation.id.isNotBlank()) { "Quotation ID is required to convert to an invoice." }
+            val resolvedInvNo = invoiceNumber.trim().ifBlank {
+                "INV-${quotation.quoteNumber.removePrefix("QT-")}"
+            }
+            val invErrors = FormValidators.validateInvoiceConversionForm(
+                invoiceNumber = resolvedInvNo,
+                invoiceDate = invoiceDate
+            )
+            if (invErrors.isNotEmpty()) {
+                return Result.failure(IllegalArgumentException(invErrors.values.first()))
+            }
+            val cleanInvNo = resolvedInvNo.take(50)
+            val cleanInvDate = invoiceDate.trim().take(40)
+            val cleanInvTerms = invoiceTerms.take(30).map { it.trim().take(1000) }.filter { it.isNotBlank() }
+
+            val docRef = db.collection("users").document(uid).collection("quotations").document(quotation.id)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to "INVOICED",
+                    "invoiceNumber" to cleanInvNo,
+                    "invoiceDate" to cleanInvDate,
+                    "invoiceTerms" to cleanInvTerms,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(
+                quotation.copy(
+                    status = "INVOICED",
+                    invoiceNumber = cleanInvNo,
+                    invoiceDate = cleanInvDate,
+                    invoiceTerms = cleanInvTerms
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateQuotationStatus(userId: String, quotationId: String, status: String): Result<Unit> {
+        var docPath = "users/$userId/quotations/$quotationId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(quotationId.isNotBlank()) { "Quotation ID is required." }
+            require(status in listOf("DRAFT", "SENT", "ACCEPTED", "INVOICED", "REJECTED", "DECLINED")) { "Invalid status." }
+            val docRef = db.collection("users").document(uid).collection("quotations").document(quotationId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "status" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteQuotation(userId: String, quotationId: String): Result<Unit> {
+        var docPath = "users/$userId/quotations/$quotationId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(quotationId.isNotBlank()) { "Quotation ID is required." }
+            val docRef = db.collection("users").document(uid).collection("quotations").document(quotationId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // Seed Starter Sample Catalog, Customers, and Terms so user can explore immediately
+    suspend fun seedStarterData(userId: String): Result<Unit> {
+        return try {
+            val uid = requireVerifiedUid(userId)
+            // Seed 2 Customers
+            saveCustomer(
+                uid,
+                Customer(
+                    name = "Aarav Mehta",
+                    companyName = "Vertex Architecture Group",
+                    phone = "+919876543210",
+                    email = "aarav@vertexarch.com",
+                    address = "402 Skyline Tower, BKC, Mumbai",
+                    taxId = "27AAACV1234F1Z2"
+                )
+            )
+            saveCustomer(
+                uid,
+                Customer(
+                    name = "Elena Rostova",
+                    companyName = "Nordic Retail Systems",
+                    phone = "+14158901234",
+                    email = "elena@nordicretail.io",
+                    address = "742 Evergreen Terrace, Suite 200",
+                    taxId = "US-99-410283"
+                )
+            )
+
+            // Seed 3 Products (including sq/ft, kg, and hrs/service in INR)
+            saveProduct(
+                uid,
+                Product(
+                    name = "Interior Modular Woodwork & Paneling",
+                    description = "Marine ply with laminate finish, hardware & installation per sq/ft",
+                    unit = "sq/ft",
+                    rate = 1450.0,
+                    taxPercent = 18.0,
+                    sku = "INT-101"
+                )
+            )
+            saveProduct(
+                uid,
+                Product(
+                    name = "Italian Marble Flooring & Polishing",
+                    description = "Supply, laying, and mirror finish diamond polishing per sq/ft",
+                    unit = "sq/ft",
+                    rate = 680.0,
+                    taxPercent = 18.0,
+                    sku = "FLR-204"
+                )
+            )
+            saveProduct(
+                uid,
+                Product(
+                    name = "Structural Steel Fabrication",
+                    description = "Heavy-duty MS fabrication with primer coating",
+                    unit = "kg",
+                    rate = 125.0,
+                    taxPercent = 18.0,
+                    sku = "STL-309"
+                )
+            )
+
+            // Seed 3 Quotation Terms & Conditions
+            saveTerm(
+                uid,
+                TermCondition(
+                    title = "Payment Milestones",
+                    content = "50% advance payment upon quotation acceptance; remaining 50% prior to final production release.",
+                    defaultSelected = true,
+                    termType = "QUOTATION",
+                    fontStyle = "BOLD",
+                    fontColor = "#1E3A8A"
+                )
+            )
+            saveTerm(
+                uid,
+                TermCondition(
+                    title = "Quotation Validity (30-Day Conversion Rule)",
+                    content = "This quotation must be converted to an invoice within 30 calendar days from issue date, after which it is automatically marked rejected.",
+                    defaultSelected = true,
+                    termType = "QUOTATION",
+                    fontStyle = "ITALIC",
+                    fontColor = "#B91C1C"
+                )
+            )
+            saveTerm(
+                uid,
+                TermCondition(
+                    title = "Change Requests & Warranty",
+                    content = "Includes 30 days of post-delivery warranty support. Additional scope changes billed at standard rates.",
+                    defaultSelected = true,
+                    termType = "QUOTATION",
+                    fontStyle = "NORMAL",
+                    fontColor = "#0F172A"
+                )
+            )
+
+            // Seed 3 Invoice Terms & Conditions
+            saveTerm(
+                uid,
+                TermCondition(
+                    title = "Invoice Payment Due",
+                    content = "100% of the billed invoice amount is due within 7 calendar days of invoice date via NEFT/RTGS/UPI.",
+                    defaultSelected = true,
+                    termType = "INVOICE",
+                    fontStyle = "BOLD",
+                    fontColor = "#047857"
+                )
+            )
+            saveTerm(
+                uid,
+                TermCondition(
+                    title = "Late Payment Interest",
+                    content = "Overdue invoices beyond the due date will attract late payment interest at 1.5% per month.",
+                    defaultSelected = true,
+                    termType = "INVOICE",
+                    fontStyle = "ITALIC",
+                    fontColor = "#B91C1C"
+                )
+            )
+            saveTerm(
+                uid,
+                TermCondition(
+                    title = "Tax & Jurisdiction",
+                    content = "GST/Taxes charged as applicable. All disputes are subject to local commercial jurisdiction.",
+                    defaultSelected = true,
+                    termType = "INVOICE",
+                    fontStyle = "NORMAL",
+                    fontColor = "#0F172A"
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // 7. Observe Cloud Backup Snapshots
+    fun observeCloudBackups(userId: String): Flow<List<CloudBackupSnapshot>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/backups"
+        emitAll(
+            db.collection("users").document(uid).collection("backups")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        CloudBackupSnapshot(
+                            id = doc.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            backupLabel = (data["backupLabel"] as? String).orEmpty().ifBlank { "Cloud Backup" },
+                            customersCount = (data["customersCount"] as? Number)?.toInt() ?: 0,
+                            productsCount = (data["productsCount"] as? Number)?.toInt() ?: 0,
+                            termsCount = (data["termsCount"] as? Number)?.toInt() ?: 0,
+                            quotationsCount = (data["quotationsCount"] as? Number)?.toInt() ?: 0,
+                            backupJson = (data["backupJson"] as? String).orEmpty(),
+                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        )
+                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    // Create Full Cloud Backup Snapshot in /users/{uid}/backups/{backupId}
+    suspend fun createCloudBackupSnapshot(
+        userId: String,
+        backupLabel: String,
+        businessProfile: BusinessProfile?,
+        customers: List<Customer>,
+        products: List<Product>,
+        terms: List<TermCondition>,
+        quotations: List<Quotation>
+    ): Result<CloudBackupSnapshot> {
+        var docPath = "users/$userId/backups"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val fullJson = com.example.util.DataBackupHelper.serializeWorkspaceToJson(
+                userId = uid,
+                businessProfile = businessProfile,
+                customers = customers,
+                products = products,
+                terms = terms,
+                quotations = quotations,
+                includeBannerImages = true
+            )
+            // Keep under 440,000 chars for Firestore 1MB document limit & security rule max size
+            val safeJson = if (fullJson.length <= 440000) {
+                fullJson
+            } else {
+                com.example.util.DataBackupHelper.serializeWorkspaceToJson(
+                    userId = uid,
+                    businessProfile = businessProfile,
+                    customers = customers,
+                    products = products,
+                    terms = terms,
+                    quotations = quotations,
+                    includeBannerImages = false
+                ).take(440000)
+            }
+
+            val cleanLabel = backupLabel.trim().ifBlank { "Cloud Backup Snapshot" }.take(150)
+            val docRef = db.collection("users").document(uid).collection("backups").document()
+            docPath = docRef.path
+
+            val payload = mapOf(
+                "userId" to uid,
+                "backupLabel" to cleanLabel,
+                "customersCount" to customers.size.coerceAtLeast(0),
+                "productsCount" to products.size.coerceAtLeast(0),
+                "termsCount" to terms.size.coerceAtLeast(0),
+                "quotationsCount" to quotations.size.coerceAtLeast(0),
+                "backupJson" to safeJson,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+
+            Result.success(
+                CloudBackupSnapshot(
+                    id = docRef.id,
+                    userId = uid,
+                    backupLabel = cleanLabel,
+                    customersCount = customers.size,
+                    productsCount = products.size,
+                    termsCount = terms.size,
+                    quotationsCount = quotations.size,
+                    backupJson = safeJson
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCloudBackupSnapshot(userId: String, backupId: String): Result<Unit> {
+        var docPath = "users/$userId/backups/$backupId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(backupId.isNotBlank()) { "Backup ID is required." }
+            val docRef = db.collection("users").document(uid).collection("backups").document(backupId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // Restore Full Workspace Bundle (from Local Storage JSON or Cloud Backup Snapshot)
+    suspend fun restoreWorkspaceBundle(
+        userId: String,
+        bundle: com.example.util.WorkspaceBackupBundle
+    ): Result<String> {
+        return try {
+            val uid = requireVerifiedUid(userId)
+
+            // 1. Restore Business Profile if included
+            if (bundle.businessProfile != null) {
+                saveBusinessProfile(uid, bundle.businessProfile.copy(userId = uid))
+            }
+
+            // 2. Restore Customers (match by existing ID or name to avoid duplicates)
+            val existingCustSnap = db.collection("users").document(uid).collection("customers").get().await()
+            val existingCustIds = existingCustSnap.documents.map { it.id }.toSet()
+            val existingCustByName = existingCustSnap.documents.associate {
+                (it.getString("name") ?: "").trim().lowercase() to it.id
+            }
+
+            var restoredCustCount = 0
+            bundle.customers.forEach { c ->
+                val targetId = when {
+                    c.id.isNotBlank() && c.id in existingCustIds -> c.id
+                    else -> existingCustByName[c.name.trim().lowercase()].orEmpty()
+                }
+                saveCustomer(uid, c.copy(id = targetId, userId = uid))
+                restoredCustCount++
+            }
+
+            // 3. Restore Products
+            val existingProdSnap = db.collection("users").document(uid).collection("products").get().await()
+            val existingProdIds = existingProdSnap.documents.map { it.id }.toSet()
+            val existingProdByName = existingProdSnap.documents.associate {
+                (it.getString("name") ?: "").trim().lowercase() to it.id
+            }
+
+            var restoredProdCount = 0
+            bundle.products.forEach { p ->
+                val targetId = when {
+                    p.id.isNotBlank() && p.id in existingProdIds -> p.id
+                    else -> existingProdByName[p.name.trim().lowercase()].orEmpty()
+                }
+                saveProduct(uid, p.copy(id = targetId, userId = uid))
+                restoredProdCount++
+            }
+
+            // 4. Restore Terms & Conditions
+            val existingTermSnap = db.collection("users").document(uid).collection("terms").get().await()
+            val existingTermIds = existingTermSnap.documents.map { it.id }.toSet()
+            val existingTermByKey = existingTermSnap.documents.associate {
+                val k = "${(it.getString("termType") ?: "QUOTATION").uppercase()}|${(it.getString("title") ?: "").trim().lowercase()}"
+                k to it.id
+            }
+
+            var restoredTermCount = 0
+            bundle.terms.forEach { t ->
+                val lookupKey = "${t.termType.uppercase()}|${t.title.trim().lowercase()}"
+                val targetId = when {
+                    t.id.isNotBlank() && t.id in existingTermIds -> t.id
+                    else -> existingTermByKey[lookupKey].orEmpty()
+                }
+                saveTerm(uid, t.copy(id = targetId, userId = uid))
+                restoredTermCount++
+            }
+
+            // 5. Restore Quotations & Invoices
+            val existingQuoteSnap = db.collection("users").document(uid).collection("quotations").get().await()
+            val existingQuoteIds = existingQuoteSnap.documents.map { it.id }.toSet()
+            val existingQuoteByNumber = existingQuoteSnap.documents.associate {
+                (it.getString("quoteNumber") ?: "").trim().lowercase() to it.id
+            }
+
+            var restoredQuoteCount = 0
+            bundle.quotations.forEach { q ->
+                val targetId = when {
+                    q.id.isNotBlank() && q.id in existingQuoteIds -> q.id
+                    else -> existingQuoteByNumber[q.quoteNumber.trim().lowercase()].orEmpty()
+                }
+                saveQuotation(uid, q.copy(id = targetId, userId = uid))
+                restoredQuoteCount++
+            }
+
+            Result.success(
+                "Restored $restoredCustCount customer(s), $restoredProdCount product(s), $restoredTermCount T&C(s), and $restoredQuoteCount quotation(s)/invoice(s)."
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}
+

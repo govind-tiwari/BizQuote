@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">BizQuote</string>
+    <string name="app_tagline">Minimalist Business Quotation Suite</string>
+    <string name="sign_in_with_google">Continue with Google Business Auth</string>
+    <string name="login_identifier_label">Business Email or Phone Number</string>
+    <string name="login_password_label">Account Password / PIN</string>
+    <string name="nav_quotations">Quotations</string>
+    <string name="nav_customers">Customers</string>
+    <string name="nav_products">Products</string>
+    <string name="nav_terms">T&amp;C</string>
+    <string name="nav_business">Business</string>
+    <string name="action_new_quotation">New Quotation</string>
+    <string name="action_download_pdf">Download PDF</string>
+    <string name="action_send_whatsapp">Send to WhatsApp</string>
+    <string name="action_change_password">Change Password</string>
+    <string name="action_save_business_profile">Save Business Profile</string>
+</resources>

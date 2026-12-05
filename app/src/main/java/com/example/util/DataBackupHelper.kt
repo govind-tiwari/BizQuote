@@ -1,0 +1,576 @@
+package com.example.util
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
+import com.example.data.BusinessProfile
+import com.example.data.Customer
+import com.example.data.Product
+import com.example.data.Quotation
+import com.example.data.QuoteLineItem
+import com.example.data.TermCondition
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class WorkspaceBackupBundle(
+    val backupVersion: Int = 1,
+    val exportedAtFormatted: String,
+    val businessProfile: BusinessProfile?,
+    val customers: List<Customer>,
+    val products: List<Product>,
+    val terms: List<TermCondition>,
+    val quotations: List<Quotation>
+)
+
+data class LocalBackupExportResult(
+    val file: File,
+    val contentUri: Uri,
+    val savedDisplayPath: String,
+    val jsonContent: String,
+    val summaryText: String
+)
+
+object DataBackupHelper {
+
+    private const val LATEST_LOCAL_BACKUP_FILENAME = "BizQuote_Latest_Backup.json"
+
+    fun buildBackupFileName(now: Date = Date()): String {
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
+        return "BizQuote_Backup_$stamp.json"
+    }
+
+    /**
+     * Serializes the user's entire workspace (BusinessProfile, Customers, Products, Terms, Quotations/Invoices)
+     * into a structured JSON string for Local Storage or Cloud Backup.
+     */
+    fun serializeWorkspaceToJson(
+        userId: String,
+        businessProfile: BusinessProfile?,
+        customers: List<Customer>,
+        products: List<Product>,
+        terms: List<TermCondition>,
+        quotations: List<Quotation>,
+        includeBannerImages: Boolean = true
+    ): String {
+        val nowFormatted = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+        val root = JSONObject().apply {
+            put("app", "BizQuote")
+            put("backupVersion", 1)
+            put("userId", userId)
+            put("exportedAt", nowFormatted)
+            put("exportedAtEpochMs", System.currentTimeMillis())
+        }
+
+        // 1. Business Profile
+        if (businessProfile != null) {
+            val profileJson = JSONObject().apply {
+                put("businessName", businessProfile.businessName)
+                put("tagline", businessProfile.tagline)
+                put("email", businessProfile.email)
+                put("phone", businessProfile.phone)
+                put("address", businessProfile.address)
+                put("taxId", businessProfile.taxId)
+                put("website", businessProfile.website)
+                put("bankDetails", businessProfile.bankDetails)
+                put("quotePrefix", businessProfile.quotePrefix)
+                put("currencySymbol", businessProfile.currencySymbol)
+                put("passwordPin", businessProfile.passwordPin)
+                put("onlyShowHeaderFooter", businessProfile.onlyShowHeaderFooter)
+                if (includeBannerImages) {
+                    put("logoBase64", businessProfile.logoBase64)
+                    put("signatureBase64", businessProfile.signatureBase64)
+                    put("headerBase64", businessProfile.headerBase64)
+                    put("footerBase64", businessProfile.footerBase64)
+                } else {
+                    put("logoBase64", businessProfile.logoBase64.take(40000))
+                    put("signatureBase64", businessProfile.signatureBase64.take(40000))
+                    put("headerBase64", "")
+                    put("footerBase64", "")
+                }
+            }
+            root.put("businessProfile", profileJson)
+        }
+
+        // 2. Customers
+        val customersArray = JSONArray()
+        customers.forEach { c ->
+            customersArray.put(
+                JSONObject().apply {
+                    put("id", c.id)
+                    put("name", c.name)
+                    put("companyName", c.companyName)
+                    put("phone", c.phone)
+                    put("email", c.email)
+                    put("address", c.address)
+                    put("taxId", c.taxId)
+                }
+            )
+        }
+        root.put("customers", customersArray)
+
+        // 3. Products
+        val productsArray = JSONArray()
+        products.forEach { p ->
+            productsArray.put(
+                JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("description", p.description)
+                    put("unit", p.unit)
+                    put("rate", p.rate)
+                    put("taxPercent", p.taxPercent)
+                    put("sku", p.sku)
+                }
+            )
+        }
+        root.put("products", productsArray)
+
+        // 4. Terms & Conditions (Quotation & Invoice T&Cs)
+        val termsArray = JSONArray()
+        terms.forEach { t ->
+            termsArray.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("content", t.content)
+                    put("defaultSelected", t.defaultSelected)
+                    put("termType", t.termType)
+                    put("fontStyle", t.fontStyle)
+                    put("fontColor", t.fontColor)
+                }
+            )
+        }
+        root.put("terms", termsArray)
+
+        // 5. Quotations & Tax Invoices
+        val quotationsArray = JSONArray()
+        quotations.forEach { q ->
+            val itemsArray = JSONArray()
+            q.items.forEach { item ->
+                itemsArray.put(
+                    JSONObject().apply {
+                        put("productId", item.productId)
+                        put("productName", item.productName)
+                        put("description", item.description)
+                        put("unit", item.unit)
+                        put("quantity", item.quantity)
+                        put("rate", item.rate)
+                        put("taxPercent", item.taxPercent)
+                        put("amount", item.amount)
+                    }
+                )
+            }
+            val selectedTermsArray = JSONArray()
+            q.selectedTerms.forEach { selectedTermsArray.put(it) }
+
+            val invoiceTermsArray = JSONArray()
+            q.invoiceTerms.forEach { invoiceTermsArray.put(it) }
+
+            quotationsArray.put(
+                JSONObject().apply {
+                    put("id", q.id)
+                    put("quoteNumber", q.quoteNumber)
+                    put("customerId", q.customerId)
+                    put("customerName", q.customerName)
+                    put("customerPhone", q.customerPhone)
+                    put("customerEmail", q.customerEmail)
+                    put("customerAddress", q.customerAddress)
+                    put("status", q.status)
+                    put("validUntil", q.validUntil)
+                    put("items", itemsArray)
+                    put("selectedTerms", selectedTermsArray)
+                    put("invoiceNumber", q.invoiceNumber)
+                    put("invoiceDate", q.invoiceDate)
+                    put("invoiceTerms", invoiceTermsArray)
+                    put("subtotal", q.subtotal)
+                    put("taxAmount", q.taxAmount)
+                    put("discountAmount", q.discountAmount)
+                    put("grandTotal", q.grandTotal)
+                    put("notes", q.notes)
+                }
+            )
+        }
+        root.put("quotations", quotationsArray)
+
+        return root.toString(2)
+    }
+
+    /**
+     * Parses a JSON backup string back into a WorkspaceBackupBundle for restoring into the app & Firestore.
+     */
+    fun parseWorkspaceFromJson(jsonString: String, targetUserId: String): Result<WorkspaceBackupBundle> {
+        return try {
+            val trimmed = jsonString.trim()
+            require(trimmed.isNotBlank()) { "Backup file is empty." }
+            val root = JSONObject(trimmed)
+
+            val exportedAt = root.optString("exportedAt", "Restored Backup")
+            val version = root.optInt("backupVersion", 1)
+
+            val profileObj = root.optJSONObject("businessProfile")
+            val restoredProfile = profileObj?.let { p ->
+                BusinessProfile(
+                    userId = targetUserId,
+                    businessName = p.optString("businessName", "My Business"),
+                    tagline = p.optString("tagline", ""),
+                    email = p.optString("email", ""),
+                    phone = p.optString("phone", ""),
+                    address = p.optString("address", ""),
+                    taxId = p.optString("taxId", ""),
+                    website = p.optString("website", ""),
+                    bankDetails = p.optString("bankDetails", ""),
+                    quotePrefix = p.optString("quotePrefix", "QT-"),
+                    currencySymbol = p.optString("currencySymbol", "₹"),
+                    passwordPin = p.optString("passwordPin", ""),
+                    logoBase64 = p.optString("logoBase64", ""),
+                    signatureBase64 = p.optString("signatureBase64", ""),
+                    headerBase64 = p.optString("headerBase64", ""),
+                    footerBase64 = p.optString("footerBase64", ""),
+                    onlyShowHeaderFooter = p.optBoolean("onlyShowHeaderFooter", true)
+                )
+            }
+
+            val customersList = mutableListOf<Customer>()
+            val custArr = root.optJSONArray("customers") ?: JSONArray()
+            for (i in 0 until custArr.length()) {
+                val c = custArr.optJSONObject(i) ?: continue
+                val name = c.optString("name", "").trim()
+                if (name.isNotBlank()) {
+                    customersList.add(
+                        Customer(
+                            id = c.optString("id", ""),
+                            userId = targetUserId,
+                            name = name,
+                            companyName = c.optString("companyName", ""),
+                            phone = c.optString("phone", ""),
+                            email = c.optString("email", ""),
+                            address = c.optString("address", ""),
+                            taxId = c.optString("taxId", "")
+                        )
+                    )
+                }
+            }
+
+            val productsList = mutableListOf<Product>()
+            val prodArr = root.optJSONArray("products") ?: JSONArray()
+            for (i in 0 until prodArr.length()) {
+                val p = prodArr.optJSONObject(i) ?: continue
+                val name = p.optString("name", "").trim()
+                if (name.isNotBlank()) {
+                    productsList.add(
+                        Product(
+                            id = p.optString("id", ""),
+                            userId = targetUserId,
+                            name = name,
+                            description = p.optString("description", ""),
+                            unit = p.optString("unit", "sq/ft").ifBlank { "sq/ft" },
+                            rate = p.optDouble("rate", 0.0).coerceAtLeast(0.0),
+                            taxPercent = p.optDouble("taxPercent", 0.0).coerceIn(0.0, 100.0),
+                            sku = p.optString("sku", "")
+                        )
+                    )
+                }
+            }
+
+            val termsList = mutableListOf<TermCondition>()
+            val termsArr = root.optJSONArray("terms") ?: JSONArray()
+            for (i in 0 until termsArr.length()) {
+                val t = termsArr.optJSONObject(i) ?: continue
+                val title = t.optString("title", "").trim()
+                val content = t.optString("content", "").trim()
+                if (title.isNotBlank() && content.isNotBlank()) {
+                    termsList.add(
+                        TermCondition(
+                            id = t.optString("id", ""),
+                            userId = targetUserId,
+                            title = title,
+                            content = content,
+                            defaultSelected = t.optBoolean("defaultSelected", true),
+                            termType = t.optString("termType", "QUOTATION").ifBlank { "QUOTATION" },
+                            fontStyle = t.optString("fontStyle", "NORMAL").ifBlank { "NORMAL" },
+                            fontColor = t.optString("fontColor", "#0F172A").ifBlank { "#0F172A" }
+                        )
+                    )
+                }
+            }
+
+            val quotationsList = mutableListOf<Quotation>()
+            val quotesArr = root.optJSONArray("quotations") ?: JSONArray()
+            for (i in 0 until quotesArr.length()) {
+                val q = quotesArr.optJSONObject(i) ?: continue
+                val itemsArr = q.optJSONArray("items") ?: JSONArray()
+                val lineItems = mutableListOf<QuoteLineItem>()
+                for (j in 0 until itemsArr.length()) {
+                    val itemObj = itemsArr.optJSONObject(j) ?: continue
+                    val qty = itemObj.optDouble("quantity", 1.0).coerceAtLeast(0.01)
+                    val rate = itemObj.optDouble("rate", 0.0).coerceAtLeast(0.0)
+                    val tax = itemObj.optDouble("taxPercent", 0.0).coerceIn(0.0, 100.0)
+                    val base = qty * rate
+                    val amt = itemObj.optDouble("amount", base + (base * tax / 100.0)).coerceAtLeast(0.0)
+                    lineItems.add(
+                        QuoteLineItem(
+                            productId = itemObj.optString("productId", "custom"),
+                            productName = itemObj.optString("productName", "Item"),
+                            description = itemObj.optString("description", ""),
+                            unit = itemObj.optString("unit", "sq/ft").ifBlank { "sq/ft" },
+                            quantity = qty,
+                            rate = rate,
+                            taxPercent = tax,
+                            amount = amt
+                        )
+                    )
+                }
+
+                val selectedTerms = mutableListOf<String>()
+                val selArr = q.optJSONArray("selectedTerms") ?: JSONArray()
+                for (k in 0 until selArr.length()) {
+                    val s = selArr.optString(k, "").trim()
+                    if (s.isNotBlank()) selectedTerms.add(s)
+                }
+
+                val invoiceTerms = mutableListOf<String>()
+                val invArr = q.optJSONArray("invoiceTerms") ?: JSONArray()
+                for (k in 0 until invArr.length()) {
+                    val s = invArr.optString(k, "").trim()
+                    if (s.isNotBlank()) invoiceTerms.add(s)
+                }
+
+                val custName = q.optString("customerName", "").trim()
+                if (custName.isNotBlank() && lineItems.isNotEmpty()) {
+                    quotationsList.add(
+                        Quotation(
+                            id = q.optString("id", ""),
+                            userId = targetUserId,
+                            quoteNumber = q.optString("quoteNumber", "QT-RESTORED"),
+                            customerId = q.optString("customerId", "custom_client"),
+                            customerName = custName,
+                            customerPhone = q.optString("customerPhone", ""),
+                            customerEmail = q.optString("customerEmail", ""),
+                            customerAddress = q.optString("customerAddress", ""),
+                            status = q.optString("status", "SENT").ifBlank { "SENT" },
+                            validUntil = q.optString("validUntil", ""),
+                            items = lineItems,
+                            selectedTerms = selectedTerms,
+                            invoiceNumber = q.optString("invoiceNumber", ""),
+                            invoiceDate = q.optString("invoiceDate", ""),
+                            invoiceTerms = invoiceTerms,
+                            subtotal = q.optDouble("subtotal", 0.0).coerceAtLeast(0.0),
+                            taxAmount = q.optDouble("taxAmount", 0.0).coerceAtLeast(0.0),
+                            discountAmount = q.optDouble("discountAmount", 0.0).coerceAtLeast(0.0),
+                            grandTotal = q.optDouble("grandTotal", 0.0).coerceAtLeast(0.0),
+                            notes = q.optString("notes", "")
+                        )
+                    )
+                }
+            }
+
+            Result.success(
+                WorkspaceBackupBundle(
+                    backupVersion = version,
+                    exportedAtFormatted = exportedAt,
+                    businessProfile = restoredProfile,
+                    customers = customersList,
+                    products = productsList,
+                    terms = termsList,
+                    quotations = quotationsList
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalArgumentException("Invalid BizQuote backup JSON file: ${e.localizedMessage}"))
+        }
+    }
+
+    /**
+     * Saves the complete workspace JSON backup to Local Storage:
+     * 1. Public Downloads/BizQuote/<fileName> via MediaStore (zero storage permissions needed)
+     * 2. App internal backups directory (BizQuote_Latest_Backup.json) for instant 1-tap local restore
+     * 3. Cache directory for FileProvider sharing
+     */
+    fun exportBackupToLocalStorage(
+        context: Context,
+        userId: String,
+        businessProfile: BusinessProfile?,
+        customers: List<Customer>,
+        products: List<Product>,
+        terms: List<TermCondition>,
+        quotations: List<Quotation>
+    ): Result<LocalBackupExportResult> {
+        return try {
+            val jsonContent = serializeWorkspaceToJson(
+                userId = userId,
+                businessProfile = businessProfile,
+                customers = customers,
+                products = products,
+                terms = terms,
+                quotations = quotations,
+                includeBannerImages = true
+            )
+            val fileName = buildBackupFileName()
+
+            // Save latest local backup copy inside app storage for 1-tap restore
+            val internalBackupsDir = File(context.filesDir, "backups").apply { mkdirs() }
+            val latestLocalFile = File(internalBackupsDir, LATEST_LOCAL_BACKUP_FILENAME)
+            latestLocalFile.writeText(jsonContent, Charsets.UTF_8)
+
+            // Save timestamped file in cacheDir/quotations/ (already configured in FileProvider paths)
+            val shareDir = File(context.cacheDir, "quotations").apply { mkdirs() }
+            val cacheBackupFile = File(shareDir, fileName)
+            cacheBackupFile.writeText(jsonContent, Charsets.UTF_8)
+
+            // Save to public Downloads/BizQuote/ via MediaStore on Android 10+
+            val publicPath = saveJsonToPublicDownloads(context, jsonContent, fileName)
+
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                cacheBackupFile
+            )
+
+            val summary = "${customers.size} Customers, ${products.size} Products, ${terms.size} T&Cs, ${quotations.size} Quotations/Invoices"
+            Result.success(
+                LocalBackupExportResult(
+                    file = cacheBackupFile,
+                    contentUri = contentUri,
+                    savedDisplayPath = publicPath,
+                    jsonContent = jsonContent,
+                    summaryText = summary
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun saveJsonToPublicDownloads(context: Context, jsonContent: String, fileName: String): String {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/BizQuote")
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        out.write(jsonContent.toByteArray(Charsets.UTF_8))
+                    }
+                    "Downloads/BizQuote/$fileName"
+                } else {
+                    "App Storage/backups/$fileName"
+                }
+            } else {
+                val fallbackDir = File(context.filesDir, "backups").apply { mkdirs() }
+                val dest = File(fallbackDir, fileName)
+                dest.writeText(jsonContent, Charsets.UTF_8)
+                dest.absolutePath
+            }
+        } catch (_: Exception) {
+            "App Storage/backups/$LATEST_LOCAL_BACKUP_FILENAME"
+        }
+    }
+
+    /**
+     * Writes the JSON backup directly to a user-chosen document URI from ActivityResultContracts.CreateDocument.
+     */
+    fun writeBackupToDocumentUri(context: Context, targetUri: Uri, jsonContent: String): Result<Unit> {
+        return try {
+            context.contentResolver.openOutputStream(targetUri)?.use { out ->
+                out.write(jsonContent.toByteArray(Charsets.UTF_8))
+            } ?: return Result.failure(IllegalStateException("Could not open selected file for writing."))
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Reads a JSON backup string from a user-chosen document URI from ActivityResultContracts.OpenDocument.
+     */
+    fun readBackupFromDocumentUri(context: Context, sourceUri: Uri): Result<String> {
+        return try {
+            var fileName: String? = null
+            var fileSize: Long? = null
+            context.contentResolver.query(
+                sourceUri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) fileName = cursor.getString(nameIdx)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) fileSize = cursor.getLong(sizeIdx)
+                }
+            }
+            val mimeType = context.contentResolver.getType(sourceUri)
+            val validation = FormValidators.validateBackupFileUpload(
+                fileName = fileName,
+                mimeType = mimeType,
+                sizeBytes = fileSize
+            )
+            if (!validation.isValid) {
+                return Result.failure(IllegalArgumentException(validation.errorMessage))
+            }
+            val content = context.contentResolver.openInputStream(sourceUri)?.bufferedReader(Charsets.UTF_8)?.use {
+                it.readText()
+            } ?: return Result.failure(IllegalStateException("Could not open the selected backup file. Re-select a valid BizQuote .json file."))
+            Result.success(content)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Checks if there is a saved local backup in app storage and returns its metadata or content.
+     */
+    fun hasLatestLocalBackup(context: Context): Boolean {
+        val file = File(File(context.filesDir, "backups"), LATEST_LOCAL_BACKUP_FILENAME)
+        return file.exists() && file.length() > 10L
+    }
+
+    fun getLatestLocalBackupInfo(context: Context): String? {
+        val file = File(File(context.filesDir, "backups"), LATEST_LOCAL_BACKUP_FILENAME)
+        if (!file.exists()) return null
+        val formattedDate = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(file.lastModified()))
+        return "Latest local device backup: $formattedDate"
+    }
+
+    fun readLatestLocalBackup(context: Context): Result<String> {
+        return try {
+            val file = File(File(context.filesDir, "backups"), LATEST_LOCAL_BACKUP_FILENAME)
+            require(file.exists()) { "No local backup found on device yet. Tap 'Backup to Local Storage' first." }
+            Result.success(file.readText(Charsets.UTF_8))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun shareBackupFile(context: Context, exportResult: LocalBackupExportResult) {
+        try {
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/json"
+                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
+                putExtra(
+                    Intent.EXTRA_TEXT,
+                    "BizQuote Full Data Backup (${exportResult.summaryText})"
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Save or Share BizQuote Backup"))
+        } catch (_: Exception) {
+        }
+    }
+}

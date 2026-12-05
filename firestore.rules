@@ -1,0 +1,323 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // 1. BusinessProfile Validation Blueprint
+    function isValidBusinessProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.businessName is string && data.businessName.size() <= 120 &&
+             (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 150)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+             (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 60)) &&
+             (!('website' in data) || (data.website is string && data.website.size() <= 120)) &&
+             (!('bankDetails' in data) || (data.bankDetails is string && data.bankDetails.size() <= 400)) &&
+             (!('quotePrefix' in data) || (data.quotePrefix is string && data.quotePrefix.size() <= 20)) &&
+             (!('currencySymbol' in data) || (data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 10)) &&
+             (!('passwordPin' in data) || (data.passwordPin is string && data.passwordPin.size() <= 120)) &&
+             (!('logoBase64' in data) || (data.logoBase64 is string && data.logoBase64.size() <= 120000)) &&
+             (!('signatureBase64' in data) || (data.signatureBase64 is string && data.signatureBase64.size() <= 120000)) &&
+             (!('headerBase64' in data) || (data.headerBase64 is string && data.headerBase64.size() <= 120000)) &&
+             (!('footerBase64' in data) || (data.footerBase64 is string && data.footerBase64.size() <= 120000)) &&
+             (!('onlyShowHeaderFooter' in data) || data.onlyShowHeaderFooter is bool) &&
+             (!('subscriptionPlan' in data) || (data.subscriptionPlan is string && data.subscriptionPlan in ['FREE', 'MONTHLY_PREMIUM', 'PER_QUOTATION'])) &&
+             (!('subscriptionExpiresAtMillis' in data) || (data.subscriptionExpiresAtMillis is number && data.subscriptionExpiresAtMillis >= 0)) &&
+             (!('paidQuotationCredits' in data) || (data.paidQuotationCredits is number && data.paidQuotationCredits >= 0)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 2. Customer Validation Blueprint
+    function isValidCustomer(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 120)) &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+             (!('taxId' in data) || (data.taxId is string && data.taxId.size() <= 60)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 3. Product Validation Blueprint
+    function isValidProduct(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 400)) &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 30 &&
+             data.rate is number && data.rate >= 0 &&
+             data.taxPercent is number && data.taxPercent >= 0 && data.taxPercent <= 100 &&
+             (!('sku' in data) || (data.sku is string && data.sku.size() <= 60)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4. TermCondition Validation Blueprint
+    function isValidTermCondition(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1000 &&
+             data.defaultSelected is bool &&
+             (!('termType' in data) || (data.termType is string && data.termType in ['QUOTATION', 'INVOICE'])) &&
+             (!('fontStyle' in data) || (data.fontStyle is string && data.fontStyle.size() >= 1 && data.fontStyle.size() <= 30)) &&
+             (!('fontColor' in data) || (data.fontColor is string && data.fontColor.size() >= 1 && data.fontColor.size() <= 20)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 5. Quotation Validation Blueprint
+    function isValidQuotation(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.quoteNumber is string && data.quoteNumber.size() >= 1 && data.quoteNumber.size() <= 50 &&
+             data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40)) &&
+             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120)) &&
+             (!('customerAddress' in data) || (data.customerAddress is string && data.customerAddress.size() <= 300)) &&
+             data.status is string && data.status in ['DRAFT', 'SENT', 'ACCEPTED', 'INVOICED', 'REJECTED', 'DECLINED'] &&
+             (!('validUntil' in data) || (data.validUntil is string && data.validUntil.size() <= 40)) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 50 && data.items[0] is map &&
+             data.selectedTerms is list && data.selectedTerms.size() <= 30 && (data.selectedTerms.size() == 0 || data.selectedTerms[0] is string) &&
+             (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 50)) &&
+             (!('invoiceDate' in data) || (data.invoiceDate is string && data.invoiceDate.size() <= 40)) &&
+             (!('invoiceTerms' in data) || (data.invoiceTerms is list && data.invoiceTerms.size() <= 30 && (data.invoiceTerms.size() == 0 || data.invoiceTerms[0] is string))) &&
+             data.subtotal is number && data.subtotal >= 0 &&
+             data.taxAmount is number && data.taxAmount >= 0 &&
+             data.discountAmount is number && data.discountAmount >= 0 &&
+             data.grandTotal is number && data.grandTotal >= 0 &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 6. Server-only Razorpay payment records (written exclusively via Firebase Admin SDK)
+
+    // 7. CloudBackupSnapshot Validation Blueprint
+    function isValidCloudBackup(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.backupLabel is string && data.backupLabel.size() >= 1 && data.backupLabel.size() <= 150 &&
+             data.customersCount is number && data.customersCount >= 0 &&
+             data.productsCount is number && data.productsCount >= 0 &&
+             data.termsCount is number && data.termsCount >= 0 &&
+             data.quotationsCount is number && data.quotationsCount >= 0 &&
+             data.backupJson is string && data.backupJson.size() >= 2 && data.backupJson.size() <= 450000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // User Business Profile & Subcollections
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'businessName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'businessName', 'tagline', 'email', 'phone', 'address',
+                         'taxId', 'website', 'bankDetails', 'quotePrefix', 'currencySymbol', 'passwordPin',
+                         'logoBase64', 'signatureBase64', 'headerBase64', 'footerBase64', 'onlyShowHeaderFooter',
+                         'subscriptionPlan', 'subscriptionExpiresAtMillis', 'paidQuotationCredits',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       (!('subscriptionPlan' in incoming()) || incoming().subscriptionPlan == 'FREE') &&
+                       (!('subscriptionExpiresAtMillis' in incoming()) || incoming().subscriptionExpiresAtMillis == 0) &&
+                       (!('paidQuotationCredits' in incoming()) || incoming().paidQuotationCredits == 0) &&
+                       isValidBusinessProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidBusinessProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'businessName', 'tagline', 'email', 'phone', 'address',
+                         'taxId', 'website', 'bankDetails', 'quotePrefix', 'currencySymbol', 'passwordPin',
+                         'logoBase64', 'signatureBase64', 'headerBase64', 'footerBase64', 'onlyShowHeaderFooter',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Customers Subcollection
+      match /customers/{customerId} {
+        allow get: if isOwner(userId) && isValidId(customerId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(customerId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'companyName', 'phone', 'email', 'address', 'taxId',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCustomer(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(customerId) &&
+                         isValidCustomer(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'companyName', 'phone', 'email', 'address', 'taxId', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(customerId);
+      }
+
+      // Products Subcollection
+      match /products/{productId} {
+        allow get: if isOwner(userId) && isValidId(productId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'unit', 'rate', 'taxPercent', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'description', 'unit', 'rate', 'taxPercent', 'sku',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidProduct(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(productId) &&
+                         isValidProduct(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'description', 'unit', 'rate', 'taxPercent', 'sku', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(productId);
+      }
+
+      // Terms & Conditions Subcollection
+      match /terms/{termId} {
+        allow get: if isOwner(userId) && isValidId(termId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(termId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'content', 'defaultSelected', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'content', 'defaultSelected', 'termType', 'fontStyle', 'fontColor', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTermCondition(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(termId) &&
+                         isValidTermCondition(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'content', 'defaultSelected', 'termType', 'fontStyle', 'fontColor', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(termId);
+      }
+
+      // Quotations Subcollection
+      match /quotations/{quotationId} {
+        allow get: if isOwner(userId) && isValidId(quotationId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(quotationId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'quoteNumber', 'customerId', 'customerName', 'status',
+                           'items', 'selectedTerms', 'subtotal', 'taxAmount', 'discountAmount',
+                           'grandTotal', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'quoteNumber', 'customerId', 'customerName', 'customerPhone',
+                           'customerEmail', 'customerAddress', 'status', 'validUntil',
+                           'items', 'selectedTerms', 'invoiceNumber', 'invoiceDate', 'invoiceTerms',
+                           'subtotal', 'taxAmount', 'discountAmount',
+                           'grandTotal', 'notes', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidQuotation(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(quotationId) &&
+                         isValidQuotation(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'quoteNumber', 'customerId', 'customerName', 'customerPhone',
+                           'customerEmail', 'customerAddress', 'status', 'validUntil',
+                           'items', 'selectedTerms', 'invoiceNumber', 'invoiceDate', 'invoiceTerms',
+                           'subtotal', 'taxAmount', 'discountAmount',
+                           'grandTotal', 'notes', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(quotationId);
+      }
+
+      // Razorpay Payments Subcollection (read-only for owner; written exclusively by Cloud Functions Admin SDK)
+      match /payments/{paymentId} {
+        allow get: if isOwner(userId) && isValidId(paymentId);
+        allow list: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      // Cloud Backup Snapshots Subcollection
+      match /backups/{backupId} {
+        allow get: if isOwner(userId) && isValidId(backupId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'backupLabel', 'customersCount', 'productsCount',
+                           'termsCount', 'quotationsCount', 'backupJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'backupLabel', 'customersCount', 'productsCount',
+                           'termsCount', 'quotationsCount', 'backupJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCloudBackup(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         isValidCloudBackup(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'backupLabel', 'customersCount', 'productsCount',
+                           'termsCount', 'quotationsCount', 'backupJson', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(backupId);
+      }
+    }
+  }
+}

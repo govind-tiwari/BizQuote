@@ -1,0 +1,1164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BizQuote — Figma UI Reference Canvas</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            ink: {
+              950: '#09090B',
+              900: '#18181B',
+              800: '#27272A',
+              600: '#52525B',
+              500: '#71717A',
+              400: '#A1A1AA',
+              300: '#D4D4D8',
+              200: '#E4E4E7',
+              100: '#F4F4F5',
+              50: '#FAFAFA',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Figma-style dot canvas background */
+    .figma-canvas-bg {
+      background-color: #E8E8EC;
+      background-image: radial-gradient(#C8C8D0 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    /* Exact iPhone 14/15/16 reference artboard size: 390 x 844 */
+    .artboard-frame {
+      width: 390px;
+      height: 844px;
+      border-radius: 36px;
+      overflow: hidden;
+      background: #FAFAFA;
+      box-shadow:
+        0 20px 50px -12px rgba(9, 9, 11, 0.14),
+        0 0 0 1px rgba(9, 9, 11, 0.08);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .artboard-wrapper {
+      display: flex;
+      flex-direction: column;
+      flex-shrink: 0;
+    }
+
+    .frame-label {
+      font-size: 12px;
+      font-weight: 500;
+      color: #52525B;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+
+    .frame-label .frame-tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      color: #71717A;
+      background: rgba(255, 255, 255, 0.75);
+      border: 1px solid #D4D4D8;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+
+    /* Inspect mode redline overlays */
+    body.inspect-mode .artboard-frame * {
+      outline: 1px dashed rgba(59, 130, 246, 0.28);
+    }
+
+    #canvas-stage {
+      transform-origin: top left;
+      transition: transform 0.2s ease;
+    }
+
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body class="figma-canvas-bg text-ink-900 min-h-screen flex flex-col">
+
+  <!-- =================================================================== -->
+  <!-- FIGMA-STYLE TOP TOOLBAR                                             -->
+  <!-- =================================================================== -->
+  <header class="sticky top-0 z-50 h-14 bg-[#2C2C2C] text-white px-4 flex items-center justify-between gap-3 border-b border-white/10 shadow-md">
+    <div class="flex items-center gap-3 min-w-0">
+      <!-- Figma-inspired Icon -->
+      <div class="w-7 h-7 rounded-lg bg-white text-ink-950 flex items-center justify-center shrink-0 font-bold text-xs">
+        BQ
+      </div>
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <span class="text-xs sm:text-sm font-semibold truncate">BizQuote — Mobile UI Kit &amp; Flows</span>
+          <span class="hidden sm:inline-block text-[10px] font-mono bg-white/10 text-zinc-300 px-2 py-0.5 rounded">390 × 844</span>
+        </div>
+        <p class="text-[10px] text-zinc-400 truncate hidden md:block">Design System + 8 Complete Reference Artboards (Minimalist Modern UI)</p>
+      </div>
+    </div>
+
+    <!-- Center Layout Switcher -->
+    <div class="hidden sm:flex items-center bg-black/30 p-1 rounded-lg border border-white/10 text-xs">
+      <button type="button" id="btn-layout-grid" onclick="setCanvasLayout('grid')" class="px-3 py-1 rounded-md bg-white/15 text-white font-medium">
+        Grid View
+      </button>
+      <button type="button" id="btn-layout-row" onclick="setCanvasLayout('row')" class="px-3 py-1 rounded-md text-zinc-400 hover:text-white">
+        Figma Flow Row
+      </button>
+    </div>
+
+    <!-- Right Controls: Inspect, Zoom, Copy Tokens -->
+    <div class="flex items-center gap-2">
+      <button type="button" id="btn-inspect" onclick="toggleInspect()" title="Toggle Figma outline guides"
+        class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[11px] font-medium text-zinc-200 transition-colors">
+        Guides: Off
+      </button>
+
+      <div class="hidden md:flex items-center bg-black/30 rounded-lg border border-white/10 overflow-hidden text-xs">
+        <button type="button" onclick="adjustZoom(-0.1)" class="px-2.5 py-1.5 hover:bg-white/10">−</button>
+        <span id="zoom-label" class="px-2 font-mono text-[11px] text-zinc-300">85%</span>
+        <button type="button" onclick="adjustZoom(0.1)" class="px-2.5 py-1.5 hover:bg-white/10">+</button>
+        <button type="button" onclick="resetZoom()" class="px-2 py-1.5 hover:bg-white/10 text-[10px] text-zinc-400 border-l border-white/10">Reset</button>
+      </div>
+
+      <button type="button" onclick="copyDesignTokens()"
+        class="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white text-[11px] font-semibold transition-colors whitespace-nowrap">
+        Copy Tokens JSON
+      </button>
+    </div>
+  </header>
+
+  <!-- Quick Figma Import Tip Banner -->
+  <div class="bg-white/90 backdrop-blur border-b border-ink-200 px-4 py-2 text-[11px] text-ink-600 flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-2">
+      <span class="inline-block w-2 h-2 rounded-full bg-emerald-500"></span>
+      <span><strong>Tip for Figma:</strong> Click any color swatch below to copy its Hex code, or import this HTML file directly into Figma as editable vector layers using the free <strong>html.to.design</strong> Figma plugin.</span>
+    </div>
+    <span class="font-mono text-[10px] text-ink-400">8 Artboards + Style Guide</span>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MAIN FIGMA CANVAS WORKSPACE                                         -->
+  <!-- =================================================================== -->
+  <main class="flex-1 overflow-auto p-6 sm:p-10">
+    <div id="canvas-stage" style="transform: scale(0.85);">
+
+      <!-- SECTION A: DESIGN SYSTEM ARTBOARD -->
+      <section class="mb-12">
+        <div class="frame-label max-w-[1220px]">
+          <span class="flex items-center gap-2 font-semibold text-ink-800">
+            <svg class="w-3.5 h-3.5 text-sky-600" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="3" width="18" height="18" rx="3"/></svg>
+            00 / Design System — Tokens, Typography &amp; Components
+          </span>
+          <span class="frame-tag">STYLE GUIDE · INTER · 8PT GRID</span>
+        </div>
+
+        <div class="bg-white rounded-[28px] border border-ink-200 shadow-lg p-7 sm:p-8 max-w-[1220px] grid grid-cols-1 lg:grid-cols-12 gap-8">
+          <!-- Colors -->
+          <div class="lg:col-span-4 space-y-3">
+            <h3 class="text-[11px] font-semibold uppercase tracking-widest text-ink-400">Color Tokens (Click to copy)</h3>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button type="button" onclick="copyHex('#09090B')" class="group text-left p-2 rounded-xl border border-ink-200 hover:border-ink-900 flex items-center gap-2.5 transition-colors">
+                <span class="w-8 h-8 rounded-lg bg-[#09090B] shrink-0"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-semibold text-ink-900">Primary / Ink</span>
+                  <span class="block font-mono text-[10px] text-ink-400">#09090B</span>
+                </span>
+              </button>
+              <button type="button" onclick="copyHex('#FAFAFA')" class="group text-left p-2 rounded-xl border border-ink-200 hover:border-ink-900 flex items-center gap-2.5 transition-colors">
+                <span class="w-8 h-8 rounded-lg bg-[#FAFAFA] border border-ink-200 shrink-0"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-semibold text-ink-900">Canvas Bg</span>
+                  <span class="block font-mono text-[10px] text-ink-400">#FAFAFA</span>
+                </span>
+              </button>
+              <button type="button" onclick="copyHex('#FFFFFF')" class="group text-left p-2 rounded-xl border border-ink-200 hover:border-ink-900 flex items-center gap-2.5 transition-colors">
+                <span class="w-8 h-8 rounded-lg bg-white border border-ink-200 shrink-0"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-semibold text-ink-900">Surface Card</span>
+                  <span class="block font-mono text-[10px] text-ink-400">#FFFFFF</span>
+                </span>
+              </button>
+              <button type="button" onclick="copyHex('#E4E4E7')" class="group text-left p-2 rounded-xl border border-ink-200 hover:border-ink-900 flex items-center gap-2.5 transition-colors">
+                <span class="w-8 h-8 rounded-lg bg-[#E4E4E7] shrink-0"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-semibold text-ink-900">Border Stroke</span>
+                  <span class="block font-mono text-[10px] text-ink-400">#E4E4E7</span>
+                </span>
+              </button>
+              <button type="button" onclick="copyHex('#71717A')" class="group text-left p-2 rounded-xl border border-ink-200 hover:border-ink-900 flex items-center gap-2.5 transition-colors">
+                <span class="w-8 h-8 rounded-lg bg-[#71717A] shrink-0"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-semibold text-ink-900">Muted Text</span>
+                  <span class="block font-mono text-[10px] text-ink-400">#71717A</span>
+                </span>
+              </button>
+              <button type="button" onclick="copyHex('#059669')" class="group text-left p-2 rounded-xl border border-ink-200 hover:border-ink-900 flex items-center gap-2.5 transition-colors">
+                <span class="w-8 h-8 rounded-lg bg-[#059669] shrink-0"></span>
+                <span class="min-w-0">
+                  <span class="block text-xs font-semibold text-ink-900">WhatsApp / Ok</span>
+                  <span class="block font-mono text-[10px] text-ink-400">#059669</span>
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Typography -->
+          <div class="lg:col-span-4 space-y-2.5 border-t lg:border-t-0 lg:border-l border-ink-100 pt-5 lg:pt-0 lg:pl-7">
+            <h3 class="text-[11px] font-semibold uppercase tracking-widest text-ink-400">Typography — Inter</h3>
+            <div class="space-y-2">
+              <div class="flex items-baseline justify-between">
+                <span class="text-2xl font-semibold tracking-tight text-ink-950">Heading H1</span>
+                <span class="font-mono text-[10px] text-ink-400">24px · SemiBold · -2%</span>
+              </div>
+              <div class="flex items-baseline justify-between">
+                <span class="text-base font-semibold text-ink-950">Section Title H2</span>
+                <span class="font-mono text-[10px] text-ink-400">16px · SemiBold</span>
+              </div>
+              <div class="flex items-baseline justify-between">
+                <span class="text-sm font-medium text-ink-800">Body / Input Text</span>
+                <span class="font-mono text-[10px] text-ink-400">14px · Regular/Med</span>
+              </div>
+              <div class="flex items-baseline justify-between">
+                <span class="text-xs text-ink-500">Helper / Caption Label</span>
+                <span class="font-mono text-[10px] text-ink-400">12px · Regular</span>
+              </div>
+              <div class="flex items-baseline justify-between">
+                <span class="text-sm font-bold tabular-nums text-ink-950">₹1,24,500.00</span>
+                <span class="font-mono text-[10px] text-ink-400">Tabular Nums</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Component Specs -->
+          <div class="lg:col-span-4 space-y-3 border-t lg:border-t-0 lg:border-l border-ink-100 pt-5 lg:pt-0 lg:pl-7">
+            <h3 class="text-[11px] font-semibold uppercase tracking-widest text-ink-400">Auto Layout &amp; Components</h3>
+            <div class="flex flex-wrap gap-2">
+              <span class="px-4 py-2 rounded-xl bg-ink-950 text-white text-xs font-medium">Primary CTA</span>
+              <span class="px-4 py-2 rounded-xl border border-ink-200 bg-white text-ink-800 text-xs font-medium">Secondary</span>
+              <span class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-medium">WhatsApp</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-ink-100 text-ink-600 border border-ink-200">Draft</span>
+              <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">Sent</span>
+              <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Approved</span>
+              <span class="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">Declined</span>
+            </div>
+            <p class="font-mono text-[10px] text-ink-500 leading-relaxed bg-ink-50 p-2.5 rounded-xl border border-ink-100">
+              Page Padding: 20px · Card Radius: 16px<br />
+              Input Height: 44px · Input Radius: 12px<br />
+              Bottom Nav Height: 68px · Stroke: 1px
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION B: ALL 8 MOBILE ARTBOARDS -->
+      <section id="artboards-container" class="flex flex-wrap gap-10 items-start">
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 01: SPLASH SCREEN                                      -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>01 / Splash Screen</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame !bg-ink-950 text-white justify-between p-8">
+            <!-- Status bar -->
+            <div class="flex justify-between items-center text-[11px] font-semibold text-white/80">
+              <span>9:41</span>
+              <div class="flex items-center gap-1.5">
+                <span class="w-3.5 h-2 rounded-xs bg-white/80"></span>
+                <span class="w-4 h-2.5 rounded-xs border border-white/80 p-[1px]"><span class="block h-full w-3/4 bg-white"></span></span>
+              </div>
+            </div>
+
+            <!-- Center Brand Mark -->
+            <div class="flex flex-col items-center text-center">
+              <div class="w-20 h-20 rounded-[22px] bg-white text-ink-950 flex items-center justify-center shadow-2xl mb-6">
+                <svg class="w-10 h-10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="8" y1="13" x2="16" y2="13"></line>
+                  <line x1="8" y1="17" x2="12" y2="17"></line>
+                </svg>
+              </div>
+              <h1 class="text-3xl font-semibold tracking-tight">BizQuote</h1>
+              <p class="text-xs text-ink-400 mt-2 tracking-wide">Minimalist Business Quotations</p>
+
+              <!-- Progress indicator -->
+              <div class="w-40 h-1 bg-ink-800 rounded-full overflow-hidden mt-10">
+                <div class="w-2/3 h-full bg-white rounded-full"></div>
+              </div>
+            </div>
+
+            <!-- Bottom footer -->
+            <div class="text-center pb-2">
+              <p class="text-[11px] text-ink-500">Fast PDF &amp; WhatsApp Quotes</p>
+              <div class="w-32 h-1 bg-white/25 rounded-full mx-auto mt-6"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 02: LOGIN (EMAIL OR PHONE)                             -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>02 / Login (Email or Phone)</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame p-6 justify-between">
+            <!-- Status bar -->
+            <div class="flex justify-between items-center text-[11px] font-semibold text-ink-900">
+              <span>9:41</span>
+              <div class="flex items-center gap-1.5">
+                <span class="w-3.5 h-2 rounded-xs bg-ink-900"></span>
+                <span class="w-4 h-2.5 rounded-xs border border-ink-900 p-[1px]"><span class="block h-full w-3/4 bg-ink-900"></span></span>
+              </div>
+            </div>
+
+            <div class="my-auto">
+              <!-- Brand header -->
+              <div class="mb-7">
+                <div class="w-11 h-11 rounded-2xl bg-ink-950 text-white flex items-center justify-center mb-4">
+                  <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <h2 class="text-2xl font-semibold tracking-tight text-ink-950">Welcome back</h2>
+                <p class="text-xs text-ink-500 mt-1">Sign in with your business email or phone number</p>
+              </div>
+
+              <!-- Segmented Switch -->
+              <div class="grid grid-cols-2 p-1 bg-ink-100 rounded-2xl mb-5">
+                <div class="py-2.5 text-center text-xs font-semibold rounded-xl bg-white text-ink-950 shadow-xs">Phone Number</div>
+                <div class="py-2.5 text-center text-xs font-medium rounded-xl text-ink-500">Email Address</div>
+              </div>
+
+              <!-- Form fields -->
+              <div class="space-y-4">
+                <div>
+                  <label class="block text-[11px] font-medium text-ink-600 mb-1.5">Phone Number</label>
+                  <div class="flex gap-2">
+                    <div class="px-3 py-3 rounded-xl border border-ink-200 bg-white text-xs font-medium text-ink-900">+91 ▾</div>
+                    <div class="flex-1 px-3.5 py-3 rounded-xl border border-ink-900 bg-white text-xs font-medium text-ink-950">98765 43210</div>
+                  </div>
+                </div>
+
+                <div>
+                  <div class="flex justify-between mb-1.5">
+                    <label class="text-[11px] font-medium text-ink-600">Password</label>
+                    <span class="text-[11px] font-medium text-ink-500">Forgot?</span>
+                  </div>
+                  <div class="px-3.5 py-3 rounded-xl border border-ink-200 bg-white text-xs text-ink-900 flex justify-between items-center">
+                    <span>••••••••••</span>
+                    <svg class="w-4 h-4 text-ink-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </div>
+                </div>
+
+                <div class="w-full py-3.5 rounded-xl bg-ink-950 text-white text-center text-xs font-semibold shadow-sm mt-2">
+                  Sign In to BizQuote
+                </div>
+
+                <div class="relative py-2">
+                  <div class="border-t border-ink-200"></div>
+                  <span class="bg-ink-50 px-2.5 text-[10px] text-ink-400 absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">OR</span>
+                </div>
+
+                <div class="w-full py-3 rounded-xl border border-ink-200 bg-white text-ink-800 text-center text-xs font-medium">
+                  Continue with Email Address
+                </div>
+              </div>
+            </div>
+
+            <div class="text-center">
+              <p class="text-xs text-ink-500">New business? <span class="font-semibold text-ink-950">Create account</span></p>
+              <div class="w-32 h-1 bg-ink-900/20 rounded-full mx-auto mt-5"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 03: DASHBOARD & QUOTATIONS LIST                        -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>03 / Dashboard &amp; Quotations List</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame">
+            <!-- Top App Bar -->
+            <div class="bg-white border-b border-ink-200 px-5 pt-4 pb-3.5">
+              <div class="flex justify-between items-center text-[11px] font-semibold text-ink-900 mb-3">
+                <span>9:41</span>
+                <span class="w-4 h-2.5 rounded-xs border border-ink-900 p-[1px]"><span class="block h-full w-3/4 bg-ink-900"></span></span>
+              </div>
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-lg font-semibold tracking-tight text-ink-950">Quotations</h2>
+                  <p class="text-[11px] text-ink-400">Apex Creative Studio</p>
+                </div>
+                <div class="px-3.5 py-2 rounded-xl bg-ink-950 text-white text-xs font-medium flex items-center gap-1.5">
+                  <span>+</span> New Quote
+                </div>
+              </div>
+            </div>
+
+            <!-- Scrollable Content -->
+            <div class="flex-1 p-4 space-y-4 overflow-hidden">
+              <!-- KPI Row -->
+              <div class="grid grid-cols-2 gap-3">
+                <div class="bg-white border border-ink-200 rounded-2xl p-3.5">
+                  <p class="text-[11px] text-ink-500">Total Quoted</p>
+                  <p class="text-base font-bold text-ink-950 tabular-nums mt-1">₹1,59,300</p>
+                  <p class="text-[10px] text-ink-400 mt-0.5">12 quotations</p>
+                </div>
+                <div class="bg-white border border-ink-200 rounded-2xl p-3.5">
+                  <p class="text-[11px] text-ink-500">Approved</p>
+                  <p class="text-base font-bold text-emerald-700 tabular-nums mt-1">7 Quotes</p>
+                  <p class="text-[10px] text-ink-400 mt-0.5">58% conversion</p>
+                </div>
+              </div>
+
+              <!-- Search + Filter Pills -->
+              <div class="space-y-2.5">
+                <div class="bg-white border border-ink-200 rounded-xl px-3.5 py-2.5 text-xs text-ink-400 flex items-center gap-2">
+                  <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                  Search quote # or customer...
+                </div>
+                <div class="flex gap-1.5">
+                  <span class="px-3 py-1.5 rounded-xl bg-ink-950 text-white text-[11px] font-medium">All</span>
+                  <span class="px-3 py-1.5 rounded-xl bg-white border border-ink-200 text-ink-600 text-[11px] font-medium">Draft</span>
+                  <span class="px-3 py-1.5 rounded-xl bg-white border border-ink-200 text-ink-600 text-[11px] font-medium">Sent</span>
+                  <span class="px-3 py-1.5 rounded-xl bg-white border border-ink-200 text-ink-600 text-[11px] font-medium">Approved</span>
+                </div>
+              </div>
+
+              <!-- Quotation Cards -->
+              <div class="space-y-2.5">
+                <!-- Card 1 -->
+                <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-2.5">
+                  <div class="flex justify-between items-start">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs font-semibold text-ink-950 tabular-nums">BQ-2026-002</span>
+                        <span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Approved</span>
+                      </div>
+                      <p class="text-xs font-medium text-ink-800 mt-1">Rohan Mehta · Kinetix Retail</p>
+                      <p class="text-[10px] text-ink-400">28 Nov 2026 · 2 items</p>
+                    </div>
+                    <span class="text-sm font-bold text-ink-950 tabular-nums">₹82,600</span>
+                  </div>
+                  <div class="flex gap-2 pt-2 border-t border-ink-100">
+                    <div class="flex-1 py-1.5 rounded-lg border border-ink-200 text-center text-[11px] font-medium text-ink-800">Download PDF</div>
+                    <div class="flex-1 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-center text-[11px] font-medium text-emerald-700">WhatsApp</div>
+                  </div>
+                </div>
+
+                <!-- Card 2 -->
+                <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-2.5">
+                  <div class="flex justify-between items-start">
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <span class="text-xs font-semibold text-ink-950 tabular-nums">BQ-2026-001</span>
+                        <span class="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200">Sent</span>
+                      </div>
+                      <p class="text-xs font-medium text-ink-800 mt-1">Priya Sharma · Veridian Interiors</p>
+                      <p class="text-[10px] text-ink-400">24 Nov 2026 · 2 items</p>
+                    </div>
+                    <span class="text-sm font-bold text-ink-950 tabular-nums">₹76,700</span>
+                  </div>
+                  <div class="flex gap-2 pt-2 border-t border-ink-100">
+                    <div class="flex-1 py-1.5 rounded-lg border border-ink-200 text-center text-[11px] font-medium text-ink-800">Download PDF</div>
+                    <div class="flex-1 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-center text-[11px] font-medium text-emerald-700">WhatsApp</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom Navigation Bar -->
+            <div class="bg-white border-t border-ink-200 px-3 pt-2 pb-5 grid grid-cols-5 text-center">
+              <div class="flex flex-col items-center text-ink-950 font-semibold">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                <span class="text-[9px] mt-1">Quotes</span>
+              </div>
+              <div class="flex flex-col items-center text-ink-400">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>
+                <span class="text-[9px] mt-1">Clients</span>
+              </div>
+              <div class="flex flex-col items-center text-ink-400">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8"/></svg>
+                <span class="text-[9px] mt-1">Products</span>
+              </div>
+              <div class="flex flex-col items-center text-ink-400">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                <span class="text-[9px] mt-1">T&amp;C</span>
+              </div>
+              <div class="flex flex-col items-center text-ink-400">
+                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83"/></svg>
+                <span class="text-[9px] mt-1">Settings</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 04: CREATE QUOTATION BUILDER                           -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>04 / Create Quotation</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame">
+            <!-- Header -->
+            <div class="bg-white border-b border-ink-200 px-5 pt-4 pb-3.5">
+              <div class="flex justify-between items-center text-[11px] font-semibold text-ink-900 mb-3">
+                <span>9:41</span>
+                <span class="w-4 h-2.5 rounded-xs border border-ink-900 p-[1px]"><span class="block h-full w-3/4 bg-ink-900"></span></span>
+              </div>
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <span class="w-8 h-8 rounded-xl border border-ink-200 flex items-center justify-center text-xs">←</span>
+                  <div>
+                    <h2 class="text-sm font-semibold text-ink-950">New Quotation</h2>
+                    <p class="text-[10px] font-mono text-ink-400">BQ-2026-003 · 29 Nov 2026</p>
+                  </div>
+                </div>
+                <span class="text-[11px] font-medium text-ink-500">Draft</span>
+              </div>
+            </div>
+
+            <!-- Form Body -->
+            <div class="flex-1 p-4 space-y-3.5 overflow-hidden">
+              <!-- Step 1: Select Customer -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-2">
+                <div class="flex justify-between items-center">
+                  <span class="text-[11px] font-semibold text-ink-950">1. Customer</span>
+                  <span class="text-[10px] font-medium text-ink-500 underline">+ New Client</span>
+                </div>
+                <div class="px-3 py-2.5 rounded-xl border border-ink-200 bg-ink-50/70 flex justify-between items-center text-xs">
+                  <div>
+                    <p class="font-semibold text-ink-950">Priya Sharma</p>
+                    <p class="text-[10px] text-ink-500">Veridian Interiors Pvt Ltd</p>
+                  </div>
+                  <span class="text-ink-400">▾</span>
+                </div>
+              </div>
+
+              <!-- Step 2: Select Product, Qty & Rate -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-2.5">
+                <div class="flex justify-between items-center">
+                  <span class="text-[11px] font-semibold text-ink-950">2. Products &amp; Pricing</span>
+                  <span class="px-2 py-1 rounded-lg bg-ink-100 text-[10px] font-semibold text-ink-900">+ Add Item</span>
+                </div>
+
+                <!-- Item 1 -->
+                <div class="p-2.5 rounded-xl border border-ink-200 bg-ink-50/50 space-y-2">
+                  <div class="flex justify-between items-center text-xs">
+                    <span class="font-semibold text-ink-950">Brand Identity &amp; Logo</span>
+                    <span class="text-[10px] text-ink-400">▾</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <div class="bg-white border border-ink-200 rounded-lg px-2 py-1.5">
+                      <span class="block text-[9px] text-ink-400">Qty</span>
+                      <span class="text-xs font-semibold tabular-nums">1</span>
+                    </div>
+                    <div class="bg-white border border-ink-200 rounded-lg px-2 py-1.5">
+                      <span class="block text-[9px] text-ink-400">Rate (₹)</span>
+                      <span class="text-xs font-semibold tabular-nums">35,000</span>
+                    </div>
+                    <div class="bg-ink-100 rounded-lg px-2 py-1.5">
+                      <span class="block text-[9px] text-ink-500">Total</span>
+                      <span class="text-xs font-bold tabular-nums">₹35,000</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Item 2 -->
+                <div class="p-2.5 rounded-xl border border-ink-200 bg-ink-50/50 space-y-2">
+                  <div class="flex justify-between items-center text-xs">
+                    <span class="font-semibold text-ink-950">Packaging &amp; Collateral</span>
+                    <span class="text-[10px] text-ink-400">▾</span>
+                  </div>
+                  <div class="grid grid-cols-3 gap-2">
+                    <div class="bg-white border border-ink-200 rounded-lg px-2 py-1.5">
+                      <span class="block text-[9px] text-ink-400">Qty</span>
+                      <span class="text-xs font-semibold tabular-nums">2</span>
+                    </div>
+                    <div class="bg-white border border-ink-200 rounded-lg px-2 py-1.5">
+                      <span class="block text-[9px] text-ink-400">Rate (₹)</span>
+                      <span class="text-xs font-semibold tabular-nums">15,000</span>
+                    </div>
+                    <div class="bg-ink-100 rounded-lg px-2 py-1.5">
+                      <span class="block text-[9px] text-ink-500">Total</span>
+                      <span class="text-xs font-bold tabular-nums">₹30,000</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Step 3: Select T&C -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-2">
+                <span class="text-[11px] font-semibold text-ink-950 block">3. Terms &amp; Conditions</span>
+                <div class="flex items-center gap-2.5 p-2 rounded-xl bg-ink-50 border border-ink-900">
+                  <span class="w-4 h-4 rounded bg-ink-950 text-white text-[10px] flex items-center justify-center">✓</span>
+                  <span class="text-[11px] font-medium text-ink-900">50% advance, 50% on delivery</span>
+                </div>
+                <div class="flex items-center gap-2.5 p-2 rounded-xl bg-ink-50 border border-ink-900">
+                  <span class="w-4 h-4 rounded bg-ink-950 text-white text-[10px] flex items-center justify-center">✓</span>
+                  <span class="text-[11px] font-medium text-ink-900">Valid for 15 calendar days</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Sticky Bottom Total & Generate CTA -->
+            <div class="bg-white border-t border-ink-200 p-4 pb-6 space-y-3">
+              <div class="flex justify-between items-baseline">
+                <div>
+                  <span class="text-[10px] text-ink-400 block">Grand Total (Incl. 18% GST)</span>
+                  <span class="text-lg font-bold text-ink-950 tabular-nums">₹76,700.00</span>
+                </div>
+                <span class="px-5 py-3 rounded-xl bg-ink-950 text-white text-xs font-semibold shadow-sm">
+                  Create Quote →
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 05: QUOTATION PDF PREVIEW & WHATSAPP SHARE             -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>05 / PDF Preview, Download &amp; WhatsApp</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame !bg-ink-200/70">
+            <!-- Header -->
+            <div class="bg-white border-b border-ink-200 px-5 pt-4 pb-3">
+              <div class="flex justify-between items-center text-[11px] font-semibold text-ink-900 mb-2.5">
+                <span>9:41</span>
+                <span class="w-4 h-2.5 rounded-xs border border-ink-900 p-[1px]"><span class="block h-full w-3/4 bg-ink-900"></span></span>
+              </div>
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <span class="w-7 h-7 rounded-lg border border-ink-200 flex items-center justify-center text-xs">←</span>
+                  <span class="text-xs font-semibold text-ink-950">BQ-2026-003.pdf</span>
+                </div>
+                <span class="text-[10px] font-mono text-ink-400">A4 READY</span>
+              </div>
+            </div>
+
+            <!-- Mini A4 Quotation Sheet -->
+            <div class="flex-1 p-3.5 overflow-hidden flex items-center justify-center">
+              <div class="w-full bg-white rounded-xl shadow-md border border-ink-200 overflow-hidden flex flex-col">
+                <!-- Custom Header Banner Image -->
+                <div class="h-10 bg-ink-950 text-white px-4 flex items-center justify-between">
+                  <span class="text-[9px] font-semibold tracking-[0.18em] uppercase">Custom Header Banner Image</span>
+                  <span class="text-[8px] text-ink-400">1200×200</span>
+                </div>
+
+                <!-- Sheet Body -->
+                <div class="p-4 space-y-3 text-[9px]">
+                  <!-- Business Logo & Details -->
+                  <div class="flex justify-between items-start border-b border-ink-100 pb-2.5">
+                    <div class="flex gap-2.5">
+                      <div class="w-8 h-8 rounded-lg bg-ink-950 text-white flex items-center justify-center font-bold text-[9px] shrink-0">APEX</div>
+                      <div>
+                        <p class="text-[11px] font-bold text-ink-950">Apex Creative Studio</p>
+                        <p class="text-[8px] text-ink-500">Boring Road, Patna · +91 98765 43210</p>
+                        <p class="text-[8px] text-ink-400">GSTIN: 10AABCA1234F1Z5</p>
+                      </div>
+                    </div>
+                    <div class="text-right">
+                      <p class="text-[8px] uppercase tracking-widest text-ink-400 font-semibold">Quotation</p>
+                      <p class="text-[10px] font-bold text-ink-950 tabular-nums">BQ-2026-003</p>
+                      <p class="text-[8px] text-ink-400">29 Nov 2026</p>
+                    </div>
+                  </div>
+
+                  <!-- Bill To -->
+                  <div class="bg-ink-50 rounded-lg p-2.5 flex justify-between items-center">
+                    <div>
+                      <p class="text-[7px] uppercase tracking-wider text-ink-400 font-semibold">Quotation For</p>
+                      <p class="text-[10px] font-semibold text-ink-950">Priya Sharma</p>
+                      <p class="text-[8px] text-ink-500">Veridian Interiors Pvt Ltd</p>
+                    </div>
+                    <div class="text-right">
+                      <p class="text-[7px] uppercase tracking-wider text-ink-400">Total</p>
+                      <p class="text-xs font-bold text-ink-950 tabular-nums">₹76,700</p>
+                    </div>
+                  </div>
+
+                  <!-- Items Table -->
+                  <div class="space-y-1.5">
+                    <div class="grid grid-cols-12 text-[8px] font-semibold text-ink-400 border-b border-ink-900 pb-1">
+                      <span class="col-span-6">ITEM</span>
+                      <span class="col-span-2 text-right">QTY</span>
+                      <span class="col-span-4 text-right">AMOUNT</span>
+                    </div>
+                    <div class="grid grid-cols-12 text-[9px] py-0.5">
+                      <span class="col-span-6 font-medium text-ink-900">Brand Identity &amp; Logo</span>
+                      <span class="col-span-2 text-right tabular-nums">1</span>
+                      <span class="col-span-4 text-right font-semibold tabular-nums">₹35,000</span>
+                    </div>
+                    <div class="grid grid-cols-12 text-[9px] py-0.5 border-t border-ink-100">
+                      <span class="col-span-6 font-medium text-ink-900">Packaging Collateral</span>
+                      <span class="col-span-2 text-right tabular-nums">2</span>
+                      <span class="col-span-4 text-right font-semibold tabular-nums">₹30,000</span>
+                    </div>
+                  </div>
+
+                  <!-- Totals -->
+                  <div class="border-t border-ink-200 pt-2 space-y-0.5 text-right">
+                    <p class="text-[8px] text-ink-500">Subtotal: ₹65,000 &nbsp;·&nbsp; GST (18%): ₹11,700</p>
+                    <p class="text-[11px] font-bold text-ink-950 tabular-nums">Grand Total: ₹76,700.00</p>
+                  </div>
+
+                  <!-- T&C + Signature -->
+                  <div class="border-t border-ink-100 pt-2.5 flex justify-between items-end gap-3">
+                    <div class="text-[7.5px] text-ink-500 space-y-0.5 max-w-[180px]">
+                      <p class="font-semibold text-ink-800 uppercase">Terms &amp; Conditions</p>
+                      <p>1. 50% advance payment to start.</p>
+                      <p>2. Valid for 15 days from issue.</p>
+                    </div>
+                    <div class="text-right">
+                      <svg class="w-16 h-6 ml-auto text-ink-900" viewBox="0 0 100 32" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M8 24 C 18 6, 26 6, 30 22 C 34 14, 44 10, 52 20 C 60 12, 72 16, 92 14" stroke-linecap="round"/>
+                      </svg>
+                      <p class="text-[8px] font-semibold text-ink-900">Aarav Verma</p>
+                      <p class="text-[7px] text-ink-400">Authorized Signatory</p>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Custom Footer Banner Image -->
+                <div class="h-8 bg-ink-100 border-t border-ink-200 px-4 flex items-center justify-between text-ink-500">
+                  <span class="text-[8px] font-medium">Custom Footer Banner Image</span>
+                  <span class="text-[8px]">www.apexstudio.in</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Action Footer: Download PDF & Send WhatsApp -->
+            <div class="bg-white border-t border-ink-200 p-4 pb-6 grid grid-cols-2 gap-2.5">
+              <div class="py-3 rounded-xl bg-ink-950 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                Download PDF
+              </div>
+              <div class="py-3 rounded-xl bg-emerald-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm">
+                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
+                WhatsApp
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 06: CRUD CUSTOMERS & PRODUCTS                          -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>06 / CRUD Customers &amp; Products</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame">
+            <!-- Header -->
+            <div class="bg-white border-b border-ink-200 px-5 pt-4 pb-3.5">
+              <div class="flex justify-between items-center text-[11px] font-semibold text-ink-900 mb-3">
+                <span>9:41</span>
+                <span class="w-4 h-2.5 rounded-xs border border-ink-900 p-[1px]"><span class="block h-full w-3/4 bg-ink-900"></span></span>
+              </div>
+              <div class="flex items-center justify-between">
+                <h2 class="text-lg font-semibold tracking-tight text-ink-950">Directory</h2>
+                <span class="px-3 py-1.5 rounded-xl bg-ink-950 text-white text-xs font-medium">+ Add New</span>
+              </div>
+              <!-- Switcher -->
+              <div class="grid grid-cols-2 p-1 bg-ink-100 rounded-xl mt-3">
+                <div class="py-1.5 text-center text-xs font-semibold rounded-lg bg-white text-ink-950 shadow-xs">Customers (3)</div>
+                <div class="py-1.5 text-center text-xs font-medium rounded-lg text-ink-500">Products (4)</div>
+              </div>
+            </div>
+
+            <div class="flex-1 p-4 space-y-3 overflow-hidden">
+              <!-- Customer Card 1 -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-1.5">
+                <div class="flex justify-between items-start">
+                  <div>
+                    <p class="text-xs font-semibold text-ink-950">Priya Sharma</p>
+                    <p class="text-[11px] text-ink-500">Veridian Interiors Pvt Ltd</p>
+                  </div>
+                  <div class="flex gap-1 text-[10px]">
+                    <span class="px-2 py-1 rounded-lg bg-ink-100 text-ink-700 font-medium">Edit</span>
+                    <span class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 font-medium">Del</span>
+                  </div>
+                </div>
+                <p class="text-[10px] text-ink-500">+91 98112 34567 · priya@veridian.in</p>
+              </div>
+
+              <!-- Customer Card 2 -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-1.5">
+                <div class="flex justify-between items-start">
+                  <div>
+                    <p class="text-xs font-semibold text-ink-950">Rohan Mehta</p>
+                    <p class="text-[11px] text-ink-500">Kinetix Retail Solutions</p>
+                  </div>
+                  <div class="flex gap-1 text-[10px]">
+                    <span class="px-2 py-1 rounded-lg bg-ink-100 text-ink-700 font-medium">Edit</span>
+                    <span class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 font-medium">Del</span>
+                  </div>
+                </div>
+                <p class="text-[10px] text-ink-500">+91 99201 88776 · rohan@kinetix.com</p>
+              </div>
+
+              <!-- Divider showing Product Catalog Style -->
+              <div class="pt-2">
+                <span class="text-[10px] font-semibold uppercase tracking-widest text-ink-400">Products Tab Preview</span>
+              </div>
+
+              <!-- Product Card 1 -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 flex justify-between items-center">
+                <div>
+                  <p class="text-xs font-semibold text-ink-950">Brand Identity &amp; Logo</p>
+                  <p class="text-[10px] text-ink-500">per Project · Brand guidelines</p>
+                </div>
+                <div class="text-right">
+                  <p class="text-xs font-bold text-ink-950 tabular-nums">₹35,000</p>
+                  <p class="text-[10px] text-ink-400">Edit · Del</p>
+                </div>
+              </div>
+
+              <!-- Product Card 2 -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 flex justify-between items-center">
+                <div>
+                  <p class="text-xs font-semibold text-ink-950">Responsive Website</p>
+                  <p class="text-[10px] text-ink-500">per Project · 5-page + SEO</p>
+                </div>
+                <div class="text-right">
+                  <p class="text-xs font-bold text-ink-950 tabular-nums">₹48,000</p>
+                  <p class="text-[10px] text-ink-400">Edit · Del</p>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom Navigation Bar -->
+            <div class="bg-white border-t border-ink-200 px-3 pt-2 pb-5 grid grid-cols-5 text-center text-[9px] text-ink-400">
+              <span>Quotes</span>
+              <span class="text-ink-950 font-semibold">Clients</span>
+              <span>Products</span>
+              <span>T&amp;C</span>
+              <span>Settings</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 07: CRUD TERMS & CONDITIONS                            -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>07 / CRUD Terms &amp; Conditions</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame">
+            <!-- Header -->
+            <div class="bg-white border-b border-ink-200 px-5 pt-4 pb-3.5">
+              <div class="flex justify-between items-center text-[11px] font-semibold text-ink-900 mb-3">
+                <span>9:41</span>
+                <span class="w-4 h-2.5 rounded-xs border border-ink-900 p-[1px]"><span class="block h-full w-3/4 bg-ink-900"></span></span>
+              </div>
+              <div class="flex items-center justify-between">
+                <div>
+                  <h2 class="text-lg font-semibold tracking-tight text-ink-950">Terms &amp; Conditions</h2>
+                  <p class="text-[11px] text-ink-400">Reusable clauses for quotations</p>
+                </div>
+                <span class="px-3 py-1.5 rounded-xl bg-ink-950 text-white text-xs font-medium">+ Add</span>
+              </div>
+            </div>
+
+            <div class="flex-1 p-4 space-y-3 overflow-hidden">
+              <!-- T&C 1 -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-4 space-y-2">
+                <div class="flex justify-between items-center">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-semibold text-ink-950">Payment Schedule</span>
+                    <span class="text-[9px] font-medium px-2 py-0.5 rounded-full bg-ink-950 text-white">Default</span>
+                  </div>
+                  <span class="text-[10px] text-ink-400">Edit · Del</span>
+                </div>
+                <p class="text-[11px] text-ink-500 leading-relaxed">
+                  50% advance payment is required to initiate the project. Remaining 50% balance is payable upon final delivery.
+                </p>
+              </div>
+
+              <!-- T&C 2 -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-4 space-y-2">
+                <div class="flex justify-between items-center">
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-semibold text-ink-950">Quotation Validity</span>
+                    <span class="text-[9px] font-medium px-2 py-0.5 rounded-full bg-ink-950 text-white">Default</span>
+                  </div>
+                  <span class="text-[10px] text-ink-400">Edit · Del</span>
+                </div>
+                <p class="text-[11px] text-ink-500 leading-relaxed">
+                  This quotation is valid for 15 calendar days from the issue date. Pricing may change afterward.
+                </p>
+              </div>
+
+              <!-- T&C 3 -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-4 space-y-2">
+                <div class="flex justify-between items-center">
+                  <span class="text-xs font-semibold text-ink-950">Taxes &amp; GST</span>
+                  <span class="text-[10px] text-ink-400">Edit · Del</span>
+                </div>
+                <p class="text-[11px] text-ink-500 leading-relaxed">
+                  GST and government levies are calculated as indicated in the quotation summary table.
+                </p>
+              </div>
+
+              <!-- Inline Quick-Add Card Preview -->
+              <div class="bg-ink-100/70 border border-dashed border-ink-300 rounded-2xl p-4 text-center">
+                <p class="text-xs font-medium text-ink-700">+ Add Custom Term Clause</p>
+                <p class="text-[10px] text-ink-400 mt-0.5">Select multiple clauses while making a quote</p>
+              </div>
+            </div>
+
+            <div class="bg-white border-t border-ink-200 px-3 pt-2 pb-5 grid grid-cols-5 text-center text-[9px] text-ink-400">
+              <span>Quotes</span>
+              <span>Clients</span>
+              <span>Products</span>
+              <span class="text-ink-950 font-semibold">T&amp;C</span>
+              <span>Settings</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- =============================================================== -->
+        <!-- ARTBOARD 08: BUSINESS PROFILE, BRANDING & CHANGE PASSWORD       -->
+        <!-- =============================================================== -->
+        <div class="artboard-wrapper">
+          <div class="frame-label">
+            <span>08 / Business Info, Branding &amp; Password</span>
+            <span class="frame-tag">390 × 844</span>
+          </div>
+          <div class="artboard-frame">
+            <!-- Header -->
+            <div class="bg-white border-b border-ink-200 px-5 pt-4 pb-3.5">
+              <div class="flex justify-between items-center text-[11px] font-semibold text-ink-900 mb-3">
+                <span>9:41</span>
+                <span class="w-4 h-2.5 rounded-xs border border-ink-900 p-[1px]"><span class="block h-full w-3/4 bg-ink-900"></span></span>
+              </div>
+              <h2 class="text-lg font-semibold tracking-tight text-ink-950">Business &amp; Settings</h2>
+              <!-- Sub Tabs -->
+              <div class="flex gap-1.5 mt-3">
+                <span class="px-3 py-1.5 rounded-xl bg-ink-950 text-white text-[10px] font-medium">Branding Assets</span>
+                <span class="px-3 py-1.5 rounded-xl bg-ink-100 text-ink-600 text-[10px] font-medium">Business Info</span>
+                <span class="px-3 py-1.5 rounded-xl bg-ink-100 text-ink-600 text-[10px] font-medium">Password</span>
+              </div>
+            </div>
+
+            <div class="flex-1 p-4 space-y-3 overflow-hidden">
+              <!-- Logo & Signature Grid -->
+              <div class="grid grid-cols-2 gap-3">
+                <div class="bg-white border border-ink-200 rounded-2xl p-3 space-y-2">
+                  <span class="text-[11px] font-semibold text-ink-950 block">Business Logo</span>
+                  <div class="h-16 rounded-xl border border-dashed border-ink-300 bg-ink-50 flex items-center justify-center">
+                    <div class="w-10 h-10 rounded-lg bg-ink-950 text-white text-[10px] font-bold flex items-center justify-center">APEX</div>
+                  </div>
+                  <span class="block text-center py-1 rounded-lg bg-ink-100 text-[10px] font-medium text-ink-800">Upload Logo</span>
+                </div>
+
+                <div class="bg-white border border-ink-200 rounded-2xl p-3 space-y-2">
+                  <span class="text-[11px] font-semibold text-ink-950 block">Signature</span>
+                  <div class="h-16 rounded-xl border border-dashed border-ink-300 bg-ink-50 flex items-center justify-center">
+                    <svg class="w-20 h-8 text-ink-900" viewBox="0 0 100 32" fill="none" stroke="currentColor" stroke-width="1.8">
+                      <path d="M8 24 C 18 6, 26 6, 30 22 C 34 14, 44 10, 52 20 C 60 12, 72 16, 92 14" stroke-linecap="round"/>
+                    </svg>
+                  </div>
+                  <span class="block text-center py-1 rounded-lg bg-ink-100 text-[10px] font-medium text-ink-800">Upload Sign</span>
+                </div>
+              </div>
+
+              <!-- Header Banner Image -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3 space-y-2">
+                <div class="flex justify-between items-center">
+                  <span class="text-[11px] font-semibold text-ink-950">Quotation Header Image</span>
+                  <span class="text-[10px] font-medium text-ink-500 underline">Replace</span>
+                </div>
+                <div class="h-12 rounded-xl bg-ink-950 text-white/90 text-[9px] tracking-widest uppercase flex items-center justify-center">
+                  Header Banner Preview (1200×200)
+                </div>
+              </div>
+
+              <!-- Footer Banner Image -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3 space-y-2">
+                <div class="flex justify-between items-center">
+                  <span class="text-[11px] font-semibold text-ink-950">Quotation Footer Image</span>
+                  <span class="text-[10px] font-medium text-ink-500 underline">Upload</span>
+                </div>
+                <div class="h-11 rounded-xl border border-dashed border-ink-300 bg-ink-50 text-ink-400 text-[10px] flex items-center justify-center">
+                  + Tap to add footer banner image
+                </div>
+              </div>
+
+              <!-- Account Security / Change Password Preview -->
+              <div class="bg-white border border-ink-200 rounded-2xl p-3.5 space-y-2">
+                <div class="flex justify-between items-center">
+                  <div>
+                    <p class="text-xs font-semibold text-ink-950">Account Password</p>
+                    <p class="text-[10px] text-ink-400">Update login password securely</p>
+                  </div>
+                  <span class="px-3 py-1.5 rounded-xl bg-ink-950 text-white text-[10px] font-medium">Change</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-white border-t border-ink-200 px-3 pt-2 pb-5 grid grid-cols-5 text-center text-[9px] text-ink-400">
+              <span>Quotes</span>
+              <span>Clients</span>
+              <span>Products</span>
+              <span>T&amp;C</span>
+              <span class="text-ink-950 font-semibold">Settings</span>
+            </div>
+          </div>
+        </div>
+
+      </section>
+    </div>
+  </main>
+
+  <!-- Toast feedback -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-ink-950 text-white text-xs font-medium px-4 py-2.5 rounded-xl shadow-lg"></div>
+
+  <script>
+    let currentZoom = 0.85;
+    let inspectOn = false;
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => t.classList.add('hidden'), 2200);
+    }
+
+    function applyZoom() {
+      const stage = document.getElementById('canvas-stage');
+      stage.style.transform = `scale(${currentZoom})`;
+      document.getElementById('zoom-label').textContent = `${Math.round(currentZoom * 100)}%`;
+    }
+
+    function adjustZoom(delta) {
+      currentZoom = Math.min(1.2, Math.max(0.45, +(currentZoom + delta).toFixed(2)));
+      applyZoom();
+    }
+
+    function resetZoom() {
+      currentZoom = 0.85;
+      applyZoom();
+    }
+
+    function setCanvasLayout(mode) {
+      const container = document.getElementById('artboards-container');
+      const gridBtn = document.getElementById('btn-layout-grid');
+      const rowBtn = document.getElementById('btn-layout-row');
+
+      if (mode === 'row') {
+        container.classList.remove('flex-wrap');
+        container.classList.add('flex-nowrap', 'w-max');
+        rowBtn.className = 'px-3 py-1 rounded-md bg-white/15 text-white font-medium';
+        gridBtn.className = 'px-3 py-1 rounded-md text-zinc-400 hover:text-white';
+      } else {
+        container.classList.add('flex-wrap');
+        container.classList.remove('flex-nowrap', 'w-max');
+        gridBtn.className = 'px-3 py-1 rounded-md bg-white/15 text-white font-medium';
+        rowBtn.className = 'px-3 py-1 rounded-md text-zinc-400 hover:text-white';
+      }
+    }
+
+    function toggleInspect() {
+      inspectOn = !inspectOn;
+      document.body.classList.toggle('inspect-mode', inspectOn);
+      const btn = document.getElementById('btn-inspect');
+      btn.textContent = inspectOn ? 'Guides: On' : 'Guides: Off';
+      btn.classList.toggle('bg-sky-600', inspectOn);
+      btn.classList.toggle('bg-white/10', !inspectOn);
+    }
+
+    function copyText(text, label) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(label)).catch(() => fallbackCopy(text, label));
+      } else {
+        fallbackCopy(text, label);
+      }
+    }
+
+    function fallbackCopy(text, label) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+      showToast(label);
+    }
+
+    function copyHex(hex) {
+      copyText(hex, `Copied ${hex}`);
+    }
+
+    function copyDesignTokens() {
+      const tokens = {
+        brand: "BizQuote",
+        frameSize: { width: 390, height: 844 },
+        fontFamily: "Inter",
+        colors: {
+          primary: "#09090B",
+          surface: "#FFFFFF",
+          canvas: "#FAFAFA",
+          border: "#E4E4E7",
+          textPrimary: "#09090B",
+          textMuted: "#71717A",
+          whatsappAccent: "#059669",
+          statusSent: "#0369A1",
+          statusApproved: "#047857",
+          statusDeclined: "#E11D48"
+        },
+        radii: { card: 16, input: 12, button: 12, pill: 9999 },
+        spacing: { pagePadding: 20, sectionGap: 16, cardPadding: 16 }
+      };
+      copyText(JSON.stringify(tokens, null, 2), 'Design Tokens JSON copied for Figma!');
+    }
+  </script>
+</body>
+</html>

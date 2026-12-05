@@ -1,0 +1,6 @@
+{
+  "name": "BizQuote",
+  "description": "Business quotation maker with branding, customer and product catalogs, terms and conditions, and PDF export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

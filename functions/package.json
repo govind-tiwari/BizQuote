@@ -1,0 +1,18 @@
+{
+  "name": "bizquote-payment-functions",
+  "version": "1.0.0",
+  "description": "Firebase Cloud Functions backend for BizQuote Razorpay Standard Checkout order creation, verification, and webhooks",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "serve": "firebase emulators:start --only functions",
+    "deploy": "firebase deploy --only functions"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.3.2"
+  }
+}

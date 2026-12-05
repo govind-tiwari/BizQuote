@@ -1,0 +1,1705 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.BusinessProfile
+import com.example.data.CloudBackupSnapshot
+import com.example.data.Customer
+import com.example.data.Product
+import com.example.data.Quotation
+import com.example.data.RazorpayPayment
+import com.example.data.TermCondition
+import com.example.data.UiState
+import com.example.ui.components.DestructiveConfirmationDialog
+import com.example.ui.components.FieldErrorText
+import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.theme.AppThemeSpec
+import com.example.ui.theme.FontOption
+import com.example.ui.theme.Ink950
+import com.example.ui.theme.LocalSemanticStatusColors
+import com.example.ui.theme.UserAppearanceState
+import com.example.util.AppErrorHandler
+import com.example.util.FormValidators
+import com.example.util.ImageBrandingHelper
+
+private enum class BrandingSlot(
+    val displayTitle: String,
+    val defaultPreset: CropAspectPreset,
+    val maxOutputDim: Int
+) {
+    LOGO("Business Logo", CropAspectPreset.SQUARE, 360),
+    SIGNATURE("Authorized Signature", CropAspectPreset.SIGNATURE, 380),
+    HEADER("Quotation Header Image", CropAspectPreset.BANNER, 640),
+    FOOTER("Quotation Footer Image", CropAspectPreset.BANNER, 640)
+}
+
+// ============================================================================
+// BUSINESS & SETTINGS — 4 Focused Sub-Tabs, Auto-Saved Branding, Unsaved Guard
+// ============================================================================
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BusinessProfileScreen(
+    userId: String = "",
+    profileState: UiState<BusinessProfile?>,
+    userEmailOrPhone: String,
+    customers: List<Customer> = emptyList(),
+    products: List<Product> = emptyList(),
+    terms: List<TermCondition> = emptyList(),
+    quotations: List<Quotation> = emptyList(),
+    payments: List<RazorpayPayment> = emptyList(),
+    cloudBackups: List<CloudBackupSnapshot> = emptyList(),
+    isBusy: Boolean = false,
+    appearanceState: UserAppearanceState = UserAppearanceState.DEFAULT,
+    onOpenPlansAndBilling: () -> Unit = {},
+    onSelectTheme: (String) -> Unit = {},
+    onSaveCustomTheme: (AppThemeSpec) -> Result<Unit> = { Result.success(Unit) },
+    onDeleteCustomTheme: (String) -> Unit = {},
+    onSelectFont: (String) -> Unit = {},
+    onImportCustomFontUri: (Uri) -> Result<FontOption> = { Result.failure(UnsupportedOperationException("Not connected")) },
+    onDeleteCustomFont: (String) -> Unit = {},
+    onChangeFontScale: (Float) -> Unit = {},
+    onResetAppearanceDefaults: () -> Unit = {},
+    onRestartOnboardingTour: () -> Unit = {},
+    onCreateCloudBackup: (String) -> Unit = {},
+    onDeleteCloudBackup: (String) -> Unit = {},
+    onRestoreFromJson: (String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
+    onSaveProfile: (BusinessProfile) -> Unit,
+    @Suppress("UNUSED_PARAMETER")
+    onChangePassword: (BusinessProfile?, String, String) -> Unit = { _, _, _ -> },
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    val semanticColors = LocalSemanticStatusColors.current
+    val currentProfile = (profileState as? UiState.Success)?.data
+
+    // Focused 4-tab Settings architecture (defaults to Business Info)
+    var activeSubTab by remember { mutableStateOf("INFO") }
+    var pendingSubTabSwitch by remember { mutableStateOf<String?>(null) }
+
+    var businessName by remember { mutableStateOf("") }
+    var tagline by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var address by remember { mutableStateOf("") }
+    var taxId by remember { mutableStateOf("") }
+    var website by remember { mutableStateOf("") }
+    var bankDetails by remember { mutableStateOf("") }
+    var quotePrefix by remember { mutableStateOf("BQ-") }
+    var currencySymbol by remember { mutableStateOf("₹") }
+    var logoBase64 by remember { mutableStateOf("") }
+    var signatureBase64 by remember { mutableStateOf("") }
+    var headerBase64 by remember { mutableStateOf("") }
+    var footerBase64 by remember { mutableStateOf("") }
+    var onlyShowHeaderFooter by remember { mutableStateOf(true) }
+
+    var activePickerSlot by remember { mutableStateOf(BrandingSlot.LOGO) }
+    var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var pendingClearSlot by remember { mutableStateOf<BrandingSlot?>(null) }
+    var showSignaturePadDialog by remember { mutableStateOf(false) }
+    var showSignOutConfirm by remember { mutableStateOf(false) }
+    var profileErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var brandingUploadError by remember { mutableStateOf<String?>(null) }
+
+    fun syncFieldsFromProfile(profile: BusinessProfile?) {
+        if (profile != null) {
+            businessName = profile.businessName
+            tagline = profile.tagline
+            email = profile.email
+            phone = profile.phone
+            address = profile.address
+            taxId = profile.taxId
+            website = profile.website
+            bankDetails = profile.bankDetails
+            quotePrefix = profile.quotePrefix.ifBlank { "BQ-" }
+            currencySymbol = profile.currencySymbol.ifBlank { "₹" }
+            logoBase64 = profile.logoBase64
+            signatureBase64 = profile.signatureBase64
+            headerBase64 = profile.headerBase64
+            footerBase64 = profile.footerBase64
+            onlyShowHeaderFooter = profile.onlyShowHeaderFooter
+        }
+    }
+
+    LaunchedEffect(currentProfile) {
+        syncFieldsFromProfile(currentProfile)
+    }
+
+    val hasUnsavedInfoChanges = remember(
+        currentProfile,
+        businessName,
+        tagline,
+        email,
+        phone,
+        address,
+        taxId,
+        website,
+        bankDetails,
+        quotePrefix,
+        currencySymbol
+    ) {
+        val base = currentProfile
+        if (base == null) {
+            businessName.isNotBlank() ||
+                tagline.isNotBlank() ||
+                email.isNotBlank() ||
+                phone.isNotBlank() ||
+                address.isNotBlank() ||
+                taxId.isNotBlank() ||
+                website.isNotBlank() ||
+                bankDetails.isNotBlank()
+        } else {
+            businessName != base.businessName ||
+                tagline != base.tagline ||
+                email != base.email ||
+                phone != base.phone ||
+                address != base.address ||
+                taxId != base.taxId ||
+                website != base.website ||
+                bankDetails != base.bankDetails ||
+                quotePrefix != base.quotePrefix.ifBlank { "BQ-" } ||
+                currencySymbol != base.currencySymbol.ifBlank { "₹" }
+        }
+    }
+
+    fun buildProfilePayload(
+        overrideLogo: String = logoBase64,
+        overrideSignature: String = signatureBase64,
+        overrideHeader: String = headerBase64,
+        overrideFooter: String = footerBase64,
+        overrideOnlyHeaderFooter: Boolean = onlyShowHeaderFooter
+    ): BusinessProfile {
+        val effectiveName = businessName.trim()
+            .ifBlank { currentProfile?.businessName?.ifBlank { "My Business" } ?: "My Business" }
+        return BusinessProfile(
+            id = currentProfile?.id.orEmpty(),
+            userId = currentProfile?.userId?.ifBlank { userId } ?: userId,
+            businessName = effectiveName,
+            tagline = tagline.trim(),
+            email = email.trim(),
+            phone = phone.trim(),
+            address = address.trim(),
+            taxId = taxId.trim(),
+            website = website.trim(),
+            bankDetails = bankDetails.trim(),
+            quotePrefix = quotePrefix.trim().ifBlank { "BQ-" },
+            currencySymbol = currencySymbol.ifBlank { "₹" },
+            passwordPin = currentProfile?.passwordPin.orEmpty(),
+            logoBase64 = overrideLogo,
+            signatureBase64 = overrideSignature,
+            headerBase64 = overrideHeader,
+            footerBase64 = overrideFooter,
+            onlyShowHeaderFooter = overrideOnlyHeaderFooter,
+            subscriptionPlan = currentProfile?.subscriptionPlan ?: "FREE",
+            subscriptionExpiresAtMillis = currentProfile?.subscriptionExpiresAtMillis ?: 0L,
+            paidQuotationCredits = currentProfile?.paidQuotationCredits ?: 0
+        )
+    }
+
+    fun autoSaveBranding(
+        newLogo: String = logoBase64,
+        newSignature: String = signatureBase64,
+        newHeader: String = headerBase64,
+        newFooter: String = footerBase64,
+        newOnlyHeaderFooter: Boolean = onlyShowHeaderFooter,
+        feedback: String
+    ) {
+        logoBase64 = newLogo
+        signatureBase64 = newSignature
+        headerBase64 = newHeader
+        footerBase64 = newFooter
+        onlyShowHeaderFooter = newOnlyHeaderFooter
+        onSaveProfile(
+            buildProfilePayload(
+                overrideLogo = newLogo,
+                overrideSignature = newSignature,
+                overrideHeader = newHeader,
+                overrideFooter = newFooter,
+                overrideOnlyHeaderFooter = newOnlyHeaderFooter
+            )
+        )
+        onShowMessage(feedback)
+    }
+
+    // Zero-permission Android Photo Picker -> validates format/size, opens ImageCropperDialog
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            brandingUploadError = null
+            ImageBrandingHelper.validateAndDecodeImageUri(context, uri, 1280)
+                .onSuccess { decoded ->
+                    pendingCropBitmap = decoded
+                }
+                .onFailure { err ->
+                    val mapped = AppErrorHandler.mapException(err, "upload branding image")
+                    brandingUploadError = mapped.userSummary
+                    onShowMessage(mapped.userSummary)
+                }
+        }
+    }
+
+    val logoBitmap = remember(logoBase64) { ImageBrandingHelper.base64ToImageBitmap(logoBase64) }
+    val sigBitmap = remember(signatureBase64) { ImageBrandingHelper.base64ToImageBitmap(signatureBase64) }
+    val headerBitmap = remember(headerBase64) { ImageBrandingHelper.base64ToImageBitmap(headerBase64) }
+    val footerBitmap = remember(footerBase64) { ImageBrandingHelper.base64ToImageBitmap(footerBase64) }
+
+    val dashedOutlineColor = MaterialTheme.colorScheme.outline
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // Top Header Bar + 4 Focused Sub-Tabs
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Business & Settings",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Surface(
+                    onClick = { showSignOutConfirm = true },
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("sign_out_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = "Sign Out",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Sign Out",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val subTabs = listOf(
+                    "INFO" to "Business Info",
+                    "BRANDING" to "Branding",
+                    "APPEARANCE" to "Appearance",
+                    "BACKUP" to "Backup & Data",
+                    "BILLING" to "Plans & Billing"
+                )
+                subTabs.forEach { (tabKey, label) ->
+                    val isSelected = activeSubTab == tabKey
+                    Surface(
+                        onClick = {
+                            if (tabKey != activeSubTab) {
+                                if (activeSubTab == "INFO" && hasUnsavedInfoChanges) {
+                                    pendingSubTabSwitch = tabKey
+                                } else {
+                                    activeSubTab = tabKey
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("settings_subtab_${tabKey.lowercase()}")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
+
+        // Scrollable Settings Body
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (!brandingUploadError.isNullOrBlank()) {
+                ValidationErrorBanner(
+                    message = brandingUploadError,
+                    testTagValue = "branding_upload_error_banner"
+                )
+            }
+
+            // ================================================================
+            // TAB 1: BUSINESS INFO
+            // ================================================================
+            if (activeSubTab == "INFO") {
+                if (hasUnsavedInfoChanges) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semanticColors.infoContainer,
+                        border = BorderStroke(1.dp, semanticColors.infoBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("unsaved_business_info_banner")
+                    ) {
+                        Text(
+                            text = "You have unsaved changes. Tap 'Save Business Info' below to keep them.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semanticColors.onInfoContainer,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = "Business Details on Documents",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Contact details are optional. When 'Only Show Header & Footer' is active in Branding, Company Name text is hidden whenever a Header banner is uploaded.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (profileErrors.isNotEmpty()) {
+                            ValidationErrorBanner(
+                                message = "Please correct ${profileErrors.size} highlighted field(s) before saving your business profile.",
+                                testTagValue = "business_profile_error_banner"
+                            )
+                        }
+
+                        Column {
+                            OutlinedTextField(
+                                value = businessName,
+                                onValueChange = {
+                                    businessName = it
+                                    profileErrors = profileErrors - "businessName"
+                                },
+                                label = { Text("Business / Company Name (Optional)") },
+                                leadingIcon = { Icon(Icons.Default.Business, contentDescription = null) },
+                                isError = profileErrors.containsKey("businessName"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("business_name_input")
+                            )
+                            FieldErrorText(profileErrors["businessName"], testTagValue = "business_name_error")
+                        }
+
+                        Column {
+                            OutlinedTextField(
+                                value = tagline,
+                                onValueChange = {
+                                    tagline = it
+                                    profileErrors = profileErrors - "tagline"
+                                },
+                                label = { Text("Business Tagline / Subtitle (Optional)") },
+                                isError = profileErrors.containsKey("tagline"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            FieldErrorText(profileErrors["tagline"])
+                        }
+
+                        Column {
+                            OutlinedTextField(
+                                value = phone,
+                                onValueChange = {
+                                    phone = it
+                                    profileErrors = profileErrors - "phone"
+                                },
+                                label = { Text("Phone (Optional)") },
+                                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                isError = profileErrors.containsKey("phone"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("business_phone_input")
+                            )
+                            FieldErrorText(profileErrors["phone"], testTagValue = "business_phone_error")
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                OutlinedTextField(
+                                    value = quotePrefix,
+                                    onValueChange = {
+                                        quotePrefix = it
+                                        profileErrors = profileErrors - "quotePrefix"
+                                    },
+                                    label = { Text("Quotation Prefix *") },
+                                    isError = profileErrors.containsKey("quotePrefix"),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("business_quote_prefix_input")
+                                )
+                                FieldErrorText(profileErrors["quotePrefix"], testTagValue = "business_quote_prefix_error")
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                OutlinedTextField(
+                                    value = currencySymbol,
+                                    onValueChange = {
+                                        currencySymbol = it
+                                        profileErrors = profileErrors - "currencySymbol"
+                                    },
+                                    label = { Text("Currency *") },
+                                    isError = profileErrors.containsKey("currencySymbol"),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("business_currency_input")
+                                )
+                                FieldErrorText(profileErrors["currencySymbol"], testTagValue = "business_currency_error")
+                            }
+                        }
+
+                        // Quick Currency Selector (48dp touch targets)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val currencies = listOf("₹" to "₹ INR", "$" to "$ USD", "€" to "€ EUR", "£" to "£ GBP", "AED " to "AED")
+                            currencies.forEach { (sym, label) ->
+                                val isSelected = currencySymbol == sym
+                                Surface(
+                                    onClick = {
+                                        currencySymbol = sym
+                                        profileErrors = profileErrors - "currencySymbol"
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("currency_chip_${sym.trim()}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Column {
+                            OutlinedTextField(
+                                value = email,
+                                onValueChange = {
+                                    email = it
+                                    profileErrors = profileErrors - "email"
+                                },
+                                label = { Text("Business Email (Optional)") },
+                                leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                isError = profileErrors.containsKey("email"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("business_email_input")
+                            )
+                            FieldErrorText(profileErrors["email"], testTagValue = "business_email_error")
+                        }
+
+                        Column {
+                            OutlinedTextField(
+                                value = address,
+                                onValueChange = {
+                                    address = it
+                                    profileErrors = profileErrors - "address"
+                                },
+                                label = { Text("Business Address (Optional)") },
+                                leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
+                                isError = profileErrors.containsKey("address"),
+                                maxLines = 2,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            FieldErrorText(profileErrors["address"])
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                OutlinedTextField(
+                                    value = taxId,
+                                    onValueChange = {
+                                        taxId = it
+                                        profileErrors = profileErrors - "taxId"
+                                    },
+                                    label = { Text("GSTIN / Tax ID (Optional)") },
+                                    isError = profileErrors.containsKey("taxId"),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                FieldErrorText(profileErrors["taxId"])
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                OutlinedTextField(
+                                    value = website,
+                                    onValueChange = {
+                                        website = it
+                                        profileErrors = profileErrors - "website"
+                                    },
+                                    label = { Text("Website (Optional)") },
+                                    isError = profileErrors.containsKey("website"),
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("business_website_input")
+                                )
+                                FieldErrorText(profileErrors["website"], testTagValue = "business_website_error")
+                            }
+                        }
+
+                        Column {
+                            OutlinedTextField(
+                                value = bankDetails,
+                                onValueChange = {
+                                    bankDetails = it
+                                    profileErrors = profileErrors - "bankDetails"
+                                },
+                                label = { Text("Bank Account / UPI Details (Optional)") },
+                                leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                                isError = profileErrors.containsKey("bankDetails"),
+                                maxLines = 3,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            FieldErrorText(profileErrors["bankDetails"])
+                        }
+
+                        Button(
+                            onClick = {
+                                val effectiveBusinessName = businessName.trim().ifBlank { "My Business" }
+                                val validationErrors = FormValidators.validateBusinessProfileForm(
+                                    businessName = effectiveBusinessName,
+                                    tagline = tagline,
+                                    phone = phone,
+                                    email = email,
+                                    address = address,
+                                    taxId = taxId,
+                                    website = website,
+                                    bankDetails = bankDetails,
+                                    quotePrefix = quotePrefix,
+                                    currencySymbol = currencySymbol
+                                )
+                                profileErrors = validationErrors
+                                if (validationErrors.isEmpty()) {
+                                    onSaveProfile(buildProfilePayload())
+                                }
+                            },
+                            enabled = !isBusy,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("save_business_profile_button")
+                        ) {
+                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isBusy) "Saving..." else "Save Business Info",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ================================================================
+            // TAB 2: BRANDING ASSETS (Auto-Saved Immediately to Workspace)
+            // ================================================================
+            if (activeSubTab == "BRANDING") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = semanticColors.successContainer,
+                    border = BorderStroke(1.dp, semanticColors.successBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("branding_autosave_notice")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = semanticColors.onSuccessContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Branding changes auto-save immediately to your workspace.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = semanticColors.onSuccessContainer
+                        )
+                    }
+                }
+
+                // Business Logo Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Business Logo",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (logoBitmap != null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    BrandingActionPill(
+                                        label = "Crop",
+                                        containerColor = semanticColors.successContainer,
+                                        contentColor = semanticColors.onSuccessContainer,
+                                        testTagValue = "branding_logo_crop_button",
+                                        onClick = {
+                                            ImageBrandingHelper.base64ToBitmap(logoBase64)?.let { bmp ->
+                                                activePickerSlot = BrandingSlot.LOGO
+                                                pendingCropBitmap = bmp
+                                            }
+                                        }
+                                    )
+                                    BrandingActionPill(
+                                        label = "Remove",
+                                        containerColor = semanticColors.dangerContainer,
+                                        contentColor = semanticColors.onDangerContainer,
+                                        testTagValue = "branding_logo_clear",
+                                        onClick = { pendingClearSlot = BrandingSlot.LOGO }
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(84.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .drawBehind {
+                                    drawRoundRect(
+                                        color = dashedOutlineColor,
+                                        style = Stroke(
+                                            width = 1.dp.toPx(),
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                        ),
+                                        cornerRadius = CornerRadius(12.dp.toPx())
+                                    )
+                                }
+                                .clickable {
+                                    activePickerSlot = BrandingSlot.LOGO
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (logoBitmap != null) {
+                                Image(
+                                    bitmap = logoBitmap,
+                                    contentDescription = "Business Logo",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(8.dp)
+                                )
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = businessName.trim().take(2).ifBlank { "BQ" }.uppercase(),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                onClick = {
+                                    activePickerSlot = BrandingSlot.LOGO
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("branding_logo_pick_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = if (logoBitmap != null) "Replace Logo" else "Upload Logo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = {
+                                    val generated = ImageBrandingHelper.generateMonogramLogoBase64(
+                                        businessName.ifBlank { "BizQuote" }
+                                    )
+                                    autoSaveBranding(
+                                        newLogo = generated,
+                                        feedback = "Auto-generated logo saved."
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("branding_logo_secondary_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = "Auto Logo",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Signature Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Authorized Signature",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (sigBitmap != null) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    BrandingActionPill(
+                                        label = "Crop",
+                                        containerColor = semanticColors.successContainer,
+                                        contentColor = semanticColors.onSuccessContainer,
+                                        testTagValue = "branding_signature_crop_button",
+                                        onClick = {
+                                            ImageBrandingHelper.base64ToBitmap(signatureBase64)?.let { bmp ->
+                                                activePickerSlot = BrandingSlot.SIGNATURE
+                                                pendingCropBitmap = bmp
+                                            }
+                                        }
+                                    )
+                                    BrandingActionPill(
+                                        label = "Remove",
+                                        containerColor = semanticColors.dangerContainer,
+                                        contentColor = semanticColors.onDangerContainer,
+                                        testTagValue = "branding_signature_clear",
+                                        onClick = { pendingClearSlot = BrandingSlot.SIGNATURE }
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(84.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (sigBitmap != null) Color.White else MaterialTheme.colorScheme.surfaceVariant)
+                                .drawBehind {
+                                    drawRoundRect(
+                                        color = dashedOutlineColor,
+                                        style = Stroke(
+                                            width = 1.dp.toPx(),
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                        ),
+                                        cornerRadius = CornerRadius(12.dp.toPx())
+                                    )
+                                }
+                                .clickable { showSignaturePadDialog = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (sigBitmap != null) {
+                                Image(
+                                    bitmap = sigBitmap,
+                                    contentDescription = "Authorized Signature",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(8.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = "Tap to draw or upload signature",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                onClick = {
+                                    activePickerSlot = BrandingSlot.SIGNATURE
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("branding_signature_pick_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = if (sigBitmap != null) "Replace Sign" else "Upload Sign",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { showSignaturePadDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("branding_signature_secondary_button")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = "Draw",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Header Banner Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Quotation Header Image",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(60.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .drawBehind {
+                                    drawRoundRect(
+                                        color = dashedOutlineColor,
+                                        style = Stroke(
+                                            width = 1.dp.toPx(),
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                        ),
+                                        cornerRadius = CornerRadius(12.dp.toPx())
+                                    )
+                                }
+                                .clickable {
+                                    activePickerSlot = BrandingSlot.HEADER
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (headerBitmap != null) {
+                                Image(
+                                    bitmap = headerBitmap,
+                                    contentDescription = "Quotation Header Image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = "Tap to upload header banner (1200×200)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BrandingActionPill(
+                                label = if (headerBitmap != null) "Replace" else "Upload",
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                testTagValue = "branding_header_pick_button",
+                                onClick = {
+                                    activePickerSlot = BrandingSlot.HEADER
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                            )
+                            BrandingActionPill(
+                                label = "Auto Banner",
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                testTagValue = "branding_header_secondary_button",
+                                onClick = {
+                                    val generated = ImageBrandingHelper.generateHeaderBannerBase64(
+                                        businessName.ifBlank { "My Business" },
+                                        tagline.ifBlank { "OFFICIAL COMMERCIAL QUOTATION" }
+                                    )
+                                    autoSaveBranding(
+                                        newHeader = generated,
+                                        feedback = "Auto-generated header banner saved."
+                                    )
+                                }
+                            )
+                            if (headerBitmap != null) {
+                                BrandingActionPill(
+                                    label = "Crop",
+                                    containerColor = semanticColors.successContainer,
+                                    contentColor = semanticColors.onSuccessContainer,
+                                    testTagValue = "branding_header_crop_button",
+                                    onClick = {
+                                        ImageBrandingHelper.base64ToBitmap(headerBase64)?.let { bmp ->
+                                            activePickerSlot = BrandingSlot.HEADER
+                                            pendingCropBitmap = bmp
+                                        }
+                                    }
+                                )
+                                BrandingActionPill(
+                                    label = "Remove",
+                                    containerColor = semanticColors.dangerContainer,
+                                    contentColor = semanticColors.onDangerContainer,
+                                    testTagValue = "branding_header_clear",
+                                    onClick = { pendingClearSlot = BrandingSlot.HEADER }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Footer Banner Card
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Quotation Footer Image",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .drawBehind {
+                                    drawRoundRect(
+                                        color = dashedOutlineColor,
+                                        style = Stroke(
+                                            width = 1.dp.toPx(),
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                        ),
+                                        cornerRadius = CornerRadius(12.dp.toPx())
+                                    )
+                                }
+                                .clickable {
+                                    activePickerSlot = BrandingSlot.FOOTER
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (footerBitmap != null) {
+                                Image(
+                                    bitmap = footerBitmap,
+                                    contentDescription = "Quotation Footer Image",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Text(
+                                    text = "+ Tap to add footer banner image",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            BrandingActionPill(
+                                label = if (footerBitmap != null) "Replace" else "Upload",
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                testTagValue = "branding_footer_pick_button",
+                                onClick = {
+                                    activePickerSlot = BrandingSlot.FOOTER
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                            )
+                            BrandingActionPill(
+                                label = "Auto Footer",
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                testTagValue = "branding_footer_secondary_button",
+                                onClick = {
+                                    val generated = ImageBrandingHelper.generateFooterBannerBase64(
+                                        businessName.ifBlank { "My Business" },
+                                        website.ifBlank { email }
+                                    )
+                                    autoSaveBranding(
+                                        newFooter = generated,
+                                        feedback = "Auto-generated footer banner saved."
+                                    )
+                                }
+                            )
+                            if (footerBitmap != null) {
+                                BrandingActionPill(
+                                    label = "Crop",
+                                    containerColor = semanticColors.successContainer,
+                                    contentColor = semanticColors.onSuccessContainer,
+                                    testTagValue = "branding_footer_crop_button",
+                                    onClick = {
+                                        ImageBrandingHelper.base64ToBitmap(footerBase64)?.let { bmp ->
+                                            activePickerSlot = BrandingSlot.FOOTER
+                                            pendingCropBitmap = bmp
+                                        }
+                                    }
+                                )
+                                BrandingActionPill(
+                                    label = "Remove",
+                                    containerColor = semanticColors.dangerContainer,
+                                    contentColor = semanticColors.onDangerContainer,
+                                    testTagValue = "branding_footer_clear",
+                                    onClick = { pendingClearSlot = BrandingSlot.FOOTER }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Header/Footer Display Mode Toggle (Auto-Saved)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Only Show Header & Footer",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (onlyShowHeaderFooter) {
+                                    "Active: Company name & contact text are hidden on PDFs when a Header/Footer banner is uploaded."
+                                } else {
+                                    "Off: Company name & contact text appear below the Header banner."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = onlyShowHeaderFooter,
+                            onCheckedChange = { checked ->
+                                autoSaveBranding(
+                                    newOnlyHeaderFooter = checked,
+                                    feedback = if (checked) {
+                                        "PDF header mode saved: showing uploaded banners only."
+                                    } else {
+                                        "PDF header mode saved: showing company text with banners."
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("only_show_header_footer_switch")
+                        )
+                    }
+                }
+            }
+
+            // ================================================================
+            // TAB 3: APPEARANCE, THEMES, FONTS & GUIDED TOUR
+            // ================================================================
+            if (activeSubTab == "APPEARANCE") {
+                AppearanceSettingsSection(
+                    appearanceState = appearanceState,
+                    onSelectTheme = onSelectTheme,
+                    onSaveCustomTheme = onSaveCustomTheme,
+                    onDeleteCustomTheme = onDeleteCustomTheme,
+                    onSelectFont = onSelectFont,
+                    onImportCustomFontUri = onImportCustomFontUri,
+                    onDeleteCustomFont = onDeleteCustomFont,
+                    onChangeFontScale = onChangeFontScale,
+                    onResetAppearanceDefaults = onResetAppearanceDefaults,
+                    onRestartOnboardingTour = onRestartOnboardingTour,
+                    onNotify = onShowMessage
+                )
+            }
+
+            // ================================================================
+            // TAB 4: BACKUP & DATA
+            // ================================================================
+            if (activeSubTab == "BACKUP") {
+                DataBackupAndCloudSectionCard(
+                    userId = userId.ifBlank { currentProfile?.userId.orEmpty() },
+                    businessProfile = currentProfile,
+                    customers = customers,
+                    products = products,
+                    terms = terms,
+                    quotations = quotations,
+                    cloudBackups = cloudBackups,
+                    onCreateCloudBackup = onCreateCloudBackup,
+                    onDeleteCloudBackup = onDeleteCloudBackup,
+                    onRestoreFromJson = onRestoreFromJson,
+                    onShowMessage = onShowMessage
+                )
+            }
+
+            // ================================================================
+            // TAB 5: PLANS & BILLING (Razorpay Standard Checkout)
+            // ================================================================
+            if (activeSubTab == "BILLING") {
+                BillingPlanSummaryCard(
+                    businessProfile = currentProfile,
+                    payments = payments,
+                    onOpenPlansAndBilling = onOpenPlansAndBilling
+                )
+            }
+
+            Spacer(Modifier.height(80.dp))
+        }
+    }
+
+    if (pendingCropBitmap != null) {
+        ImageCropperDialog(
+            title = activePickerSlot.displayTitle,
+            sourceBitmap = pendingCropBitmap!!,
+            initialAspectPreset = activePickerSlot.defaultPreset,
+            maxOutputDimension = activePickerSlot.maxOutputDim,
+            onDismiss = { pendingCropBitmap = null },
+            onCropConfirmed = { croppedBase64 ->
+                when (activePickerSlot) {
+                    BrandingSlot.LOGO -> autoSaveBranding(newLogo = croppedBase64, feedback = "Business logo saved.")
+                    BrandingSlot.SIGNATURE -> autoSaveBranding(newSignature = croppedBase64, feedback = "Signature saved.")
+                    BrandingSlot.HEADER -> autoSaveBranding(newHeader = croppedBase64, feedback = "Header banner saved.")
+                    BrandingSlot.FOOTER -> autoSaveBranding(newFooter = croppedBase64, feedback = "Footer banner saved.")
+                }
+                pendingCropBitmap = null
+            }
+        )
+    }
+
+    pendingClearSlot?.let { slot ->
+        DestructiveConfirmationDialog(
+            title = "Remove ${slot.displayTitle}?",
+            message = "This will remove the uploaded ${slot.displayTitle.lowercase()} from your workspace and future PDF documents.",
+            affectedItemLabel = slot.displayTitle,
+            confirmButtonText = "Remove",
+            onConfirm = {
+                when (slot) {
+                    BrandingSlot.LOGO -> autoSaveBranding(newLogo = "", feedback = "Business logo removed.")
+                    BrandingSlot.SIGNATURE -> autoSaveBranding(newSignature = "", feedback = "Signature removed.")
+                    BrandingSlot.HEADER -> autoSaveBranding(newHeader = "", feedback = "Header banner removed.")
+                    BrandingSlot.FOOTER -> autoSaveBranding(newFooter = "", feedback = "Footer banner removed.")
+                }
+                pendingClearSlot = null
+            },
+            onDismiss = { pendingClearSlot = null }
+        )
+    }
+
+    pendingSubTabSwitch?.let { targetTab ->
+        DestructiveConfirmationDialog(
+            title = "Discard unsaved changes?",
+            message = "You have unsaved edits in Business Info. If you switch tabs now, those changes will be discarded.",
+            confirmButtonText = "Discard & Switch",
+            cancelButtonText = "Keep Editing",
+            onConfirm = {
+                syncFieldsFromProfile(currentProfile)
+                profileErrors = emptyMap()
+                activeSubTab = targetTab
+                pendingSubTabSwitch = null
+            },
+            onDismiss = { pendingSubTabSwitch = null }
+        )
+    }
+
+    if (showSignaturePadDialog) {
+        SignaturePadDialog(
+            onDismiss = { showSignaturePadDialog = false },
+            onSignatureCaptured = { base64Sig ->
+                autoSaveBranding(
+                    newSignature = base64Sig,
+                    feedback = "Drawn signature saved."
+                )
+                showSignaturePadDialog = false
+            }
+        )
+    }
+
+    if (showSignOutConfirm) {
+        DestructiveConfirmationDialog(
+            title = "Confirm sign-out",
+            message = "Are you sure you want to sign out of your BizQuote account? Any unsaved edits on this screen will be discarded.",
+            affectedItemLabel = userEmailOrPhone.ifBlank { null },
+            confirmButtonText = "Sign out",
+            cancelButtonText = "Cancel",
+            isDestructive = true,
+            isProcessing = isBusy,
+            onConfirm = {
+                showSignOutConfirm = false
+                onSignOut()
+            },
+            onDismiss = { showSignOutConfirm = false }
+        )
+    }
+}
+
+@Composable
+private fun BrandingActionPill(
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    testTagValue: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTagValue)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor
+            )
+        }
+    }
+}
+
+@Composable
+private fun SignaturePadDialog(
+    onDismiss: () -> Unit,
+    onSignatureCaptured: (String) -> Unit
+) {
+    val strokes = remember { mutableStateListOf<List<Offset>>() }
+    var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Text(
+                "Draw Authorized Signature",
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Sign inside the white pad below using your finger or stylus.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Crisp white paper drawing canvas so captured signature prints cleanly on white A4 PDFs
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(170.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.White)
+                        .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                        .onSizeChanged { canvasSize = it }
+                        .pointerInput(Unit) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    currentStroke = listOf(offset)
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    currentStroke = currentStroke + change.position
+                                },
+                                onDragEnd = {
+                                    if (currentStroke.size > 1) {
+                                        strokes.add(currentStroke)
+                                    }
+                                    currentStroke = emptyList()
+                                }
+                            )
+                        }
+                        .testTag("signature_canvas")
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val allStrokes = strokes + listOf(currentStroke)
+                        val strokePx = 2.5.dp.toPx()
+                        allStrokes.forEach { pts ->
+                            if (pts.size > 1) {
+                                val path = Path().apply {
+                                    moveTo(pts.first().x, pts.first().y)
+                                    for (i in 1 until pts.size) {
+                                        lineTo(pts[i].x, pts[i].y)
+                                    }
+                                }
+                                drawPath(
+                                    path = path,
+                                    color = Ink950,
+                                    style = Stroke(
+                                        width = strokePx,
+                                        cap = StrokeCap.Round,
+                                        join = StrokeJoin.Round
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            strokes.clear()
+                            currentStroke = emptyList()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            "Clear Pad",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    Text(
+                        text = "${strokes.size} stroke(s)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val bmp = Bitmap.createBitmap(420, 180, Bitmap.Config.ARGB_8888)
+                    val androidCanvas = AndroidCanvas(bmp)
+                    androidCanvas.drawColor(AndroidColor.WHITE)
+                    val paint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                        color = AndroidColor.parseColor("#09090B")
+                        style = AndroidPaint.Style.STROKE
+                        strokeWidth = 4.5f
+                        strokeCap = AndroidPaint.Cap.ROUND
+                        strokeJoin = AndroidPaint.Join.ROUND
+                    }
+                    val scaleX = if (canvasSize.width > 0) 420f / canvasSize.width.toFloat() else 1f
+                    val scaleY = if (canvasSize.height > 0) 180f / canvasSize.height.toFloat() else 1f
+                    strokes.forEach { pts ->
+                        if (pts.size > 1) {
+                            val p = AndroidPath().apply {
+                                moveTo(
+                                    (pts.first().x * scaleX).coerceIn(0f, 420f),
+                                    (pts.first().y * scaleY).coerceIn(0f, 180f)
+                                )
+                                for (i in 1 until pts.size) {
+                                    lineTo(
+                                        (pts[i].x * scaleX).coerceIn(0f, 420f),
+                                        (pts[i].y * scaleY).coerceIn(0f, 180f)
+                                    )
+                                }
+                            }
+                            androidCanvas.drawPath(p, paint)
+                        }
+                    }
+                    onSignatureCaptured(ImageBrandingHelper.bitmapToCompactBase64(bmp, 360))
+                },
+                enabled = strokes.isNotEmpty(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("save_signature_button")
+            ) {
+                Text("Use Signature")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    )
+}

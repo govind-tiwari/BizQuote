@@ -1,0 +1,744 @@
+package com.example
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.outlined.Business
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.People
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.data.BizQuoteRepository
+import com.example.data.QuotaPolicyHelper
+import com.example.data.Quotation
+import com.example.data.UiState
+import com.example.data.UserPreferencesStore
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BizQuoteSplashScreen
+import com.example.ui.screens.BusinessProfileScreen
+import com.example.ui.screens.CustomersCrudScreen
+import com.example.ui.screens.DataBackupCenterDialog
+import com.example.ui.screens.OnboardingTourOverlay
+import com.example.ui.screens.ProductsCrudScreen
+import com.example.ui.screens.QuotationBuilderScreen
+import com.example.ui.screens.QuotationsDashboardScreen
+import com.example.ui.screens.RazorpayCheckoutUiState
+import com.example.ui.screens.RazorpayPlansAndCheckoutDialog
+import com.example.ui.screens.TermsCrudScreen
+import com.example.ui.screens.signOutUser
+import com.example.ui.theme.AppThemeSpec
+import com.example.ui.theme.FontFamilyResolver
+import com.example.ui.theme.FontOption
+import com.example.ui.theme.MyApplicationTheme
+import com.example.ui.theme.UserAppearanceState
+import com.example.ui.viewmodel.BizQuoteViewModel
+import com.example.util.RazorpayCheckoutBridge
+import com.example.util.RazorpayPaymentClient
+import com.example.util.RazorpaySdkCallback
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import com.razorpay.Checkout
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
+
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
+        setContent {
+            BizQuoteRootApp()
+        }
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        val paymentId = (razorpayPaymentId ?: paymentData?.paymentId).orEmpty()
+        val orderId = paymentData?.orderId.orEmpty()
+        val signature = paymentData?.signature.orEmpty()
+        RazorpayCheckoutBridge.emitSuccess(
+            paymentId = paymentId,
+            orderId = orderId,
+            signature = signature
+        )
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        RazorpayCheckoutBridge.emitError(
+            code = code,
+            rawResponse = response,
+            orderId = paymentData?.orderId
+        )
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private enum class BizQuoteTab(
+    val label: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+) {
+    QUOTATIONS("Quotes", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong, "nav_tab_quotations"),
+    CUSTOMERS("Customers", Icons.Filled.People, Icons.Outlined.People, "nav_tab_customers"),
+    PRODUCTS("Products", Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_tab_products"),
+    TERMS("Terms", Icons.Filled.Description, Icons.Outlined.Description, "nav_tab_terms"),
+    BUSINESS("Settings", Icons.Filled.Business, Icons.Outlined.Business, "nav_tab_business")
+}
+
+@Composable
+fun BizQuoteRootApp() {
+    val context = LocalContext.current
+    val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+    var loginIdentifier by rememberSaveable { mutableStateOf("") }
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+
+    val activePrefsUserId = currentUser?.uid ?: "guest"
+    var appearanceState by remember(activePrefsUserId) {
+        mutableStateOf(prefsStore.loadState(activePrefsUserId))
+    }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose {
+            Firebase.auth.removeAuthStateListener(listener)
+        }
+    }
+
+    MyApplicationTheme(appearanceState = appearanceState) {
+        if (showSplash) {
+            BizQuoteSplashScreen(onSplashFinished = { showSplash = false })
+        } else if (currentUser == null) {
+            AuthScreen(
+                onAuthSuccess = { enteredId ->
+                    loginIdentifier = enteredId
+                    currentUser = Firebase.auth.currentUser
+                }
+            )
+        } else {
+            val uid = currentUser!!.uid
+            val defaultIdentifier = loginIdentifier.ifBlank { currentUser?.email.orEmpty() }
+            key(uid) {
+                BizQuoteAuthenticatedWorkspace(
+                    currentUserId = uid,
+                    userEmailOrPhone = defaultIdentifier,
+                    prefsStore = prefsStore,
+                    appearanceState = appearanceState,
+                    onAppearanceStateChanged = { updated -> appearanceState = updated }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BizQuoteAuthenticatedWorkspace(
+    currentUserId: String,
+    userEmailOrPhone: String,
+    prefsStore: UserPreferencesStore,
+    appearanceState: UserAppearanceState,
+    onAppearanceStateChanged: (UserAppearanceState) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember { CredentialManager.create(context) }
+
+    val viewModel: BizQuoteViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                BizQuoteViewModel(
+                    repository = BizQuoteRepository(db),
+                    currentUserId = currentUserId,
+                    initialLoginIdentifier = userEmailOrPhone
+                )
+            }
+        }
+    )
+
+    val businessProfileState by viewModel.businessProfileState.collectAsStateWithLifecycle()
+    val customersState by viewModel.customersState.collectAsStateWithLifecycle()
+    val productsState by viewModel.productsState.collectAsStateWithLifecycle()
+    val termsState by viewModel.termsState.collectAsStateWithLifecycle()
+    val quotationsState by viewModel.quotationsState.collectAsStateWithLifecycle()
+    val paymentsState by viewModel.paymentsState.collectAsStateWithLifecycle()
+    val cloudBackupsState by viewModel.cloudBackupsState.collectAsStateWithLifecycle()
+    val checkoutUiState by viewModel.checkoutUiState.collectAsStateWithLifecycle()
+    val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var currentTab by rememberSaveable { mutableStateOf(BizQuoteTab.QUOTATIONS) }
+    var isBuildingQuotation by rememberSaveable { mutableStateOf(false) }
+    var editingQuotation by remember { mutableStateOf<Quotation?>(null) }
+    var duplicatingQuotation by remember { mutableStateOf<Quotation?>(null) }
+    var preselectedCustomerId by remember { mutableStateOf<String?>(null) }
+    var showBackupCenterDialog by remember { mutableStateOf(false) }
+    var showRazorpayBillingDialog by remember { mutableStateOf(false) }
+    var showOnboardingTour by remember(currentUserId, appearanceState.onboardingCompleted) {
+        mutableStateOf(!appearanceState.onboardingCompleted)
+    }
+
+    fun closeBuilder() {
+        isBuildingQuotation = false
+        editingQuotation = null
+        duplicatingQuotation = null
+        preselectedCustomerId = null
+    }
+
+    LaunchedEffect(statusMessage) {
+        statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        RazorpayCheckoutBridge.callbacks.collect { callback ->
+            when (callback) {
+                is RazorpaySdkCallback.Success -> {
+                    showRazorpayBillingDialog = true
+                    viewModel.onRazorpaySdkSuccess(
+                        paymentId = callback.paymentId,
+                        orderId = callback.orderId,
+                        signature = callback.signature
+                    )
+                }
+                is RazorpaySdkCallback.Error -> {
+                    showRazorpayBillingDialog = true
+                    viewModel.onRazorpaySdkError(
+                        code = callback.code,
+                        rawResponse = callback.rawResponse
+                    )
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = !isBuildingQuotation && currentTab != BizQuoteTab.QUOTATIONS) {
+        currentTab = BizQuoteTab.QUOTATIONS
+    }
+
+    val currentBusinessProfile = (businessProfileState as? UiState.Success)?.data
+    val customersList = (customersState as? UiState.Success)?.data ?: emptyList()
+    val productsList = (productsState as? UiState.Success)?.data ?: emptyList()
+    val termsList = (termsState as? UiState.Success)?.data ?: emptyList()
+    val quotationsList = (quotationsState as? UiState.Success)?.data ?: emptyList()
+    val paymentsList = (paymentsState as? UiState.Success)?.data ?: emptyList()
+    val cloudBackupsList = (cloudBackupsState as? UiState.Success)?.data ?: emptyList()
+
+    LaunchedEffect(checkoutUiState) {
+        val ready = checkoutUiState as? RazorpayCheckoutUiState.ReadyToLaunch ?: return@LaunchedEffect
+        val activity = context.findActivity()
+        if (activity == null) {
+            viewModel.onRazorpaySdkError(
+                code = Checkout.INVALID_OPTIONS,
+                rawResponse = "Unable to open Razorpay Checkout because no active screen was found."
+            )
+            return@LaunchedEffect
+        }
+        viewModel.markRazorpayCheckoutOpened(ready.order)
+        RazorpayPaymentClient.launchNativeCheckout(
+            activity = activity,
+            order = ready.order,
+            businessProfile = currentBusinessProfile,
+            userEmail = userEmailOrPhone
+        ).onFailure { err ->
+            viewModel.onRazorpaySdkError(
+                code = Checkout.INVALID_OPTIONS,
+                rawResponse = err.message ?: "Failed to launch Razorpay Standard Checkout."
+            )
+        }
+    }
+
+    val quotaStatus = remember(quotationsList, currentBusinessProfile) {
+        QuotaPolicyHelper.evaluateQuota(
+            quotations = quotationsList,
+            profile = currentBusinessProfile
+        )
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideScreen = maxWidth >= 600.dp
+
+        Scaffold(
+            contentWindowInsets = WindowInsets.safeDrawing,
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                if (!isWideScreen && !isBuildingQuotation) {
+                    Column {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 0.dp
+                        ) {
+                            BizQuoteTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    alwaysShowLabel = true,
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = tab.label,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag(tab.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isWideScreen && !isBuildingQuotation) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        header = {
+                            FloatingActionButton(
+                                onClick = {
+                                    editingQuotation = null
+                                    duplicatingQuotation = null
+                                    preselectedCustomerId = null
+                                    isBuildingQuotation = true
+                                },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
+                                modifier = Modifier
+                                    .padding(top = 8.dp, bottom = 12.dp)
+                                    .testTag("rail_new_quote_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "New Quotation"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxHeight()
+                    ) {
+                        BizQuoteTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { currentTab = tab },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        text = tab.label,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                                    )
+                                },
+                                colors = NavigationRailItemDefaults.colors(
+                                    selectedIconColor = MaterialTheme.colorScheme.primary,
+                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                    indicatorColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                ),
+                                modifier = Modifier.testTag(tab.testTag)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth()
+                            .widthIn(max = 860.dp)
+                    ) {
+                        if (isBuildingQuotation) {
+                            QuotationBuilderScreen(
+                                customers = customersList,
+                                products = productsList,
+                                terms = termsList,
+                                businessProfile = currentBusinessProfile,
+                                existingQuotesCount = quotationsList.size,
+                                initialQuotation = editingQuotation,
+                                duplicateFromQuotation = duplicatingQuotation,
+                                preselectedCustomerId = preselectedCustomerId,
+                                isBusy = isBusy,
+                                onQuickAddCustomer = { viewModel.saveCustomer(it) },
+                                onQuickAddProduct = { viewModel.saveProduct(it) },
+                                onQuickAddTerm = { viewModel.saveTerm(it) },
+                                onSaveQuotation = { quote, afterSave ->
+                                    viewModel.saveQuotation(
+                                        quotation = quote,
+                                        onSaved = afterSave
+                                    )
+                                },
+                                onBack = { closeBuilder() },
+                                onShowMessage = { viewModel.showMessage(it) }
+                            )
+                        } else {
+                            when (currentTab) {
+                                BizQuoteTab.QUOTATIONS -> {
+                                    QuotationsDashboardScreen(
+                                        quotationsState = quotationsState,
+                                        terms = termsList,
+                                        businessProfile = currentBusinessProfile,
+                                        quotaStatus = quotaStatus,
+                                        isBusy = isBusy,
+                                        onOpenPlansAndBilling = { showRazorpayBillingDialog = true },
+                                        onCreateNewQuotation = {
+                                            editingQuotation = null
+                                            duplicatingQuotation = null
+                                            preselectedCustomerId = null
+                                            isBuildingQuotation = true
+                                        },
+                                        onEditQuotation = { quote ->
+                                            editingQuotation = quote
+                                            duplicatingQuotation = null
+                                            preselectedCustomerId = null
+                                            isBuildingQuotation = true
+                                        },
+                                        onDuplicateQuotation = { quote ->
+                                            editingQuotation = null
+                                            duplicatingQuotation = quote
+                                            preselectedCustomerId = null
+                                            isBuildingQuotation = true
+                                        },
+                                        onConvertToInvoice = { quote, invNo, invDate, invTerms, afterConvert ->
+                                            viewModel.convertQuotationToInvoice(
+                                                quotation = quote,
+                                                invoiceNumber = invNo,
+                                                invoiceDate = invDate,
+                                                invoiceTerms = invTerms,
+                                                onConverted = afterConvert
+                                            )
+                                        },
+                                        onQuickAddTerm = { viewModel.saveTerm(it) },
+                                        onUpdateStatus = { id, status -> viewModel.updateQuotationStatus(id, status) },
+                                        onDeleteQuotation = { id -> viewModel.deleteQuotation(id) },
+                                        onSeedSampleData = { viewModel.seedStarterData() },
+                                        onShowMessage = { viewModel.showMessage(it) },
+                                        onOpenBackupCenter = { showBackupCenterDialog = true },
+                                        onRetrySync = { viewModel.retryDataSync() }
+                                    )
+                                }
+                                BizQuoteTab.CUSTOMERS -> {
+                                    CustomersCrudScreen(
+                                        customersState = customersState,
+                                        productsCount = productsList.size,
+                                        isBusy = isBusy,
+                                        onSaveCustomer = { viewModel.saveCustomer(it) },
+                                        onDeleteCustomer = { viewModel.deleteCustomer(it) },
+                                        onSeedSampleData = { viewModel.seedStarterData() },
+                                        onSwitchToProducts = { currentTab = BizQuoteTab.PRODUCTS },
+                                        onCreateQuoteForCustomer = { customer ->
+                                            editingQuotation = null
+                                            duplicatingQuotation = null
+                                            preselectedCustomerId = customer.id
+                                            isBuildingQuotation = true
+                                        },
+                                        onRetrySync = { viewModel.retryDataSync() }
+                                    )
+                                }
+                                BizQuoteTab.PRODUCTS -> {
+                                    ProductsCrudScreen(
+                                        productsState = productsState,
+                                        customersCount = customersList.size,
+                                        currencySymbol = currentBusinessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹",
+                                        isBusy = isBusy,
+                                        onSaveProduct = { viewModel.saveProduct(it) },
+                                        onDeleteProduct = { viewModel.deleteProduct(it) },
+                                        onSeedSampleData = { viewModel.seedStarterData() },
+                                        onSwitchToCustomers = { currentTab = BizQuoteTab.CUSTOMERS },
+                                        onRetrySync = { viewModel.retryDataSync() }
+                                    )
+                                }
+                                BizQuoteTab.TERMS -> {
+                                    TermsCrudScreen(
+                                        termsState = termsState,
+                                        isBusy = isBusy,
+                                        onSaveTerm = { viewModel.saveTerm(it) },
+                                        onDeleteTerm = { viewModel.deleteTerm(it) },
+                                        onSeedSampleData = { viewModel.seedStarterData() },
+                                        onRetrySync = { viewModel.retryDataSync() }
+                                    )
+                                }
+                                BizQuoteTab.BUSINESS -> {
+                                    BusinessProfileScreen(
+                                        profileState = businessProfileState,
+                                        userEmailOrPhone = userEmailOrPhone,
+                                        userId = currentUserId,
+                                        customers = customersList,
+                                        products = productsList,
+                                        terms = termsList,
+                                        quotations = quotationsList,
+                                        payments = paymentsList,
+                                        cloudBackups = cloudBackupsList,
+                                        isBusy = isBusy,
+                                        appearanceState = appearanceState,
+                                        onOpenPlansAndBilling = { showRazorpayBillingDialog = true },
+                                        onSelectTheme = { themeId ->
+                                            onAppearanceStateChanged(prefsStore.selectTheme(currentUserId, themeId))
+                                        },
+                                        onSaveCustomTheme = { spec: AppThemeSpec ->
+                                            prefsStore.saveCustomTheme(currentUserId, spec, activateImmediately = true)
+                                                .map { updated ->
+                                                    onAppearanceStateChanged(updated)
+                                                    Unit
+                                                }
+                                        },
+                                        onDeleteCustomTheme = { themeId ->
+                                            onAppearanceStateChanged(prefsStore.deleteCustomTheme(currentUserId, themeId))
+                                        },
+                                        onSelectFont = { fontId ->
+                                            onAppearanceStateChanged(prefsStore.selectFont(currentUserId, fontId))
+                                        },
+                                        onImportCustomFontUri = { uri ->
+                                            prefsStore.importCustomFontFromUri(currentUserId, uri)
+                                                .map { (imported: FontOption, updated: UserAppearanceState) ->
+                                                    onAppearanceStateChanged(updated)
+                                                    imported
+                                                }
+                                        },
+                                        onDeleteCustomFont = { fontId ->
+                                            appearanceState.customFonts.firstOrNull { it.id == fontId }?.let {
+                                                FontFamilyResolver.evict(it.filePath)
+                                            }
+                                            onAppearanceStateChanged(prefsStore.deleteCustomFont(currentUserId, fontId))
+                                        },
+                                        onChangeFontScale = { scale ->
+                                            onAppearanceStateChanged(prefsStore.setFontScale(currentUserId, scale))
+                                        },
+                                        onResetAppearanceDefaults = {
+                                            onAppearanceStateChanged(prefsStore.resetAppearanceToDefaults(currentUserId))
+                                        },
+                                        onRestartOnboardingTour = {
+                                            showOnboardingTour = true
+                                        },
+                                        onSaveProfile = { viewModel.saveBusinessProfile(it) },
+                                        onChangePassword = { profile, oldPwd, newPwd ->
+                                            viewModel.changePasswordPin(profile, oldPwd, newPwd)
+                                        },
+                                        onCreateCloudBackup = { label ->
+                                            viewModel.createCloudBackupSnapshot(
+                                                backupLabel = label,
+                                                businessProfile = currentBusinessProfile,
+                                                customers = customersList,
+                                                products = productsList,
+                                                terms = termsList,
+                                                quotations = quotationsList
+                                            )
+                                        },
+                                        onDeleteCloudBackup = { backupId ->
+                                            viewModel.deleteCloudBackupSnapshot(backupId)
+                                        },
+                                        onRestoreFromJson = { jsonStr ->
+                                            viewModel.restoreFromJsonString(jsonStr)
+                                        },
+                                        onShowMessage = { msg ->
+                                            viewModel.showMessage(msg)
+                                        },
+                                        onSignOut = {
+                                            signOutUser(
+                                                credentialManager = credentialManager,
+                                                scope = scope
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showOnboardingTour) {
+        OnboardingTourOverlay(
+            onFinish = {
+                showOnboardingTour = false
+                onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
+            },
+            onSkip = {
+                showOnboardingTour = false
+                onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
+            }
+        )
+    }
+
+    if (showBackupCenterDialog) {
+        DataBackupCenterDialog(
+            userId = currentUserId,
+            businessProfile = currentBusinessProfile,
+            customers = customersList,
+            products = productsList,
+            terms = termsList,
+            quotations = quotationsList,
+            cloudBackups = cloudBackupsList,
+            onCreateCloudBackup = { label ->
+                viewModel.createCloudBackupSnapshot(
+                    backupLabel = label,
+                    businessProfile = currentBusinessProfile,
+                    customers = customersList,
+                    products = productsList,
+                    terms = termsList,
+                    quotations = quotationsList
+                )
+            },
+            onDeleteCloudBackup = { backupId ->
+                viewModel.deleteCloudBackupSnapshot(backupId)
+            },
+            onRestoreFromJson = { jsonStr ->
+                viewModel.restoreFromJsonString(jsonStr)
+            },
+            onShowMessage = { msg ->
+                viewModel.showMessage(msg)
+            },
+            onDismiss = { showBackupCenterDialog = false }
+        )
+    }
+
+    if (showRazorpayBillingDialog) {
+        RazorpayPlansAndCheckoutDialog(
+            businessProfile = currentBusinessProfile,
+            payments = paymentsList,
+            checkoutState = checkoutUiState,
+            onStartCheckout = { planType, quantity ->
+                viewModel.startRazorpayCheckout(planType = planType, quantity = quantity)
+            },
+            onRetryVerification = {
+                viewModel.retryPendingVerification()
+            },
+            onResetState = {
+                viewModel.resetCheckoutState()
+            },
+            onDismiss = {
+                showRazorpayBillingDialog = false
+                viewModel.resetCheckoutState()
+            }
+        )
+    }
+}
+
