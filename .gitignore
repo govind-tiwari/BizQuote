@@ -18,5 +18,9 @@ local.properties
 functions/.env
 functions/.env.local
 functions/node_modules/
+functions/service-account*.json
+service-account*.json
+.vercel
+functions/.vercel
 debug.keystore
 *-debug.log
