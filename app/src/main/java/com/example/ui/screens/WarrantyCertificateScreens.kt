@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.graphics.drawable.ColorDrawable
+import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -68,6 +72,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -79,9 +84,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -92,6 +100,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import com.example.data.BusinessProfile
 import com.example.data.Customer
 import com.example.data.EntitlementSummary
@@ -131,7 +142,7 @@ fun WarrantyTermsCrudScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Surface(
@@ -220,25 +231,50 @@ fun WarrantyTermsCrudScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                OutlinedButton(
-                                    onClick = onSeedDefaultWarrantyTerms,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("seed_warranty_terms_button")
-                                ) {
-                                    Text("Load Standard Templates")
-                                }
+                            Spacer(Modifier.height(4.dp))
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
                                 Button(
                                     onClick = {
                                         editingTerm = null
                                         showAddDialog = true
                                     },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp)
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("empty_create_warranty_term_button")
                                 ) {
-                                    Text("Create Clause")
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Create Clause",
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onSeedDefaultWarrantyTerms,
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("seed_warranty_terms_button")
+                                ) {
+                                    Text(
+                                        text = "Load Standard Templates",
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }
@@ -577,311 +613,331 @@ fun WarrantyCertificatesSection(
     var deleteError by remember { mutableStateOf<String?>(null) }
     val semantic = LocalSemanticStatusColors.current
 
-    Column(
+    val query = searchQuery.trim().lowercase()
+    val filteredWarranties = remember(warrantiesState, query) {
+        val list = (warrantiesState as? UiState.Success)?.data.orEmpty()
+        if (query.isBlank()) list
+        else list.filter { w ->
+            w.certificateNumber.lowercase().contains(query) ||
+                w.customerName.lowercase().contains(query) ||
+                w.productName.lowercase().contains(query) ||
+                w.customerAddress.lowercase().contains(query)
+        }
+    }
+
+    LazyColumn(
         modifier = Modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .testTag("warranty_certificates_section"),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Independent Warranty Allowance Status Card
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(
-                1.dp,
-                if (!entitlementSummary.canCreateWarranty) semantic.dangerBorder else MaterialTheme.colorScheme.outline
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("warranty_allowance_card")
-        ) {
-            Row(
+        item(key = "warranty_allowance_header") {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (!entitlementSummary.canCreateWarranty) semantic.dangerBorder else MaterialTheme.colorScheme.outline
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .testTag("warranty_allowance_card")
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "WARRANTY CERTIFICATES ALLOWANCE",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 0.6.sp
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = if (entitlementSummary.isPremiumActive) {
-                            "Unlimited · Monthly Premium"
-                        } else {
-                            "${entitlementSummary.warrantyFreeRemaining}/${entitlementSummary.warrantyFreeAllowance} free left this month (IST)"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (!entitlementSummary.canCreateWarranty) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                    if (!entitlementSummary.isPremiumActive) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Separate from quotation allowance & credits • Resets ${entitlementSummary.formattedResetDate()}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "WARRANTY CERTIFICATES ALLOWANCE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            letterSpacing = 0.6.sp
                         )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (entitlementSummary.isPremiumActive) {
+                                "Unlimited · Monthly Premium"
+                            } else {
+                                "${entitlementSummary.warrantyFreeRemaining}/${entitlementSummary.warrantyFreeAllowance} free left this month (IST)"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (!entitlementSummary.canCreateWarranty) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        if (!entitlementSummary.isPremiumActive) {
+                            Text(
+                                text = "Separate from quotation allowance & credits • Resets ${entitlementSummary.formattedResetDate()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                }
-                Spacer(Modifier.width(8.dp))
-                if (!entitlementSummary.canCreateWarranty) {
-                    Button(
-                        onClick = onUpgradeClick,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .testTag("warranty_upgrade_button")
-                    ) {
-                        Text("Upgrade", fontWeight = FontWeight.SemiBold)
-                    }
-                } else {
-                    Button(
-                        onClick = onCreateWarrantyClick,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .heightIn(min = 44.dp)
-                            .testTag("create_warranty_button")
-                    ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("New Warranty", fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(8.dp))
+                    if (!entitlementSummary.canCreateWarranty) {
+                        Button(
+                            onClick = onUpgradeClick,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("warranty_upgrade_button")
+                        ) {
+                            Text("Upgrade", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
+                    } else {
+                        Button(
+                            onClick = onCreateWarrantyClick,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("create_warranty_button")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New", fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
         }
 
         // Search box
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search certificate #, customer, or product...") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (searchQuery.isNotBlank()) {
-                    IconButton(onClick = { searchQuery = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+        item(key = "warranty_search_bar") {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search certificate #, customer, or product...") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotBlank()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
+                        }
                     }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("warranty_search_input")
-        )
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("warranty_search_input")
+            )
+        }
 
         when (warrantiesState) {
-            is UiState.Loading -> SkeletonCardList(count = 3, showActionBar = true)
-            is UiState.Error -> ActionableErrorCard(
-                errorMessage = warrantiesState.message,
-                onRetry = onRetry
-            )
-            is UiState.Success -> {
-                val query = searchQuery.trim().lowercase()
-                val filtered = remember(warrantiesState.data, query) {
-                    if (query.isBlank()) warrantiesState.data
-                    else warrantiesState.data.filter { w ->
-                        w.certificateNumber.lowercase().contains(query) ||
-                            w.customerName.lowercase().contains(query) ||
-                            w.productName.lowercase().contains(query) ||
-                            w.customerAddress.lowercase().contains(query)
-                    }
+            is UiState.Loading -> {
+                item(key = "warranties_loading") {
+                    SkeletonCardList(count = 3, showActionBar = true)
                 }
-
-                if (filtered.isEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("warranties_empty_state")
-                    ) {
-                        Column(
+            }
+            is UiState.Error -> {
+                item(key = "warranties_error") {
+                    ActionableErrorCard(
+                        errorMessage = warrantiesState.message,
+                        onRetry = onRetry
+                    )
+                }
+            }
+            is UiState.Success -> {
+                if (filteredWarranties.isEmpty()) {
+                    item(key = "warranties_empty") {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .testTag("warranties_empty_state")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = "No warranty certificates",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                text = if (query.isBlank()) "No Warranty Certificates Yet" else "No Matching Certificates",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (query.isBlank()) {
-                                    "Issue branded warranty certificates for any customer and product with custom duration and warranty terms."
-                                } else {
-                                    "Try searching with a different certificate number, customer, or product name."
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            if (query.isBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Button(
-                                    onClick = if (entitlementSummary.canCreateWarranty) onCreateWarrantyClick else onUpgradeClick,
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text(
-                                        text = if (entitlementSummary.canCreateWarranty) {
-                                            "Create Warranty Certificate"
-                                        } else {
-                                            "Upgrade to Monthly Premium"
-                                        },
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = "No warranty certificates",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = if (query.isBlank()) "No Warranty Certificates Yet" else "No Matching Certificates",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = if (query.isBlank()) {
+                                        "Issue branded warranty certificates for any customer and product with custom duration and warranty terms."
+                                    } else {
+                                        "Try searching with a different certificate number, customer, or product name."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                if (query.isBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    Button(
+                                        onClick = if (entitlementSummary.canCreateWarranty) onCreateWarrantyClick else onUpgradeClick,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                    ) {
+                                        Text(
+                                            text = if (entitlementSummary.canCreateWarranty) {
+                                                "Create Warranty Certificate"
+                                            } else {
+                                                "Upgrade to Monthly Premium"
+                                            },
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        filtered.forEach { warranty ->
-                            val expired = warranty.isExpired()
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    items(filteredWarranties, key = { it.id }) { warranty ->
+                        val expired = warranty.isExpired()
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPreviewWarranty(warranty) }
+                                .testTag("warranty_card_${warranty.id}")
+                        ) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onPreviewWarranty(warranty) }
-                                    .testTag("warranty_card_${warranty.id}")
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    Text(
+                                        text = warranty.certificateNumber,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (expired) semantic.dangerContainer else semantic.successContainer,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (expired) semantic.dangerBorder else semantic.successBorder
+                                        )
                                     ) {
                                         Text(
-                                            text = warranty.certificateNumber,
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontFamily = FontFamily.Monospace,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
+                                            text = if (expired) "EXPIRED" else "ACTIVE",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (expired) semantic.onDangerContainer else semantic.onSuccessContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                         )
-                                        Surface(
-                                            shape = RoundedCornerShape(50),
-                                            color = if (expired) semantic.dangerContainer else semantic.successContainer,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (expired) semantic.dangerBorder else semantic.successBorder
-                                            )
-                                        ) {
-                                            Text(
-                                                text = if (expired) "EXPIRED" else "ACTIVE",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = if (expired) semantic.onDangerContainer else semantic.onSuccessContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
                                     }
+                                }
 
+                                Text(
+                                    text = warranty.productName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+
+                                Text(
+                                    text = "${warranty.customerName} • ${warranty.durationLabel()} (${WarrantyDateHelper.formatDisplayDate(warranty.startDate)} → ${WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                if (warranty.customerAddress.isNotBlank()) {
                                     Text(
-                                        text = warranty.productName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        text = warranty.customerAddress,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
 
-                                    Text(
-                                        text = "${warranty.customerName} • ${warranty.durationLabel()} (${WarrantyDateHelper.formatDisplayDate(warranty.startDate)} → ${WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                                    if (warranty.customerAddress.isNotBlank()) {
-                                        Text(
-                                            text = warranty.customerAddress,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedButton(
+                                        onClick = { onDownloadPdf(warranty) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("warranty_card_pdf_${warranty.id}")
+                                    ) {
+                                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("PDF", fontSize = 13.sp, maxLines = 1, softWrap = false)
                                     }
 
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                    Button(
+                                        onClick = { onSendWhatsApp(warranty) },
+                                        shape = RoundedCornerShape(10.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = semantic.whatsappContainer,
+                                            contentColor = semantic.onWhatsappContainer
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("warranty_card_whatsapp_${warranty.id}")
                                     ) {
-                                        OutlinedButton(
-                                            onClick = { onDownloadPdf(warranty) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 44.dp)
-                                                .testTag("warranty_card_pdf_${warranty.id}")
-                                        ) {
-                                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(5.dp))
-                                            Text("PDF", fontSize = 13.sp, maxLines = 1)
-                                        }
+                                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text("WhatsApp", fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                    }
 
-                                        Button(
-                                            onClick = { onSendWhatsApp(warranty) },
-                                            shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = semantic.whatsappContainer,
-                                                contentColor = semantic.onWhatsappContainer
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 44.dp)
-                                                .testTag("warranty_card_whatsapp_${warranty.id}")
-                                        ) {
-                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(5.dp))
-                                            Text("WhatsApp", fontSize = 13.sp, maxLines = 1)
-                                        }
-
-                                        IconButton(
-                                            onClick = {
-                                                deleteError = null
-                                                warrantyToDelete = warranty
-                                            },
-                                            modifier = Modifier.testTag("warranty_card_delete_${warranty.id}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Delete,
-                                                contentDescription = "Delete warranty certificate",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
+                                    IconButton(
+                                        onClick = {
+                                            deleteError = null
+                                            warrantyToDelete = warranty
+                                        },
+                                        modifier = Modifier.testTag("warranty_card_delete_${warranty.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Delete,
+                                            contentDescription = "Delete warranty certificate",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
                                     }
                                 }
                             }
@@ -1797,19 +1853,42 @@ fun WarrantyCertificatePreviewDialog(
         }
     }
     val expired = warranty.isExpired()
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val surfaceArgb = surfaceColor.toArgb()
+    val surfaceIsLight = surfaceColor.luminance() > 0.5f
 
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            if (window != null) {
+                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                window.setDimAmount(0f)
+                window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
+                @Suppress("DEPRECATION")
+                window.statusBarColor = surfaceArgb
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = surfaceArgb
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = surfaceIsLight
+                controller.isAppearanceLightNavigationBars = surfaceIsLight
+                ViewCompat.requestApplyInsets(window.decorView)
+            }
+        }
+
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("warranty_preview_dialog"),
             containerColor = MaterialTheme.colorScheme.background,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -1820,6 +1899,7 @@ fun WarrantyCertificatePreviewDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .statusBarsPadding()
+                            .displayCutoutPadding()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1873,7 +1953,7 @@ fun WarrantyCertificatePreviewDialog(
             bottomBar = {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 3.dp,
+                    tonalElevation = 2.dp,
                     shadowElevation = 8.dp,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
@@ -1886,23 +1966,23 @@ fun WarrantyCertificatePreviewDialog(
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .imePadding()
-                            .displayCutoutPadding()
-                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp)
+                            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp)
                     ) {
-                        val stackVertically = maxWidth < 340.dp || density.fontScale >= 1.25f
+                        val availableWidth = maxWidth
+                        val stackVertically = availableWidth < 290.dp || density.fontScale >= 1.35f
 
                         @Composable
                         fun DownloadPdfActionButton(modifier: Modifier) {
                             Button(
                                 onClick = onDownloadPdf,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                 modifier = modifier
-                                    .heightIn(min = 52.dp)
+                                    .heightIn(min = 50.dp)
                                     .testTag("warranty_modal_download_pdf_button")
                             ) {
                                 Icon(
@@ -1910,15 +1990,16 @@ fun WarrantyCertificatePreviewDialog(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = "Download PDF",
                                     style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 14.sp,
+                                        fontSize = 13.5.sp,
                                         lineHeight = 18.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    maxLines = 2,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1929,14 +2010,14 @@ fun WarrantyCertificatePreviewDialog(
                         fun WhatsAppActionButton(modifier: Modifier) {
                             Button(
                                 onClick = onSendWhatsApp,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = semantic.whatsappContainer,
                                     contentColor = semantic.onWhatsappContainer
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                 modifier = modifier
-                                    .heightIn(min = 52.dp)
+                                    .heightIn(min = 50.dp)
                                     .testTag("warranty_modal_send_whatsapp_button")
                             ) {
                                 Icon(
@@ -1944,15 +2025,16 @@ fun WarrantyCertificatePreviewDialog(
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = if (stackVertically) "Send WhatsApp" else "WhatsApp",
+                                    text = if (stackVertically || availableWidth >= 375.dp) "Send WhatsApp" else "WhatsApp",
                                     style = MaterialTheme.typography.labelLarge.copy(
-                                        fontSize = 14.sp,
+                                        fontSize = 13.5.sp,
                                         lineHeight = 18.sp,
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    maxLines = 2,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     textAlign = TextAlign.Center,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1962,7 +2044,7 @@ fun WarrantyCertificatePreviewDialog(
                         if (stackVertically) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 DownloadPdfActionButton(Modifier.fillMaxWidth())
                                 WhatsAppActionButton(Modifier.fillMaxWidth())
@@ -1970,7 +2052,7 @@ fun WarrantyCertificatePreviewDialog(
                         } else {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 DownloadPdfActionButton(Modifier.weight(1f))

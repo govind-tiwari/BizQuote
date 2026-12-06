@@ -61,36 +61,36 @@ private val ONBOARDING_STEPS = listOf(
     OnboardingStep(
         title = "Welcome to BizQuote",
         badge = "STEP 1 OF 5 • NAVIGATION",
-        description = "Create polished quotations and tax invoices in minutes. Use the bottom bar (or side rail on tablets) to switch between Quotes, Customers, Products, Terms, and Settings.",
-        tip = "Tip: Start from the Quotes dashboard to search, filter by status, and track revenue KPIs.",
+        description = "Create GST-ready quotations, tax invoices, and warranty certificates in minutes. Use the bottom bar (or side rail on tablets) to move between Quotes, Customers, Products, and Settings.",
+        tip = "Tip: Tap your business name or avatar at the top of Home anytime to jump straight to your Business Profile.",
         icon = Icons.Rounded.AutoAwesome
     ),
     OnboardingStep(
-        title = "Quotations & 1-Tap Invoices",
+        title = "Quotations, Invoices & Warranties",
         badge = "STEP 2 OF 5 • CORE WORKFLOW",
-        description = "Tap '+ New Quote' to pick a client, add products with automatic GST calculation, and generate print-ready A4 PDFs or share directly on WhatsApp.",
-        tip = "Tip: Convert any Sent quotation to a Tax Invoice within 30 days using the 'Convert' action.",
+        description = "Switch between Quotations and Warranties right on the Home screen. Tap '+ New Quote' or '+ New Warranty' to generate branded A4 PDFs and share directly on WhatsApp.",
+        tip = "Tip: Convert any Sent quotation into a Tax Invoice with 1 tap, and issue single-product warranty certificates with automatic expiry dates.",
         icon = Icons.Rounded.Description
     ),
     OnboardingStep(
         title = "Clients & Products Catalog",
         badge = "STEP 3 OF 5 • DIRECTORY",
-        description = "Save frequent customers and catalog products (with units like sq/ft, kg, pcs, rates, and GST %) once, then reuse them in any quotation.",
-        tip = "Tip: Client phone, email, and address are optional — only the name is required to get started.",
+        description = "Save frequent customers (with addresses & phone numbers) and products (sq/ft, kg, pcs, rates, GST %) once, then reuse them across every quote and warranty certificate.",
+        tip = "Tip: Editing a customer's address inside a warranty certificate never overwrites their master record unless you explicitly opt in.",
         icon = Icons.Rounded.Groups
     ),
     OnboardingStep(
-        title = "Terms & Conditions Studio",
+        title = "Dedicated Terms Studios",
         badge = "STEP 4 OF 5 • CLAUSES",
-        description = "Maintain separate Quotation T&Cs and Invoice T&Cs with custom colors and text styles. Toggle 'Default on' to auto-attach clauses to new documents.",
-        tip = "Tip: Your signature and salutation appear automatically right after your Terms & Conditions on PDFs.",
+        description = "Open Settings to manage Quotation & Invoice Terms separately from Warranty Terms & Conditions. Pre-selected clauses attach automatically and are permanently snapshotted on issued documents.",
+        tip = "Tip: Your signature appears cleanly alongside your terms on generated A4 PDFs.",
         icon = Icons.Rounded.Gavel
     ),
     OnboardingStep(
-        title = "Branding, Themes & Backups",
+        title = "Branding, Plans & Backups",
         badge = "STEP 5 OF 5 • SETTINGS",
-        description = "Open Settings to upload your logo, signature, and header/footer banners, personalize themes, fonts, and text size, and back up your workspace locally or to the cloud.",
-        tip = "Tip: You can replay this guided tour anytime from Settings → Appearance → Guided Tour.",
+        description = "Upload your logo, signature, and header/footer banners, customize themes and fonts, back up your workspace, or review your free monthly allowances and optional Premium upgrades in Plans & Billing.",
+        tip = "Tip: Free accounts include 10 quotations and 5 warranty certificates every month (IST). Replay this tour anytime from Settings → Appearance.",
         icon = Icons.Rounded.Palette
     )
 )

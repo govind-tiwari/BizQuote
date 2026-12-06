@@ -70,6 +70,7 @@ import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
 import com.example.util.AppErrorHandler
+import com.example.util.ProductAnalytics
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -158,7 +159,7 @@ fun BizQuoteSplashScreen(onSplashFinished: () -> Unit) {
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
-                text = "Minimalist Business Quotations",
+                text = "Quotations, Invoices & Warranties",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
@@ -182,7 +183,7 @@ fun BizQuoteSplashScreen(onSplashFinished: () -> Unit) {
             modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
         ) {
             Text(
-                text = "Fast PDF & WhatsApp Quotes",
+                text = "Ready for A4 PDF & WhatsApp",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -312,11 +313,19 @@ fun AuthScreen(
         errorMessage = null
         if (!isLoading) {
             isLoading = true
+            ProductAnalytics.track(
+                name = ProductAnalytics.Event.AUTH_SIGN_IN_STARTED,
+                stage = ProductAnalytics.Stage.ACTIVATION
+            )
             onGoogleSignInClicked(
                 context = context,
                 credentialManager = credentialManager,
                 onAuthSuccess = {
                     isLoading = false
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.AUTH_SIGN_IN_SUCCEEDED,
+                        stage = ProductAnalytics.Stage.ACTIVATION
+                    )
                     onAuthSuccess(Firebase.auth.currentUser?.email.orEmpty())
                 },
                 onAuthError = { msg ->
@@ -388,14 +397,14 @@ fun AuthScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "Sign in with Google to access your synced quotations, tax invoices, customers, and branded templates.",
+                            text = "Send GST-ready quotations, tax invoices, and warranty certificates via A4 PDF and WhatsApp in minutes.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
 
-                // Clear Value Proposition Card
+                // Clear Benefit-Oriented Value Proposition Card
                 Surface(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -408,18 +417,18 @@ fun AuthScreen(
                     ) {
                         AuthFeatureHighlightRow(
                             icon = Icons.Outlined.ReceiptLong,
-                            title = "A4 PDF Quotes & 1-Tap Tax Invoices",
-                            subtitle = "Generate GST-ready documents and share directly to WhatsApp."
+                            title = "Branded Quotations & 1-Tap Tax Invoices",
+                            subtitle = "Automatic GST totals, your logo & signature, ready to download or share on WhatsApp."
                         )
                         AuthFeatureHighlightRow(
                             icon = Icons.Outlined.Groups,
-                            title = "Saved Customers, Products & Terms",
-                            subtitle = "Reuse your directory and clauses across every quotation."
+                            title = "Product Warranty Certificates & Saved Catalog",
+                            subtitle = "Reuse saved customers, items, and dedicated warranty clauses without retyping."
                         )
                         AuthFeatureHighlightRow(
                             icon = Icons.Outlined.CloudDone,
-                            title = "Automatic Cloud Sync & Backups",
-                            subtitle = "Keep your business workspace safe across devices with Google Sign-In."
+                            title = "Free Every Month · Private Cloud Sync",
+                            subtitle = "Start free with 10 quotations & 5 warranty certificates every month. No payment card required."
                         )
                     }
                 }

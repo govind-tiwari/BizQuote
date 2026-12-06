@@ -65,6 +65,7 @@ import com.example.ui.components.PlanEntitlementOverviewCard
 import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.theme.LocalSemanticStatusColors
+import com.example.util.ProductAnalytics
 import com.example.util.RazorpayCheckoutPayload
 import com.example.util.RazorpayEnvironmentMode
 import com.example.util.RazorpayOrderResponse
@@ -185,9 +186,9 @@ fun BillingPlanSummaryCard(
                         }
                         Text(
                             text = when {
-                                isPremiumActive -> "Unlimited quotations + Premium Company Identity active"
-                                entitlementSummary.isPremiumExpired -> "Renew Monthly Premium or buy non-expiring credits"
-                                else -> "10 free quotes/month (IST) · Optional credits & Monthly Premium"
+                                isPremiumActive -> "Unlimited quotations & warranty certificates + Premium identity active"
+                                entitlementSummary.isPremiumExpired -> "Renew Monthly Premium or buy non-expiring quotation credits"
+                                else -> "10 free quotes & 5 warranties/month (IST) · Optional credits & Monthly Premium"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -455,7 +456,7 @@ fun RazorpayPlansAndCheckoutDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
-                // Plan 1: ₹100 / 30 Days Monthly Premium (Unlimited + Premium Company Identity)
+                // Plan 1: ₹100 / 30 Days Monthly Premium (Unlimited Quotes + Warranties + Premium Identity)
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = if (isMonthlySelected) {
@@ -471,6 +472,11 @@ fun RazorpayPlansAndCheckoutDialog(
                         .fillMaxWidth()
                         .clickable(enabled = !isInProgress) {
                             selectedPlan = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM
+                            ProductAnalytics.track(
+                                name = ProductAnalytics.Event.PLAN_SELECTED,
+                                stage = ProductAnalytics.Stage.CONSIDERATION,
+                                params = mapOf("plan_type" to RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, "quantity" to "1")
+                            )
                             if (checkoutState !is RazorpayCheckoutUiState.Idle) onResetState()
                         }
                         .testTag("select_plan_monthly_100")
@@ -486,11 +492,19 @@ fun RazorpayPlansAndCheckoutDialog(
                             enabled = !isInProgress,
                             onClick = {
                                 selectedPlan = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM
+                                ProductAnalytics.track(
+                                    name = ProductAnalytics.Event.PLAN_SELECTED,
+                                    stage = ProductAnalytics.Stage.CONSIDERATION,
+                                    params = mapOf("plan_type" to RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, "quantity" to "1")
+                                )
                                 if (checkoutState !is RazorpayCheckoutUiState.Idle) onResetState()
                             }
                         )
                         Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -514,8 +528,13 @@ fun RazorpayPlansAndCheckoutDialog(
                                 }
                             }
                             Text(
-                                text = "Unlimited quotations for 30 days + Premium Company Identity badge across your app. Renewing stacks +30 days.",
+                                text = "Unlimited quotations + Unlimited warranty certificates + Premium badge across your app.",
                                 style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Same price as 10 single quotation credits (₹10 each) · One-time pass (no auto-debit) · Early renewal adds +30 days.",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -546,6 +565,11 @@ fun RazorpayPlansAndCheckoutDialog(
                         .fillMaxWidth()
                         .clickable(enabled = !isInProgress) {
                             selectedPlan = RazorpayPaymentClient.PLAN_PER_QUOTATION
+                            ProductAnalytics.track(
+                                name = ProductAnalytics.Event.PLAN_SELECTED,
+                                stage = ProductAnalytics.Stage.CONSIDERATION,
+                                params = mapOf("plan_type" to RazorpayPaymentClient.PLAN_PER_QUOTATION, "quantity" to perQuoteQuantity.toString())
+                            )
                             if (checkoutState !is RazorpayCheckoutUiState.Idle) onResetState()
                         }
                         .testTag("select_plan_per_quotation_10")
@@ -565,11 +589,19 @@ fun RazorpayPlansAndCheckoutDialog(
                                 enabled = !isInProgress,
                                 onClick = {
                                     selectedPlan = RazorpayPaymentClient.PLAN_PER_QUOTATION
+                                    ProductAnalytics.track(
+                                        name = ProductAnalytics.Event.PLAN_SELECTED,
+                                        stage = ProductAnalytics.Stage.CONSIDERATION,
+                                        params = mapOf("plan_type" to RazorpayPaymentClient.PLAN_PER_QUOTATION, "quantity" to perQuoteQuantity.toString())
+                                    )
                                     if (checkoutState !is RazorpayCheckoutUiState.Idle) onResetState()
                                 }
                             )
                             Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = "Quotation Credit Packs",
                                     style = MaterialTheme.typography.titleSmall,
@@ -577,7 +609,7 @@ fun RazorpayPlansAndCheckoutDialog(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "₹10 per quotation credit · Never expire · Used only after your 10 monthly free quotes.",
+                                    text = "₹10 per quotation credit · Never expire · Used only after your 10 monthly free quotes. For quotations only (not warranty certificates).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -608,7 +640,14 @@ fun RazorpayPlansAndCheckoutDialog(
                                     FilterChip(
                                         selected = perQuoteQuantity == count,
                                         enabled = !isInProgress,
-                                        onClick = { perQuoteQuantity = count },
+                                        onClick = {
+                                            perQuoteQuantity = count
+                                            ProductAnalytics.track(
+                                                name = ProductAnalytics.Event.PLAN_SELECTED,
+                                                stage = ProductAnalytics.Stage.CONSIDERATION,
+                                                params = mapOf("plan_type" to RazorpayPaymentClient.PLAN_PER_QUOTATION, "quantity" to count.toString())
+                                            )
+                                        },
                                         label = { Text("${count}x (₹${count * 10})") },
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
@@ -620,10 +659,55 @@ fun RazorpayPlansAndCheckoutDialog(
                     }
                 }
 
+                // Transparent Plan Comparison & Expiry Policy (Ethical Trust & Clarity)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("pricing_comparison_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "How Plans & Expiry Work",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "• Free (₹0): 10 quotations & 5 warranty certificates every calendar month (IST).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "• Quotation Credits (₹10 each): Never expire. Cover extra quotations only — separate from warranties.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "• Monthly Premium (₹100 / 30 days): Unlimited quotations + Unlimited warranties + Premium badge.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "• After expiry: No automatic charge. All existing documents stay accessible, monthly free limits resume, and unused credits remain safe.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
                 // Live Checkout Lifecycle Status Feedback
                 CheckoutStatusFeedbackPanel(
                     checkoutState = checkoutState,
-                    onRetryVerification = onRetryVerification
+                    onRetryVerification = onRetryVerification,
+                    onDoneAfterVerified = onDismiss
                 )
 
                 // Primary Action Button
@@ -689,17 +773,38 @@ fun RazorpayPlansAndCheckoutDialog(
                     )
                 }
 
-                // Server-Verified Payment History
+                // Full Server-Verified Payment History (Consistent with Settings Hub)
                 if (payments.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    val verifiedPremiumOrders = remember(payments) {
+                        payments.filter {
+                            it.status.equals("VERIFIED", ignoreCase = true) &&
+                                it.planType.equals(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, ignoreCase = true)
+                        }
+                    }
+                    val latestVerifiedPremiumId = remember(verifiedPremiumOrders) {
+                        verifiedPremiumOrders.maxByOrNull { it.membershipExpiresAtMillis }?.let {
+                            it.razorpayOrderId.ifBlank { it.id }
+                        }
+                    }
                     Text(
-                        text = "Payment History (${payments.size})",
+                        text = "Premium & Purchase History (${payments.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    payments.take(6).forEach { payment ->
-                        RazorpayPaymentHistoryRow(payment = payment)
+                    payments.forEachIndexed { idx, payment ->
+                        val paymentKey = payment.razorpayOrderId.ifBlank { payment.id }
+                        val isRenewal = payment.status.equals("VERIFIED", ignoreCase = true) &&
+                            payment.planType.equals(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, ignoreCase = true) &&
+                            verifiedPremiumOrders.size > 1 &&
+                            paymentKey == latestVerifiedPremiumId &&
+                            idx < payments.lastIndex
+                        RazorpayPaymentHistoryRow(
+                            payment = payment,
+                            isLatestActivePremium = entitlementSummary.isPremiumActive && paymentKey == latestVerifiedPremiumId,
+                            isRenewal = isRenewal
+                        )
                     }
                 }
             }
@@ -710,7 +815,8 @@ fun RazorpayPlansAndCheckoutDialog(
 @Composable
 private fun CheckoutStatusFeedbackPanel(
     checkoutState: RazorpayCheckoutUiState,
-    onRetryVerification: () -> Unit
+    onRetryVerification: () -> Unit,
+    onDoneAfterVerified: () -> Unit = {}
 ) {
     val semanticColors = LocalSemanticStatusColors.current
 
@@ -835,7 +941,7 @@ private fun CheckoutStatusFeedbackPanel(
                 contentColor = semanticColors.onSuccessContainer,
                 testTagValue = "razorpay_status_verified"
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -847,7 +953,7 @@ private fun CheckoutStatusFeedbackPanel(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Payment Verified",
+                            text = "Payment Verified · Plan Activated",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = semanticColors.onSuccessContainer
@@ -864,6 +970,20 @@ private fun CheckoutStatusFeedbackPanel(
                         fontFamily = FontFamily.Monospace,
                         color = semanticColors.onSuccessContainer
                     )
+                    OutlinedButton(
+                        onClick = onDoneAfterVerified,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, semanticColors.successBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = semanticColors.onSuccessContainer
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("razorpay_verified_continue_button")
+                    ) {
+                        Text("Continue to Workspace", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

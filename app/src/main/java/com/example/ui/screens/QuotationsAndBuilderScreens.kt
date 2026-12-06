@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.graphics.drawable.ColorDrawable
 import android.view.ViewGroup
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -77,6 +78,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
@@ -100,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -111,6 +114,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import com.example.data.CurrencyConfig
 import androidx.compose.ui.semantics.selected
@@ -161,6 +165,7 @@ import com.example.util.AppErrorHandler
 import com.example.util.FormValidators
 import com.example.util.ImageBrandingHelper
 import com.example.util.PdfAndWhatsAppHelper
+import com.example.util.ProductAnalytics
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -230,6 +235,10 @@ fun QuotationsDashboardScreen(
             exportingPdfLabel = null
             res.onSuccess { export ->
                 if (shareToWhatsApp) {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.WARRANTY_WHATSAPP_SHARED,
+                        stage = ProductAnalytics.Stage.CORE_WORKFLOW
+                    )
                     PdfAndWhatsAppHelper.sendWarrantyToWhatsApp(
                         context = context,
                         warranty = warranty,
@@ -237,6 +246,10 @@ fun QuotationsDashboardScreen(
                         exportResult = export
                     )
                 } else {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.WARRANTY_PDF_EXPORTED,
+                        stage = ProductAnalytics.Stage.CORE_WORKFLOW
+                    )
                     onShowMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
                     PdfAndWhatsAppHelper.openOrSharePdf(context, export)
                 }
@@ -266,6 +279,11 @@ fun QuotationsDashboardScreen(
             exportingPdfLabel = null
             res.onSuccess { export ->
                 if (shareToWhatsApp) {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.QUOTATION_WHATSAPP_SHARED,
+                        stage = ProductAnalytics.Stage.CORE_WORKFLOW,
+                        params = mapOf("is_invoice" to isInvoice.toString())
+                    )
                     PdfAndWhatsAppHelper.sendQuotationToWhatsApp(
                         context = context,
                         quotation = quotation,
@@ -274,6 +292,11 @@ fun QuotationsDashboardScreen(
                         isInvoice = isInvoice
                     )
                 } else {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.QUOTATION_PDF_EXPORTED,
+                        stage = ProductAnalytics.Stage.CORE_WORKFLOW,
+                        params = mapOf("is_invoice" to isInvoice.toString())
+                    )
                     onShowMessage("${if (isInvoice) "Invoice" else "Quotation"} PDF saved to ${export.savedToDownloadsPath}")
                     PdfAndWhatsAppHelper.openOrSharePdf(context, export)
                 }
@@ -1066,11 +1089,15 @@ private fun QuickStartChecklistCard(
 ) {
     val statusColors = LocalSemanticStatusColors.current
     val completedCount = listOf(profileDone, firstQuoteDone, sharedDone).count { it }
+    val allDone = completedCount == 3
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        color = if (allDone) statusColors.successContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (allDone) statusColors.successBorder else MaterialTheme.colorScheme.outline
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("quick_start_checklist_card")
@@ -1079,7 +1106,7 @@ private fun QuickStartChecklistCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1088,14 +1115,18 @@ private fun QuickStartChecklistCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Quick Start · $completedCount/3 done",
+                        text = if (allDone) "Workspace Ready · 3/3 done" else "Quick Start · $completedCount/3 done",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (allDone) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Complete these steps to send your first branded quotation",
+                        text = if (allDone) {
+                            "Your business identity and first quotation are set up."
+                        } else {
+                            "Finish these 3 quick steps so every PDF looks like your company"
+                        },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (allDone) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(
@@ -1113,26 +1144,58 @@ private fun QuickStartChecklistCard(
                 }
             }
 
+            LinearProgressIndicator(
+                progress = { completedCount / 3f },
+                color = if (allDone) statusColors.onSuccessContainer else MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .testTag("quick_start_progress_bar")
+            )
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             QuickStartStepRow(
-                label = "Set up your business name & logo",
+                label = "Add your business name & logo for branded PDFs",
                 completed = profileDone,
-                onClick = onOpenProfile,
+                onClick = {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.QUICK_START_STEP_CLICKED,
+                        stage = ProductAnalytics.Stage.ACTIVATION,
+                        params = mapOf("step" to "profile")
+                    )
+                    onOpenProfile()
+                },
                 testTagValue = "quick_start_step_profile",
                 successTint = statusColors.onSuccessContainer
             )
             QuickStartStepRow(
-                label = "Create your first quotation",
+                label = "Create your first GST-ready quotation",
                 completed = firstQuoteDone,
-                onClick = onCreateQuote,
+                onClick = {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.QUICK_START_STEP_CLICKED,
+                        stage = ProductAnalytics.Stage.ACTIVATION,
+                        params = mapOf("step" to "first_quote")
+                    )
+                    onCreateQuote()
+                },
                 testTagValue = "quick_start_step_quote",
                 successTint = statusColors.onSuccessContainer
             )
             QuickStartStepRow(
-                label = "Preview & share PDF or WhatsApp",
+                label = "Preview & share PDF or WhatsApp with a client",
                 completed = sharedDone,
-                onClick = onPreviewOrCreate,
+                onClick = {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.QUICK_START_STEP_CLICKED,
+                        stage = ProductAnalytics.Stage.ACTIVATION,
+                        params = mapOf("step" to "share")
+                    )
+                    onPreviewOrCreate()
+                },
                 testTagValue = "quick_start_step_share",
                 successTint = statusColors.onSuccessContainer
             )
@@ -3813,7 +3876,9 @@ fun QuotationDetailPreviewDialog(
     val statusColors = LocalSemanticStatusColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val surfaceIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val surfaceArgb = surfaceColor.toArgb()
+    val surfaceIsLight = surfaceColor.luminance() > 0.5f
 
     LaunchedEffect(Unit) {
         focusManager.clearFocus(force = true)
@@ -3824,20 +3889,25 @@ fun QuotationDetailPreviewDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
         val dialogView = LocalView.current
         SideEffect {
             val window = (dialogView.parent as? DialogWindowProvider)?.window
             if (window != null) {
-                WindowCompat.setDecorFitsSystemWindows(window, false)
                 window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
                 window.setDimAmount(0f)
-                window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
-                val controller = WindowCompat.getInsetsController(window, dialogView)
+                window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
+                @Suppress("DEPRECATION")
+                window.statusBarColor = surfaceArgb
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = surfaceArgb
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = surfaceIsLight
                 controller.isAppearanceLightNavigationBars = surfaceIsLight
+                ViewCompat.requestApplyInsets(window.decorView)
             }
         }
 
@@ -3988,8 +4058,7 @@ fun QuotationDetailPreviewDialog(
                                 .fillMaxWidth()
                                 .navigationBarsPadding()
                                 .imePadding()
-                                .displayCutoutPadding()
-                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (!isConverted && onConvertToInvoice != null) {
@@ -4030,7 +4099,7 @@ fun QuotationDetailPreviewDialog(
 
                             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                                 val availableWidth = maxWidth
-                                val stackVertically = availableWidth < 340.dp || fontScale >= 1.25f
+                                val stackVertically = availableWidth < 290.dp || fontScale >= 1.35f
 
                                 val pdfButton: @Composable (Modifier) -> Unit = { btnModifier ->
                                     Button(
@@ -4040,9 +4109,9 @@ fun QuotationDetailPreviewDialog(
                                             containerColor = MaterialTheme.colorScheme.primary,
                                             contentColor = MaterialTheme.colorScheme.onPrimary
                                         ),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                         modifier = btnModifier
-                                            .heightIn(min = 52.dp)
+                                            .heightIn(min = 50.dp)
                                             .testTag("modal_download_pdf_button")
                                     ) {
                                         Icon(
@@ -4050,11 +4119,11 @@ fun QuotationDetailPreviewDialog(
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(Modifier.width(8.dp))
+                                        Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = pdfLabel,
                                             style = MaterialTheme.typography.labelLarge.copy(
-                                                fontSize = 14.sp,
+                                                fontSize = 13.5.sp,
                                                 lineHeight = 18.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 letterSpacing = 0.1.sp
@@ -4075,9 +4144,9 @@ fun QuotationDetailPreviewDialog(
                                             containerColor = statusColors.whatsappContainer,
                                             contentColor = statusColors.onWhatsappContainer
                                         ),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                         modifier = btnModifier
-                                            .heightIn(min = 52.dp)
+                                            .heightIn(min = 50.dp)
                                             .testTag("modal_send_whatsapp_button")
                                     ) {
                                         Icon(
@@ -4085,11 +4154,11 @@ fun QuotationDetailPreviewDialog(
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Spacer(Modifier.width(8.dp))
+                                        Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = if (availableWidth < 380.dp && !stackVertically) "WhatsApp" else whatsappLabel,
+                                            text = if (stackVertically || availableWidth >= 375.dp) whatsappLabel else "WhatsApp",
                                             style = MaterialTheme.typography.labelLarge.copy(
-                                                fontSize = 14.sp,
+                                                fontSize = 13.5.sp,
                                                 lineHeight = 18.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 letterSpacing = 0.1.sp

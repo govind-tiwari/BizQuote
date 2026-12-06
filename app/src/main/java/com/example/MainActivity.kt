@@ -101,6 +101,7 @@ import com.example.ui.theme.UserAppearanceState
 import com.example.ui.viewmodel.BizQuoteViewModel
 import com.example.util.AppErrorHandler
 import com.example.util.PdfAndWhatsAppHelper
+import com.example.util.ProductAnalytics
 import com.example.util.RazorpayCheckoutBridge
 import com.example.util.RazorpayPaymentClient
 import com.example.util.RazorpaySdkCallback
@@ -288,7 +289,20 @@ fun BizQuoteAuthenticatedWorkspace(
         currentTab = tab
     }
 
-    fun openBillingDialog(initialPlan: String = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) {
+    fun openBillingDialog(
+        initialPlan: String = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM,
+        source: String = "app"
+    ) {
+        ProductAnalytics.track(
+            name = ProductAnalytics.Event.PRICING_MODAL_OPENED,
+            stage = ProductAnalytics.Stage.CONSIDERATION,
+            params = mapOf(
+                "source" to source,
+                "initial_plan" to initialPlan,
+                "is_premium_active" to entitlementSummary.isPremiumActive.toString(),
+                "is_premium_expired" to entitlementSummary.isPremiumExpired.toString()
+            )
+        )
         billingDialogInitialPlan = initialPlan
         showRazorpayBillingDialog = true
     }
@@ -301,6 +315,11 @@ fun BizQuoteAuthenticatedWorkspace(
             viewModel.showQuotaLimitPrompt(entitlementSummary.limitReachedMessage())
             return
         }
+        ProductAnalytics.track(
+            name = ProductAnalytics.Event.QUOTATION_BUILDER_OPENED,
+            stage = ProductAnalytics.Stage.CORE_WORKFLOW,
+            params = mapOf("is_duplicate" to (duplicate != null).toString())
+        )
         editingQuotation = null
         duplicatingQuotation = duplicate
         preselectedCustomerId = customerId
@@ -312,6 +331,10 @@ fun BizQuoteAuthenticatedWorkspace(
             viewModel.showQuotaLimitPrompt(entitlementSummary.warrantyLimitReachedMessage())
             return
         }
+        ProductAnalytics.track(
+            name = ProductAnalytics.Event.WARRANTY_BUILDER_OPENED,
+            stage = ProductAnalytics.Stage.CORE_WORKFLOW
+        )
         viewModel.clearWarrantySubmitError()
         isBuildingWarranty = true
     }
@@ -804,10 +827,18 @@ fun BizQuoteAuthenticatedWorkspace(
     if (showOnboardingTour) {
         OnboardingTourOverlay(
             onFinish = {
+                ProductAnalytics.track(
+                    name = ProductAnalytics.Event.ONBOARDING_COMPLETED,
+                    stage = ProductAnalytics.Stage.ACTIVATION
+                )
                 showOnboardingTour = false
                 onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
             },
             onSkip = {
+                ProductAnalytics.track(
+                    name = ProductAnalytics.Event.ONBOARDING_SKIPPED,
+                    stage = ProductAnalytics.Stage.ACTIVATION
+                )
                 showOnboardingTour = false
                 onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
             }
@@ -820,11 +851,11 @@ fun BizQuoteAuthenticatedWorkspace(
             entitlement = entitlementSummary,
             onUpgradePremium = {
                 viewModel.dismissQuotaLimitPrompt()
-                openBillingDialog(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM)
+                openBillingDialog(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, source = "quota_limit_dialog")
             },
             onBuyCredits = {
                 viewModel.dismissQuotaLimitPrompt()
-                openBillingDialog(RazorpayPaymentClient.PLAN_PER_QUOTATION)
+                openBillingDialog(RazorpayPaymentClient.PLAN_PER_QUOTATION, source = "quota_limit_dialog")
             },
             onDismiss = {
                 viewModel.dismissQuotaLimitPrompt()

@@ -290,9 +290,9 @@ fun DashboardPlanStatusStrip(
         entitlement.isPremiumActive -> {
             val expiry = entitlement.formattedExpiryDate()
             if (expiry.isNotBlank()) {
-                "Premium Active · Unlimited quotes · ${entitlement.premiumRemainingDays}d left (until $expiry)"
+                "Premium Active · Unlimited quotes & warranties · ${entitlement.premiumRemainingDays}d left (until $expiry)"
             } else {
-                "Premium Active · Unlimited quotations · ${entitlement.premiumRemainingDays}d left"
+                "Premium Active · Unlimited quotes & warranties · ${entitlement.premiumRemainingDays}d left"
             }
         }
         isExhausted -> "Monthly limit reached (${entitlement.monthlyFreeUsed}/${entitlement.monthlyFreeAllowance}) · Unlock more quotes"
@@ -468,7 +468,7 @@ fun PlanEntitlementOverviewCard(
                             }
                             entitlement.purchasedCreditsRemaining > 0 ->
                                 "Free Plan + ${entitlement.purchasedCreditsRemaining} Purchased Credit(s)"
-                            else -> "Free Plan · 10 free quotations / month"
+                            else -> "Free Plan · 10 quotes & 5 warranties / month"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (entitlement.isPremiumActive) {

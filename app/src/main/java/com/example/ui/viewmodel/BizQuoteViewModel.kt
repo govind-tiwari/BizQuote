@@ -21,6 +21,7 @@ import com.example.data.WarrantyTerm
 import com.example.ui.screens.RazorpayCheckoutUiState
 import com.example.util.AppErrorHandler
 import com.example.util.DataBackupHelper
+import com.example.util.ProductAnalytics
 import com.example.util.RazorpayApiException
 import com.example.util.RazorpayCheckoutPayload
 import com.example.util.RazorpayOrderResponse
@@ -93,6 +94,12 @@ class BizQuoteViewModel(
     }
 
     fun showQuotaLimitPrompt(message: String = QuotaPolicyHelper.QUOTA_EXCEEDED_MESSAGE) {
+        val docType = if (message.contains("warranty", ignoreCase = true)) "warranty" else "quotation"
+        ProductAnalytics.track(
+            name = ProductAnalytics.Event.QUOTA_LIMIT_PROMPT_SHOWN,
+            stage = ProductAnalytics.Stage.DISCOVERY,
+            params = mapOf("document_type" to docType)
+        )
         _quotaLimitPrompt.value = message
     }
 
@@ -676,12 +683,21 @@ class BizQuoteViewModel(
                 } else {
                     "Warranty Certificate ${response.warranty.certificateNumber} issued!"
                 }
+                ProductAnalytics.track(
+                    name = ProductAnalytics.Event.WARRANTY_CREATED,
+                    stage = ProductAnalytics.Stage.CORE_WORKFLOW,
+                    params = mapOf(
+                        "duration_years" to response.warranty.durationYears.toString(),
+                        "already_existed" to response.alreadyExisted.toString(),
+                        "is_premium" to response.entitlement.isPremiumActive.toString()
+                    )
+                )
                 onCreated(response.warranty)
             }.onFailure { err ->
                 val apiErr = err as? RazorpayApiException
                 if (apiErr != null && apiErr.errorCode.equals("WARRANTY_QUOTA_EXCEEDED", ignoreCase = true)) {
                     apiErr.entitlement?.let { _serverEntitlementState.value = it }
-                    _quotaLimitPrompt.value = apiErr.message
+                    showQuotaLimitPrompt(apiErr.message)
                 } else {
                     val msg = apiErr?.message ?: AppErrorHandler.mapException(err, "issue warranty certificate").userSummary
                     _warrantySubmitError.value = msg
@@ -757,12 +773,21 @@ class BizQuoteViewModel(
                         else ->
                             "Quotation ${response.quotation.quoteNumber} created!"
                     }
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.QUOTATION_CREATED,
+                        stage = ProductAnalytics.Stage.CORE_WORKFLOW,
+                        params = mapOf(
+                            "entitlement_used" to response.entitlementTypeUsed.ifBlank { "UNKNOWN" },
+                            "status" to response.quotation.status,
+                            "items_count" to response.quotation.items.size.toString()
+                        )
+                    )
                     onSaved(response.quotation)
                 }.onFailure { err ->
                     val apiErr = err as? RazorpayApiException
                     if (apiErr != null && apiErr.errorCode.equals("QUOTA_EXCEEDED", ignoreCase = true)) {
                         apiErr.entitlement?.let { _serverEntitlementState.value = it }
-                        _quotaLimitPrompt.value = apiErr.message
+                        showQuotaLimitPrompt(apiErr.message)
                         onError(apiErr.message)
                     } else {
                         val msg = apiErr?.message ?: AppErrorHandler.mapException(err, "create quotation").userSummary
@@ -794,6 +819,11 @@ class BizQuoteViewModel(
             )
             _isBusy.value = false
             result.onSuccess { updatedQuote ->
+                ProductAnalytics.track(
+                    name = ProductAnalytics.Event.INVOICE_CONVERTED,
+                    stage = ProductAnalytics.Stage.CORE_WORKFLOW,
+                    params = mapOf("terms_count" to invoiceTerms.size.toString())
+                )
                 _statusMessage.value = "Quotation ${quotation.quoteNumber} converted to Invoice ${updatedQuote.invoiceNumber}!"
                 onConverted(updatedQuote)
             }.onFailure { err ->
@@ -829,12 +859,32 @@ class BizQuoteViewModel(
         val safeQuantity = if (normalizedPlan == RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) 1 else quantity.coerceIn(1, 20)
         val planTitle = RazorpayPaymentClient.defaultPlanTitle(normalizedPlan, safeQuantity)
 
+        val expectedAmountInr = if (normalizedPlan == RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) {
+            RazorpayPaymentClient.MONTHLY_PRICE_INR
+        } else {
+            RazorpayPaymentClient.PER_QUOTATION_PRICE_INR * safeQuantity
+        }
+        ProductAnalytics.track(
+            name = ProductAnalytics.Event.CHECKOUT_INITIATED,
+            stage = ProductAnalytics.Stage.CHECKOUT,
+            params = mapOf(
+                "plan_type" to normalizedPlan,
+                "quantity" to safeQuantity.toString(),
+                "amount_inr" to expectedAmountInr.toString()
+            )
+        )
+
         pendingVerificationPayload = null
         _checkoutUiState.value = RazorpayCheckoutUiState.CreatingOrder(planTitle)
 
         viewModelScope.launch {
             val idToken = runCatching { idTokenProvider() }.getOrDefault("")
             if (idToken.isBlank()) {
+                ProductAnalytics.track(
+                    name = ProductAnalytics.Event.PAYMENT_FAILED,
+                    stage = ProductAnalytics.Stage.CHECKOUT,
+                    params = mapOf("plan_type" to normalizedPlan, "stage" to "missing_token")
+                )
                 _checkoutUiState.value = RazorpayCheckoutUiState.Error(
                     message = "Your sign-in session expired. Please sign in again before starting payment."
                 )
@@ -850,6 +900,11 @@ class BizQuoteViewModel(
                 _checkoutUiState.value = RazorpayCheckoutUiState.ReadyToLaunch(order)
             }.onFailure { err ->
                 Log.w(TAG, "Razorpay order creation failed: ${err.message}")
+                ProductAnalytics.track(
+                    name = ProductAnalytics.Event.PAYMENT_FAILED,
+                    stage = ProductAnalytics.Stage.CHECKOUT,
+                    params = mapOf("plan_type" to normalizedPlan, "stage" to "order_creation")
+                )
                 _checkoutUiState.value = RazorpayCheckoutUiState.Error(
                     message = err.message ?: "Unable to create Razorpay order. Please try again."
                 )
@@ -878,6 +933,11 @@ class BizQuoteViewModel(
     fun onRazorpaySdkError(code: Int, rawResponse: String?) {
         val (wasCancelled, message) = RazorpayPaymentClient.mapRazorpaySdkError(code, rawResponse)
         pendingVerificationPayload = null
+        ProductAnalytics.track(
+            name = if (wasCancelled) ProductAnalytics.Event.PAYMENT_CANCELLED else ProductAnalytics.Event.PAYMENT_FAILED,
+            stage = ProductAnalytics.Stage.CHECKOUT,
+            params = mapOf("sdk_code" to code.toString())
+        )
         _checkoutUiState.value = if (wasCancelled) {
             RazorpayCheckoutUiState.Cancelled(message)
         } else {
@@ -940,6 +1000,14 @@ class BizQuoteViewModel(
                 when {
                     res.verified -> {
                         pendingVerificationPayload = null
+                        ProductAnalytics.track(
+                            name = ProductAnalytics.Event.PAYMENT_VERIFIED,
+                            stage = ProductAnalytics.Stage.CONVERSION,
+                            params = mapOf(
+                                "plan_type" to res.planType.ifBlank { "UNKNOWN" },
+                                "credits_added" to res.creditsAdded.toString()
+                            )
+                        )
                         _checkoutUiState.value = RazorpayCheckoutUiState.Verified(
                             orderId = res.orderId,
                             paymentId = res.paymentId,
@@ -958,6 +1026,11 @@ class BizQuoteViewModel(
                         _statusMessage.value = res.message
                     }
                     else -> {
+                        ProductAnalytics.track(
+                            name = ProductAnalytics.Event.PAYMENT_FAILED,
+                            stage = ProductAnalytics.Stage.CHECKOUT,
+                            params = mapOf("stage" to "verification_rejected")
+                        )
                         _checkoutUiState.value = RazorpayCheckoutUiState.Error(
                             message = res.message.ifBlank { "Payment verification failed on server." },
                             retryPayload = payload
@@ -966,6 +1039,11 @@ class BizQuoteViewModel(
                 }
             }.onFailure { err ->
                 Log.w(TAG, "Razorpay server verification failed: ${err.message}")
+                ProductAnalytics.track(
+                    name = ProductAnalytics.Event.PAYMENT_FAILED,
+                    stage = ProductAnalytics.Stage.CHECKOUT,
+                    params = mapOf("stage" to "verification_network_error")
+                )
                 _checkoutUiState.value = RazorpayCheckoutUiState.Error(
                     message = err.message ?: "Could not verify payment with server. Tap Retry Server Verification.",
                     retryPayload = payload
