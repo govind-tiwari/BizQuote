@@ -62,6 +62,7 @@ import com.example.data.EntitlementSummary
 import com.example.data.QuotaPolicyHelper
 import com.example.data.RazorpayPayment
 import com.example.ui.components.PlanEntitlementOverviewCard
+import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.util.RazorpayCheckoutPayload
@@ -178,6 +179,8 @@ fun BillingPlanSummaryCard(
                             )
                             if (isPremiumActive) {
                                 PremiumIdentityBadge(compact = true, testTagValue = "settings_summary_premium_badge")
+                            } else if (entitlementSummary.isPremiumExpired) {
+                                PremiumExpiredBadge(compact = true, testTagValue = "settings_summary_expired_badge")
                             }
                         }
                         Text(
@@ -249,16 +252,67 @@ fun BillingPlanSummaryCard(
                 )
             }
 
-            if (payments.isNotEmpty()) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Text(
-                    text = "Recent Razorpay Transactions (${payments.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                payments.take(5).forEach { payment ->
-                    RazorpayPaymentHistoryRow(payment = payment)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("premium_purchase_history_section")
+            ) {
+                val verifiedPremiumOrders = remember(payments) {
+                    payments.filter {
+                        it.status.equals("VERIFIED", ignoreCase = true) &&
+                            it.planType.equals(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, ignoreCase = true)
+                    }
+                }
+                val latestVerifiedPremiumId = remember(verifiedPremiumOrders) {
+                    verifiedPremiumOrders.maxByOrNull { it.membershipExpiresAtMillis }?.let {
+                        it.razorpayOrderId.ifBlank { it.id }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Premium & Purchase History (${payments.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (verifiedPremiumOrders.size > 1) {
+                        Text(
+                            text = "${verifiedPremiumOrders.size} renewals",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+
+                if (payments.isEmpty()) {
+                    Text(
+                        text = "No verified purchases yet. All verified Premium plans and credit packs will be preserved here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("purchase_history_empty_state")
+                    )
+                } else {
+                    payments.forEachIndexed { idx, payment ->
+                        val paymentKey = payment.razorpayOrderId.ifBlank { payment.id }
+                        val isRenewal = payment.status.equals("VERIFIED", ignoreCase = true) &&
+                            payment.planType.equals(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, ignoreCase = true) &&
+                            verifiedPremiumOrders.size > 1 &&
+                            paymentKey == latestVerifiedPremiumId &&
+                            idx < payments.lastIndex
+                        RazorpayPaymentHistoryRow(
+                            payment = payment,
+                            isLatestActivePremium = entitlementSummary.isPremiumActive && paymentKey == latestVerifiedPremiumId,
+                            isRenewal = isRenewal
+                        )
+                    }
                 }
             }
         }
@@ -898,13 +952,38 @@ private fun StatusFeedbackSurface(
 }
 
 @Composable
-private fun RazorpayPaymentHistoryRow(payment: RazorpayPayment) {
+private fun RazorpayPaymentHistoryRow(
+    payment: RazorpayPayment,
+    isLatestActivePremium: Boolean = false,
+    isRenewal: Boolean = false
+) {
     val semanticColors = LocalSemanticStatusColors.current
-    val dateLabel = remember(payment.createdAt) {
-        payment.createdAt?.toDate()?.let {
-            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(it)
-        } ?: "Recent"
+    val nowMillis = remember { System.currentTimeMillis() }
+    val dateLabel = remember(payment.verifiedAtMillis, payment.createdAt) {
+        val millis = when {
+            payment.verifiedAtMillis > 0L -> payment.verifiedAtMillis
+            payment.createdAt != null -> payment.createdAt.toDate().time
+            else -> 0L
+        }
+        if (millis > 0L) {
+            SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(millis))
+        } else {
+            "Recent"
+        }
     }
+    val dateOnlyFormatter = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
+    val startDateLabel = remember(payment.membershipStartsAtMillis) {
+        if (payment.membershipStartsAtMillis > 0L) dateOnlyFormatter.format(Date(payment.membershipStartsAtMillis)) else ""
+    }
+    val expiryDateLabel = remember(payment.membershipExpiresAtMillis) {
+        if (payment.membershipExpiresAtMillis > 0L) dateOnlyFormatter.format(Date(payment.membershipExpiresAtMillis)) else ""
+    }
+
+    val isPremiumPlan = payment.planType.equals(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, ignoreCase = true)
+    val isVerified = payment.status.equals("VERIFIED", ignoreCase = true)
+    val isMembershipActive = isPremiumPlan && isVerified && payment.membershipExpiresAtMillis > nowMillis
+    val isMembershipExpired = isPremiumPlan && isVerified && payment.membershipExpiresAtMillis in 1..nowMillis
+
     val (badgeBg, badgeFg, badgeText) = when (payment.status.uppercase(Locale.US)) {
         "VERIFIED" -> Triple(semanticColors.successContainer, semanticColors.onSuccessContainer, "Verified")
         "PENDING" -> Triple(semanticColors.infoContainer, semanticColors.onInfoContainer, "Pending")
@@ -912,57 +991,138 @@ private fun RazorpayPaymentHistoryRow(payment: RazorpayPayment) {
         else -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, "Created")
     }
 
+    val planTypeLabel = when {
+        isPremiumPlan -> "Premium Membership"
+        payment.planType.equals(RazorpayPaymentClient.PLAN_PER_QUOTATION, ignoreCase = true) -> "Quotation Credits"
+        else -> payment.planType.replace("_", " ")
+    }
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isLatestActivePremium) semanticColors.successBorder else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("payment_history_item_${payment.razorpayOrderId.ifBlank { payment.id }}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = payment.planTitle.ifBlank {
-                        if (payment.planType == RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM) "Monthly Premium (30 Days)"
-                        else "${payment.creditsAdded} Quotation Credit(s)"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "${payment.razorpayOrderId.ifBlank { payment.id }} · $dateLabel",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "₹${payment.amountInr.toInt()}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Surface(
-                    color = badgeBg,
-                    shape = RoundedCornerShape(6.dp)
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = payment.planTitle.ifBlank {
+                            if (isPremiumPlan) "Monthly Premium (30 Days)"
+                            else "${payment.creditsAdded} Quotation Credit(s)"
+                        },
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = badgeFg,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "$planTypeLabel · Purchased $dateLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                Spacer(Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "₹${payment.amountInr.toInt()}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        color = badgeBg,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeFg,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Membership period & Active/Expired/Renewed pill for verified Premium purchases
+            if (isPremiumPlan && isVerified && (startDateLabel.isNotBlank() || expiryDateLabel.isNotBlank())) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = buildString {
+                            if (startDateLabel.isNotBlank()) append("Start: $startDateLabel")
+                            if (startDateLabel.isNotBlank() && expiryDateLabel.isNotBlank()) append("  ·  ")
+                            if (expiryDateLabel.isNotBlank()) append("Expires: $expiryDateLabel")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = when {
+                            isMembershipActive -> semanticColors.successContainer
+                            isMembershipExpired -> MaterialTheme.colorScheme.surfaceVariant
+                            else -> semanticColors.infoContainer
+                        }
+                    ) {
+                        Text(
+                            text = when {
+                                isMembershipActive && isRenewal -> "Active · Renewed"
+                                isMembershipActive -> "Active"
+                                isMembershipExpired -> "Expired"
+                                else -> "Recorded"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                isMembershipActive -> semanticColors.onSuccessContainer
+                                isMembershipExpired -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> semanticColors.onInfoContainer
+                            },
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            } else if (!isPremiumPlan && isVerified && payment.creditsAdded > 0) {
+                Text(
+                    text = "+${payment.creditsAdded} quotation credit(s) granted · Never expire",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = semanticColors.onSuccessContainer
+                )
+            }
+
+            // Razorpay audit references
+            val refText = buildString {
+                if (payment.razorpayPaymentId.isNotBlank()) append("Payment: ${payment.razorpayPaymentId}")
+                if (payment.razorpayOrderId.isNotBlank()) {
+                    if (isNotEmpty()) append(" · ")
+                    append("Order: ${payment.razorpayOrderId}")
+                }
+            }
+            if (refText.isNotBlank()) {
+                Text(
+                    text = refText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

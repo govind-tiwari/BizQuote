@@ -352,6 +352,266 @@ class BizQuoteRepository(
         )
     }
 
+    // 6c. Observe Separate Warranty Terms & Conditions (/users/{uid}/warranty_terms)
+    fun observeWarrantyTerms(userId: String): Flow<List<WarrantyTerm>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/warranty_terms"
+        emitAll(
+            db.collection("users").document(uid).collection("warranty_terms")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        WarrantyTerm(
+                            id = doc.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            title = (data["title"] as? String).orEmpty(),
+                            content = (data["content"] as? String).orEmpty(),
+                            defaultSelected = (data["defaultSelected"] as? Boolean) ?: true,
+                            isActive = (data["isActive"] as? Boolean) ?: true,
+                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        )
+                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveWarrantyTerm(userId: String, term: WarrantyTerm): Result<Unit> {
+        var docPath = "users/$userId/warranty_terms"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val errors = FormValidators.validateTermForm(
+                title = term.title,
+                content = term.content
+            )
+            if (errors.isNotEmpty()) {
+                return Result.failure(IllegalArgumentException(errors.values.first()))
+            }
+            val cleanTitle = term.title.trim().take(120)
+            val cleanContent = term.content.trim().take(1000)
+
+            val colRef = db.collection("users").document(uid).collection("warranty_terms")
+            val mutableMap = mapOf<String, Any>(
+                "title" to cleanTitle,
+                "content" to cleanContent,
+                "defaultSelected" to term.defaultSelected,
+                "isActive" to term.isActive,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (term.id.isBlank()) {
+                val docRef = colRef.document()
+                docPath = docRef.path
+                val createMap = mutableMap + mapOf(
+                    "userId" to uid,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(createMap).await()
+            } else {
+                val docRef = colRef.document(term.id)
+                docPath = docRef.path
+                docRef.update(mutableMap).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (term.id.isBlank()) OperationType.CREATE else OperationType.UPDATE,
+                docPath
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteWarrantyTerm(userId: String, termId: String): Result<Unit> {
+        var docPath = "users/$userId/warranty_terms/$termId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(termId.isNotBlank()) { "Warranty term ID is required." }
+            val docRef = db.collection("users").document(uid).collection("warranty_terms").document(termId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun seedDefaultWarrantyTerms(userId: String): Result<Unit> {
+        return try {
+            val uid = requireVerifiedUid(userId)
+            saveWarrantyTerm(
+                uid,
+                WarrantyTerm(
+                    title = "Manufacturing Defect Coverage",
+                    content = "Covers defects in materials and workmanship under normal intended use during the stated warranty period.",
+                    defaultSelected = true,
+                    isActive = true
+                )
+            )
+            saveWarrantyTerm(
+                uid,
+                WarrantyTerm(
+                    title = "Exclusions",
+                    content = "Does not cover physical impact damage, water/fire exposure, unauthorized repair, or normal wear and tear.",
+                    defaultSelected = true,
+                    isActive = true
+                )
+            )
+            saveWarrantyTerm(
+                uid,
+                WarrantyTerm(
+                    title = "Warranty Claim Process",
+                    content = "Present this warranty certificate along with proof of purchase to request inspection, repair, or replacement.",
+                    defaultSelected = true,
+                    isActive = true
+                )
+            )
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // 6d. Observe Issued Warranty Certificates (/users/{uid}/warranties)
+    fun observeWarranties(userId: String): Flow<List<WarrantyCertificate>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/warranties"
+        emitAll(
+            db.collection("users").document(uid).collection("warranties")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.documents.mapNotNull { doc ->
+                        val data = doc.data ?: return@mapNotNull null
+                        val termsList = (data["selectedWarrantyTerms"] as? List<*>)
+                            ?.mapNotNull { it as? String }
+                            ?: emptyList()
+                        WarrantyCertificate(
+                            id = doc.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            certificateNumber = (data["certificateNumber"] as? String).orEmpty(),
+                            customerId = (data["customerId"] as? String).orEmpty(),
+                            customerName = (data["customerName"] as? String).orEmpty(),
+                            customerCompanyName = (data["customerCompanyName"] as? String).orEmpty(),
+                            customerPhone = (data["customerPhone"] as? String).orEmpty(),
+                            customerEmail = (data["customerEmail"] as? String).orEmpty(),
+                            customerAddress = (data["customerAddress"] as? String).orEmpty(),
+                            productId = (data["productId"] as? String).orEmpty(),
+                            productName = (data["productName"] as? String).orEmpty(),
+                            productDescription = (data["productDescription"] as? String).orEmpty(),
+                            productSku = (data["productSku"] as? String).orEmpty(),
+                            productUnit = (data["productUnit"] as? String).orEmpty().ifBlank { "pcs" },
+                            durationYears = (data["durationYears"] as? Number)?.toInt() ?: 1,
+                            issueDate = (data["issueDate"] as? String).orEmpty(),
+                            startDate = (data["startDate"] as? String).orEmpty(),
+                            expiryDate = (data["expiryDate"] as? String).orEmpty(),
+                            selectedWarrantyTerms = termsList,
+                            notes = (data["notes"] as? String).orEmpty(),
+                            status = (data["status"] as? String).orEmpty().ifBlank { "ACTIVE" },
+                            entitlementType = (data["entitlementType"] as? String).orEmpty(),
+                            entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
+                            idempotencyKey = (data["idempotencyKey"] as? String).orEmpty(),
+                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        )
+                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun deleteWarranty(userId: String, warrantyId: String): Result<Unit> {
+        var docPath = "users/$userId/warranties/$warrantyId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(warrantyId.isNotBlank()) { "Warranty certificate ID is required." }
+            val docRef = db.collection("users").document(uid).collection("warranties").document(warrantyId)
+            docPath = docRef.path
+            docRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // 6e. Observe Current IST Month Warranty Usage Counter (/users/{uid}/warranty_monthly_usage/{YYYY-MM})
+    fun observeWarrantyMonthlyUsage(userId: String, periodId: String): Flow<WarrantyMonthlyUsageRecord?> = flow {
+        val uid = requireVerifiedUid(userId)
+        val cleanPeriodId = periodId.trim().ifBlank { QuotaPolicyHelper.currentIstPeriodId() }
+        val path = "users/$uid/warranty_monthly_usage/$cleanPeriodId"
+        emitAll(
+            db.collection("users").document(uid)
+                .collection("warranty_monthly_usage").document(cleanPeriodId)
+                .snapshots()
+                .map { snapshot ->
+                    if (!snapshot.exists()) null
+                    else {
+                        val data = snapshot.data ?: return@map null
+                        WarrantyMonthlyUsageRecord(
+                            id = snapshot.id,
+                            userId = (data["userId"] as? String).orEmpty(),
+                            periodId = (data["periodId"] as? String).orEmpty().ifBlank { cleanPeriodId },
+                            timezone = (data["timezone"] as? String).orEmpty().ifBlank { QuotaPolicyHelper.IST_TIMEZONE },
+                            periodStartMillis = (data["periodStartMillis"] as? Number)?.toLong() ?: 0L,
+                            periodEndMillis = (data["periodEndMillis"] as? Number)?.toLong() ?: 0L,
+                            freeAllowance = (data["freeAllowance"] as? Number)?.toInt()
+                                ?: QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT,
+                            freeUsed = (data["freeUsed"] as? Number)?.toInt() ?: 0,
+                            freeRemaining = (data["freeRemaining"] as? Number)?.toInt()
+                                ?: QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT,
+                            totalCreatedInPeriod = (data["totalCreatedInPeriod"] as? Number)?.toInt() ?: 0,
+                            premiumCreatedInPeriod = (data["premiumCreatedInPeriod"] as? Number)?.toInt() ?: 0,
+                            createdAt = snapshot.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+                            updatedAt = snapshot.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        )
+                    }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     // Save or Update Business Profile (subscription entitlements are strictly server-managed)
     suspend fun saveBusinessProfile(
         userId: String,

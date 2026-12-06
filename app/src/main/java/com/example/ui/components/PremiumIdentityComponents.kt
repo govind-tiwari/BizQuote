@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -45,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -107,13 +111,59 @@ fun PremiumIdentityBadge(
 }
 
 /**
+ * Honest indicator shown when a user previously purchased a Premium plan that has since expired.
+ * Ensures expired memberships are never falsely displayed as active.
+ */
+@Composable
+fun PremiumExpiredBadge(
+    label: String = "EXPIRED",
+    compact: Boolean = false,
+    testTagValue: String = "premium_expired_badge",
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier.testTag(testTagValue)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 2.dp else 4.dp
+            )
+        ) {
+            Icon(
+                imageVector = Icons.Default.Schedule,
+                contentDescription = "Expired premium membership",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(if (compact) 11.dp else 13.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = if (compact) 9.5.sp else 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.5.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/**
  * Company avatar emblem with elevated gold halo & corner crown emblem when Premium is active.
- * Always keeps the user's real company initials/icon — never hardcodes any company name.
+ * Preserves the user's uploaded company logo or real initials — never overwrites company identity.
  */
 @Composable
 fun CompanyIdentityAvatar(
     initials: String,
     isPremiumActive: Boolean,
+    logoBitmap: ImageBitmap? = null,
     size: Dp = 48.dp,
     testTagValue: String = "dashboard_business_profile_button",
     onClick: () -> Unit
@@ -146,19 +196,32 @@ fun CompanyIdentityAvatar(
                 .testTag(testTagValue)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (initials.isNotBlank()) {
-                    Text(
-                        text = initials,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = if (isPremiumActive) PremiumGoldDeepInk else MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Business,
-                        contentDescription = "Open business profile settings",
-                        tint = if (isPremiumActive) PremiumGoldDeepInk else MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
+                when {
+                    logoBitmap != null -> {
+                        Image(
+                            bitmap = logoBitmap,
+                            contentDescription = "Business profile logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                        )
+                    }
+                    initials.isNotBlank() -> {
+                        Text(
+                            text = initials,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (isPremiumActive) PremiumGoldDeepInk else MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Default.Business,
+                            contentDescription = "Open business profile settings",
+                            tint = if (isPremiumActive) PremiumGoldDeepInk else MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
         }
@@ -379,9 +442,15 @@ fun PlanEntitlementOverviewCard(
                         )
                         if (entitlement.isPremiumActive) {
                             PremiumIdentityBadge(
-                                label = "PREMIUM",
+                                label = "PREMIUM MEMBER",
                                 compact = true,
                                 testTagValue = "billing_premium_badge"
+                            )
+                        } else if (entitlement.isPremiumExpired) {
+                            PremiumExpiredBadge(
+                                label = "PREMIUM EXPIRED",
+                                compact = true,
+                                testTagValue = "billing_expired_badge"
                             )
                         }
                     }
@@ -502,6 +571,23 @@ fun PlanEntitlementOverviewCard(
                 )
             }
 
+            // Separate Monthly Warranty Certificate Allowance Card
+            MetricMiniCard(
+                title = "Warranty Certificates (${entitlement.periodId} IST)",
+                primaryValue = if (entitlement.isPremiumActive) {
+                    "Unlimited"
+                } else {
+                    "${entitlement.warrantyFreeRemaining} / ${entitlement.warrantyFreeAllowance} free left"
+                },
+                detail = if (entitlement.isPremiumActive) {
+                    "Included with Monthly Premium · ${entitlement.warrantyTotalCreatedInPeriod} issued this month"
+                } else {
+                    "${entitlement.warrantyFreeUsed} used this month · Resets ${entitlement.formattedResetDate()} IST · Separate from quotation credits"
+                },
+                testTagValue = "plan_warranty_allowance_card",
+                modifier = Modifier.fillMaxWidth()
+            )
+
             // Clear policy note explaining Dashboard count vs Plan Usage separation
             Row(
                 verticalAlignment = Alignment.Top,
@@ -516,7 +602,7 @@ fun PlanEntitlementOverviewCard(
                         .padding(top = 1.dp)
                 )
                 Text(
-                    text = "Deleting quotations removes them from your dashboard list but does not restore monthly usage or consumed credits. Editing existing quotes or converting to invoice never uses a credit.",
+                    text = "Deleting quotations or warranty certificates removes them from your list but never restores monthly usage or consumed credits. Quotation credits apply to quotations only.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -577,6 +663,7 @@ fun QuotaLimitReachedDialog(
     onBuyCredits: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isWarrantyLimit = message.contains("warranty", ignoreCase = true)
     AlertDialog(
         onDismissRequest = onDismiss,
         modifier = Modifier.testTag("quota_limit_reached_dialog"),
@@ -598,7 +685,11 @@ fun QuotaLimitReachedDialog(
         },
         title = {
             Text(
-                text = "Monthly Quotation Limit Reached",
+                text = if (isWarrantyLimit) {
+                    "Monthly Warranty Limit Reached"
+                } else {
+                    "Monthly Quotation Limit Reached"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -619,16 +710,29 @@ fun QuotaLimitReachedDialog(
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = "Monthly Free Used: ${entitlement.monthlyFreeUsed} / ${entitlement.monthlyFreeAllowance} (resets ${entitlement.formattedResetDate()} IST)",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Purchased Credits Remaining: ${entitlement.purchasedCreditsRemaining}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
+                        if (isWarrantyLimit) {
+                            Text(
+                                text = "Monthly Free Warranties Used: ${entitlement.warrantyFreeUsed} / ${entitlement.warrantyFreeAllowance} (resets ${entitlement.formattedResetDate()} IST)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Quotation credits are separate and do not unlock warranty certificates.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            Text(
+                                text = "Monthly Free Used: ${entitlement.monthlyFreeUsed} / ${entitlement.monthlyFreeAllowance} (resets ${entitlement.formattedResetDate()} IST)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Purchased Credits Remaining: ${entitlement.purchasedCreditsRemaining}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -645,19 +749,21 @@ fun QuotaLimitReachedDialog(
                         Spacer(Modifier.width(8.dp))
                         Text("Upgrade to Monthly Premium (₹100)", fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(
-                        onClick = onBuyCredits,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("quota_dialog_buy_credits_button")
-                    ) {
-                        Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Buy Quotation Credits (from ₹10)", fontWeight = FontWeight.SemiBold)
+                    if (!isWarrantyLimit) {
+                        OutlinedButton(
+                            onClick = onBuyCredits,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("quota_dialog_buy_credits_button")
+                        ) {
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Buy Quotation Credits (from ₹10)", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

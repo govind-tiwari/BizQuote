@@ -4,6 +4,7 @@ const { FieldValue } = require("firebase-admin/firestore");
 const { PLAN_MONTHLY_PREMIUM, PLAN_PER_QUOTATION } = require("./paymentService");
 const {
   FREE_MONTHLY_QUOTA,
+  FREE_MONTHLY_WARRANTY_QUOTA,
   ENTITLEMENT_TYPE_PREMIUM,
   ENTITLEMENT_TYPE_FREE,
   ENTITLEMENT_TYPE_CREDIT,
@@ -231,10 +232,16 @@ function createFirestorePaymentStore(db) {
     async getEntitlementState(uid, periodId) {
       const userRef = db.collection("users").doc(uid);
       const usageRef = userRef.collection("monthly_usage").doc(periodId);
-      const [userSnap, usageSnap] = await Promise.all([userRef.get(), usageRef.get()]);
+      const warrantyUsageRef = userRef.collection("warranty_monthly_usage").doc(periodId);
+      const [userSnap, usageSnap, warrantyUsageSnap] = await Promise.all([
+        userRef.get(),
+        usageRef.get(),
+        warrantyUsageRef.get(),
+      ]);
       return {
         userData: userSnap.exists ? userSnap.data() : {},
         monthlyUsage: usageSnap.exists ? usageSnap.data() : null,
+        warrantyMonthlyUsage: warrantyUsageSnap.exists ? warrantyUsageSnap.data() : null,
       };
     },
 
@@ -247,14 +254,20 @@ function createFirestorePaymentStore(db) {
     }) {
       const userRef = db.collection("users").doc(uid);
       const usageRef = userRef.collection("monthly_usage").doc(period.periodId);
+      const warrantyUsageRef = userRef.collection("warranty_monthly_usage").doc(period.periodId);
       const quotationsCol = userRef.collection("quotations");
       const creditGrantsCol = userRef.collection("credit_grants");
       const usageHistoryCol = userRef.collection("usage_history");
 
       return db.runTransaction(async (tx) => {
-        const [userSnap, usageSnap] = await Promise.all([tx.get(userRef), tx.get(usageRef)]);
+        const [userSnap, usageSnap, warrantyUsageSnap] = await Promise.all([
+          tx.get(userRef),
+          tx.get(usageRef),
+          tx.get(warrantyUsageRef),
+        ]);
         const userData = userSnap.exists ? userSnap.data() : {};
         const usageData = usageSnap.exists ? usageSnap.data() : {};
+        const warrantyUsageData = warrantyUsageSnap.exists ? warrantyUsageSnap.data() : null;
 
         const subscriptionPlan = String(userData.subscriptionPlan || "FREE").toUpperCase();
         const subscriptionExpiresAtMillis = Number(userData.subscriptionExpiresAtMillis || 0);
@@ -296,6 +309,7 @@ function createFirestorePaymentStore(db) {
           return {
             allowed: false,
             userData,
+            warrantyMonthlyUsage: warrantyUsageData,
             monthlyUsage: usageSnap.exists
               ? usageData
               : {
@@ -447,6 +461,7 @@ function createFirestorePaymentStore(db) {
             createdAtMillis: nowMillis,
           },
           userData: updatedUserData,
+          warrantyMonthlyUsage: warrantyUsageData,
           monthlyUsage: {
             ...nextMonthlyUsage,
             freeUsed: nextFreeUsed,
@@ -454,6 +469,187 @@ function createFirestorePaymentStore(db) {
             totalCreatedInPeriod: nextTotalInPeriod,
             premiumCreatedInPeriod: nextPremiumInPeriod,
             creditCreatedInPeriod: nextCreditInPeriod,
+          },
+        };
+      });
+    },
+
+    async consumeEntitlementAndCreateWarranty({
+      uid,
+      warrantyData,
+      period,
+      nowMillis,
+      freeWarrantyLimit = FREE_MONTHLY_WARRANTY_QUOTA,
+      idempotencyKey = "",
+    }) {
+      const userRef = db.collection("users").doc(uid);
+      const quoteUsageRef = userRef.collection("monthly_usage").doc(period.periodId);
+      const warrantyUsageRef = userRef.collection("warranty_monthly_usage").doc(period.periodId);
+      const warrantiesCol = userRef.collection("warranties");
+      const warrantyHistoryCol = userRef.collection("warranty_usage_history");
+      const cleanKey = String(idempotencyKey || "")
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, "")
+        .slice(0, 80);
+      const idempotencyRef = cleanKey ? warrantyHistoryCol.doc(cleanKey) : null;
+
+      return db.runTransaction(async (tx) => {
+        const reads = [tx.get(userRef), tx.get(quoteUsageRef), tx.get(warrantyUsageRef)];
+        if (idempotencyRef) {
+          reads.push(tx.get(idempotencyRef));
+        }
+        const [userSnap, quoteUsageSnap, warrantyUsageSnap, idempotencySnap] = await Promise.all(
+          reads
+        );
+        const userData = userSnap.exists ? userSnap.data() : {};
+        const quoteUsageData = quoteUsageSnap.exists ? quoteUsageSnap.data() : null;
+        const warrantyUsageData = warrantyUsageSnap.exists ? warrantyUsageSnap.data() : {};
+
+        // Idempotency guard: if this exact client submit key was already committed, return the existing certificate
+        if (idempotencySnap && idempotencySnap.exists) {
+          const hist = idempotencySnap.data() || {};
+          const existingWarrantyId = String(hist.warrantyId || "");
+          let existingWarranty = null;
+          if (existingWarrantyId) {
+            const existingSnap = await tx.get(warrantiesCol.doc(existingWarrantyId));
+            if (existingSnap.exists) {
+              existingWarranty = { id: existingSnap.id, ...existingSnap.data() };
+            }
+          }
+          return {
+            allowed: true,
+            alreadyExisted: true,
+            entitlementTypeUsed: String(hist.entitlementType || ENTITLEMENT_TYPE_FREE),
+            warranty: existingWarranty || {
+              ...warrantyData,
+              id: existingWarrantyId || cleanKey,
+              userId: uid,
+              entitlementType: String(hist.entitlementType || ENTITLEMENT_TYPE_FREE),
+              entitlementPeriodId: String(hist.periodId || period.periodId),
+              createdAtMillis: Number(hist.consumedAtMillis || nowMillis),
+            },
+            userData,
+            monthlyUsage: quoteUsageData,
+            warrantyMonthlyUsage: warrantyUsageSnap.exists ? warrantyUsageData : null,
+          };
+        }
+
+        const subscriptionPlan = String(userData.subscriptionPlan || "FREE").toUpperCase();
+        const subscriptionExpiresAtMillis = Number(userData.subscriptionExpiresAtMillis || 0);
+        const isPremiumActive =
+          subscriptionPlan === PLAN_MONTHLY_PREMIUM && subscriptionExpiresAtMillis > nowMillis;
+
+        const currentFreeUsed = Math.max(0, Math.floor(Number(warrantyUsageData.freeUsed || 0)));
+        const currentTotalInPeriod = Math.max(
+          currentFreeUsed,
+          Math.floor(Number(warrantyUsageData.totalCreatedInPeriod || 0))
+        );
+        const currentPremiumInPeriod = Math.max(
+          0,
+          Math.floor(Number(warrantyUsageData.premiumCreatedInPeriod || 0))
+        );
+
+        let entitlementTypeUsed = null;
+        if (isPremiumActive) {
+          entitlementTypeUsed = ENTITLEMENT_TYPE_PREMIUM;
+        } else if (currentFreeUsed < freeWarrantyLimit) {
+          entitlementTypeUsed = ENTITLEMENT_TYPE_FREE;
+        } else {
+          // Quotation credits are strictly separate and NEVER unlock warranty certificates.
+          return {
+            allowed: false,
+            alreadyExisted: false,
+            userData,
+            monthlyUsage: quoteUsageData,
+            warrantyMonthlyUsage: warrantyUsageSnap.exists
+              ? warrantyUsageData
+              : {
+                  userId: uid,
+                  periodId: period.periodId,
+                  timezone: period.timezone,
+                  periodStartMillis: period.periodStartMillis,
+                  periodEndMillis: period.periodEndMillis,
+                  freeAllowance: freeWarrantyLimit,
+                  freeUsed: currentFreeUsed,
+                  freeRemaining: Math.max(0, freeWarrantyLimit - currentFreeUsed),
+                  totalCreatedInPeriod: currentTotalInPeriod,
+                  premiumCreatedInPeriod: currentPremiumInPeriod,
+                },
+          };
+        }
+
+        const nextFreeUsed =
+          entitlementTypeUsed === ENTITLEMENT_TYPE_FREE ? currentFreeUsed + 1 : currentFreeUsed;
+        const nextFreeRemaining = Math.max(0, freeWarrantyLimit - nextFreeUsed);
+        const nextTotalInPeriod = currentTotalInPeriod + 1;
+        const nextPremiumInPeriod =
+          entitlementTypeUsed === ENTITLEMENT_TYPE_PREMIUM
+            ? currentPremiumInPeriod + 1
+            : currentPremiumInPeriod;
+
+        const nextWarrantyMonthlyUsage = {
+          userId: uid,
+          periodId: period.periodId,
+          timezone: period.timezone,
+          periodStartMillis: period.periodStartMillis,
+          periodEndMillis: period.periodEndMillis,
+          freeAllowance: freeWarrantyLimit,
+          freeUsed: nextFreeUsed,
+          freeRemaining: nextFreeRemaining,
+          totalCreatedInPeriod: nextTotalInPeriod,
+          premiumCreatedInPeriod: nextPremiumInPeriod,
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        if (!warrantyUsageSnap.exists) {
+          nextWarrantyMonthlyUsage.createdAt = FieldValue.serverTimestamp();
+        }
+        tx.set(warrantyUsageRef, nextWarrantyMonthlyUsage, { merge: true });
+
+        const warrantyRef = warrantiesCol.doc();
+        const warrantyDoc = {
+          ...warrantyData,
+          userId: uid,
+          entitlementType: entitlementTypeUsed,
+          entitlementPeriodId: period.periodId,
+          idempotencyKey: cleanKey,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.set(warrantyRef, warrantyDoc);
+
+        const historyRef = idempotencyRef || warrantyHistoryCol.doc();
+        tx.set(historyRef, {
+          userId: uid,
+          warrantyId: warrantyRef.id,
+          certificateNumber: warrantyData.certificateNumber,
+          entitlementType: entitlementTypeUsed,
+          periodId: period.periodId,
+          idempotencyKey: cleanKey,
+          consumedAtMillis: nowMillis,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+
+        return {
+          allowed: true,
+          alreadyExisted: false,
+          entitlementTypeUsed,
+          warranty: {
+            ...warrantyData,
+            id: warrantyRef.id,
+            userId: uid,
+            entitlementType: entitlementTypeUsed,
+            entitlementPeriodId: period.periodId,
+            idempotencyKey: cleanKey,
+            createdAtMillis: nowMillis,
+          },
+          userData,
+          monthlyUsage: quoteUsageData,
+          warrantyMonthlyUsage: {
+            ...nextWarrantyMonthlyUsage,
+            freeUsed: nextFreeUsed,
+            freeRemaining: nextFreeRemaining,
+            totalCreatedInPeriod: nextTotalInPeriod,
+            premiumCreatedInPeriod: nextPremiumInPeriod,
           },
         };
       });

@@ -11,11 +11,14 @@ const {
 } = require("../src/paymentService");
 const {
   FREE_MONTHLY_QUOTA,
+  FREE_MONTHLY_WARRANTY_QUOTA,
   ENTITLEMENT_TYPE_PREMIUM,
   ENTITLEMENT_TYPE_FREE,
   ENTITLEMENT_TYPE_CREDIT,
   QUOTA_EXCEEDED_MESSAGE,
+  WARRANTY_QUOTA_EXCEEDED_MESSAGE,
   getIstMonthlyPeriod,
+  calculateWarrantyExpiryIso,
   createEntitlementService,
 } = require("../src/entitlementService");
 const { createHttpHandler } = require("../src/httpRouter");
@@ -40,7 +43,11 @@ function createFullInMemoryStore() {
   const quotations = new Map(); // `${uid}/${quoteId}` -> doc
   const creditGrants = new Map(); // `${uid}/${orderId}` -> doc
   const usageHistory = [];
+  const warrantyMonthlyUsages = new Map(); // `${uid}/${periodId}` -> doc
+  const warranties = new Map(); // `${uid}/${warrantyId}` -> doc
+  const warrantyUsageHistory = new Map(); // `${uid}/${key}` -> doc
   let quoteSeq = 0;
+  let warrantySeq = 0;
 
   // Simple async mutex to mirror Firestore transaction serialization on a user doc
   let txChain = Promise.resolve();
@@ -57,16 +64,32 @@ function createFullInMemoryStore() {
     quotations,
     creditGrants,
     usageHistory,
+    warrantyMonthlyUsages,
+    warranties,
+    warrantyUsageHistory,
 
     // Helper simulating client deleting a quotation (only removes quotation doc, NEVER touches usage/credits)
     deleteQuotationDocument(uid, quotationId) {
       return quotations.delete(`${uid}/${quotationId}`);
     },
 
+    deleteWarrantyDocument(uid, warrantyId) {
+      return warranties.delete(`${uid}/${warrantyId}`);
+    },
+
     listUserQuotations(uid) {
       const prefix = `${uid}/`;
       const result = [];
       for (const [k, v] of quotations.entries()) {
+        if (k.startsWith(prefix)) result.push(v);
+      }
+      return result;
+    },
+
+    listUserWarranties(uid) {
+      const prefix = `${uid}/`;
+      const result = [];
+      for (const [k, v] of warranties.entries()) {
         if (k.startsWith(prefix)) result.push(v);
       }
       return result;
@@ -237,6 +260,7 @@ function createFullInMemoryStore() {
       return {
         userData: users.get(uid) || {},
         monthlyUsage: monthlyUsages.get(`${uid}/${periodId}`) || null,
+        warrantyMonthlyUsage: warrantyMonthlyUsages.get(`${uid}/${periodId}`) || null,
       };
     },
 
@@ -360,6 +384,118 @@ function createFullInMemoryStore() {
           quotation: savedQuotation,
           userData: updatedUser,
           monthlyUsage: nextMonthlyUsage,
+          warrantyMonthlyUsage: warrantyMonthlyUsages.get(`${uid}/${period.periodId}`) || null,
+        };
+      });
+    },
+
+    async consumeEntitlementAndCreateWarranty({
+      uid,
+      warrantyData,
+      period,
+      nowMillis,
+      freeWarrantyLimit = FREE_MONTHLY_WARRANTY_QUOTA,
+      idempotencyKey = "",
+    }) {
+      return runSerialized(async () => {
+        await Promise.resolve();
+
+        const user = users.get(uid) || {};
+        const usageKey = `${uid}/${period.periodId}`;
+        const usage = warrantyMonthlyUsages.get(usageKey) || {};
+        const quoteUsage = monthlyUsages.get(usageKey) || null;
+        const cleanKey = String(idempotencyKey || "").trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
+
+        if (cleanKey) {
+          const existingHistory = warrantyUsageHistory.get(`${uid}/${cleanKey}`);
+          if (existingHistory && existingHistory.warrantyId) {
+            const existingWarranty = warranties.get(`${uid}/${existingHistory.warrantyId}`) || {
+              ...warrantyData,
+              id: existingHistory.warrantyId,
+              userId: uid,
+              entitlementType: existingHistory.entitlementType,
+              entitlementPeriodId: existingHistory.periodId,
+            };
+            return {
+              allowed: true,
+              alreadyExisted: true,
+              entitlementTypeUsed: existingHistory.entitlementType,
+              warranty: existingWarranty,
+              userData: user,
+              monthlyUsage: quoteUsage,
+              warrantyMonthlyUsage: warrantyMonthlyUsages.get(usageKey) || null,
+            };
+          }
+        }
+
+        const isPremiumActive =
+          String(user.subscriptionPlan || "").toUpperCase() === PLAN_MONTHLY_PREMIUM &&
+          Number(user.subscriptionExpiresAtMillis || 0) > nowMillis;
+        const currentFreeUsed = Number(usage.freeUsed || 0);
+
+        // Strictly independent from quotation credits (paidQuotationCredits is NEVER consulted or deducted)
+        let entitlementTypeUsed = null;
+        if (isPremiumActive) {
+          entitlementTypeUsed = ENTITLEMENT_TYPE_PREMIUM;
+        } else if (currentFreeUsed < freeWarrantyLimit) {
+          entitlementTypeUsed = ENTITLEMENT_TYPE_FREE;
+        } else {
+          return {
+            allowed: false,
+            userData: user,
+            monthlyUsage: quoteUsage,
+            warrantyMonthlyUsage: warrantyMonthlyUsages.get(usageKey) || null,
+          };
+        }
+
+        const nextFreeUsed =
+          entitlementTypeUsed === ENTITLEMENT_TYPE_FREE ? currentFreeUsed + 1 : currentFreeUsed;
+        const nextWarrantyUsage = {
+          userId: uid,
+          periodId: period.periodId,
+          timezone: period.timezone,
+          periodStartMillis: period.periodStartMillis,
+          periodEndMillis: period.periodEndMillis,
+          freeAllowance: freeWarrantyLimit,
+          freeUsed: nextFreeUsed,
+          freeRemaining: Math.max(0, freeWarrantyLimit - nextFreeUsed),
+          totalCreatedInPeriod: Number(usage.totalCreatedInPeriod || 0) + 1,
+          premiumCreatedInPeriod:
+            Number(usage.premiumCreatedInPeriod || 0) +
+            (entitlementTypeUsed === ENTITLEMENT_TYPE_PREMIUM ? 1 : 0),
+        };
+        warrantyMonthlyUsages.set(usageKey, nextWarrantyUsage);
+
+        warrantySeq += 1;
+        const warrantyId = `warranty_${warrantySeq}`;
+        const savedWarranty = {
+          ...warrantyData,
+          id: warrantyId,
+          userId: uid,
+          entitlementType: entitlementTypeUsed,
+          entitlementPeriodId: period.periodId,
+          createdAtMillis: nowMillis,
+        };
+        warranties.set(`${uid}/${warrantyId}`, savedWarranty);
+        const historyKey = cleanKey || `hist_${warrantySeq}`;
+        warrantyUsageHistory.set(`${uid}/${historyKey}`, {
+          userId: uid,
+          warrantyId,
+          certificateNumber: warrantyData.certificateNumber,
+          entitlementType: entitlementTypeUsed,
+          periodId: period.periodId,
+          idempotencyKey: cleanKey,
+          consumedAtMillis: nowMillis,
+        });
+
+        return {
+          allowed: true,
+          alreadyExisted: false,
+          entitlementTypeUsed,
+          warranty: savedWarranty,
+          userData: user,
+          monthlyUsage: quoteUsage,
+          warrantyMonthlyUsage: nextWarrantyUsage,
         };
       });
     },
@@ -1013,4 +1149,221 @@ test("POST /api/quotations enforces INR currency, computes exact 2-decimal numer
   assert.equal(typeof numericRes.body.quotation.items[0].amount, "number");
   assert.equal(numericRes.body.quotation.items[0].amount, 70.76);
 });
+
+function createSampleWarranty(seq = 1, overrides = {}) {
+  return {
+    certificateNumber: `WC-2026-${String(seq).padStart(3, "0")}`,
+    issueDate: "2026-12-10",
+    customerId: "cust_1",
+    customerName: "Acme Corp",
+    customerPhone: "+919876543210",
+    customerEmail: "acme@example.com",
+    customerAddress: "42 Industrial Estate, Pune",
+    productId: "prod_1",
+    productName: "Heavy Duty Inverter 5kVA",
+    productDescription: "Pure sine wave industrial inverter",
+    productUnit: "unit",
+    productSku: "INV-5K",
+    durationYears: 2,
+    startDate: "2026-12-10",
+    selectedWarrantyTerms: [
+      "Standard Manufacturing Coverage: Covers manufacturing defects during warranty period.",
+    ],
+    notes: "Keep original invoice for warranty service.",
+    ...overrides,
+  };
+}
+
+test("Warranty expiry calculation handles standard years and leap-day Feb 29 clamping deterministically", () => {
+  assert.equal(calculateWarrantyExpiryIso("2026-06-15", 3), "2029-06-15");
+  assert.equal(calculateWarrantyExpiryIso("2024-02-29", 1), "2025-02-28");
+  assert.equal(calculateWarrantyExpiryIso("2024-02-29", 4), "2028-02-29");
+  assert.equal(calculateWarrantyExpiryIso("2026-01-01", 5), "2031-01-01");
+});
+
+test("Warranty entitlements: Free 5/month IST, 6th blocked even with purchased quotation credits, delete never restores, Premium unlimited, IST reset", async () => {
+  const store = createFullInMemoryStore();
+  let currentNow = Date.UTC(2026, 11, 10, 10, 0, 0); // Dec 2026 IST
+  const entitlementService = createEntitlementService({ store, nowMs: () => currentNow });
+  const uid = "uid_warranty_ent";
+
+  // Give user 10 purchased quotation credits to prove they NEVER unlock warranty certificates
+  store.users.set(uid, {
+    userId: uid,
+    subscriptionPlan: "PER_QUOTATION",
+    paidQuotationCredits: 10,
+    purchasedCreditsTotal: 10,
+    purchasedCreditsConsumed: 0,
+  });
+
+  // 1. Create 5 free warranty certificates
+  const createdIds = [];
+  for (let i = 1; i <= 5; i++) {
+    const res = await entitlementService.createAuthorizedWarranty({
+      uid,
+      warranty: createSampleWarranty(i),
+      idempotencyKey: `key_free_${i}`,
+    });
+    assert.equal(res.alreadyExisted, false);
+    assert.equal(res.entitlementTypeUsed, ENTITLEMENT_TYPE_FREE);
+    assert.equal(res.warranty.expiryDate, "2028-12-10");
+    assert.equal(res.entitlement.warranty.monthlyFree.used, i);
+    assert.equal(res.entitlement.warranty.monthlyFree.remaining, 5 - i);
+    assert.equal(res.entitlement.purchasedCredits.remaining, 10); // Quotation credits untouched!
+    createdIds.push(res.warranty.id);
+  }
+
+  // 2. 6th warranty blocked with 403 WARRANTY_QUOTA_EXCEEDED even with 10 quotation credits
+  await assert.rejects(
+    () =>
+      entitlementService.createAuthorizedWarranty({
+        uid,
+        warranty: createSampleWarranty(6),
+        idempotencyKey: "key_free_6",
+      }),
+    (err) => {
+      assert.equal(err.status, 403);
+      assert.equal(err.code, "WARRANTY_QUOTA_EXCEEDED");
+      assert.equal(err.message, WARRANTY_QUOTA_EXCEEDED_MESSAGE);
+      assert.equal(err.details.entitlement.warranty.canCreateWarranty, false);
+      assert.equal(err.details.entitlement.purchasedCredits.remaining, 10);
+      return true;
+    }
+  );
+
+  // 3. Deleting all 5 certificates NEVER restores warranty monthly usage
+  for (const wid of createdIds) {
+    store.deleteWarrantyDocument(uid, wid);
+  }
+  assert.equal(store.listUserWarranties(uid).length, 0);
+  const afterDelete = await entitlementService.getEntitlements({ uid });
+  assert.equal(afterDelete.warranty.monthlyFree.used, 5);
+  assert.equal(afterDelete.warranty.monthlyFree.remaining, 0);
+  assert.equal(afterDelete.warranty.canCreateWarranty, false);
+
+  // 4. Activate Monthly Premium -> unlocks unlimited warranties without consuming free slots
+  store.users.set(uid, {
+    ...store.users.get(uid),
+    subscriptionPlan: PLAN_MONTHLY_PREMIUM,
+    subscriptionStartedAtMillis: currentNow,
+    subscriptionExpiresAtMillis: currentNow + THIRTY_DAYS_MS,
+  });
+  const premW = await entitlementService.createAuthorizedWarranty({
+    uid,
+    warranty: createSampleWarranty(7, { durationYears: 5, startDate: "2026-12-15" }),
+    idempotencyKey: "key_prem_7",
+  });
+  assert.equal(premW.entitlementTypeUsed, ENTITLEMENT_TYPE_PREMIUM);
+  assert.equal(premW.warranty.expiryDate, "2031-12-15");
+  assert.equal(premW.entitlement.warranty.unlimited, true);
+  assert.equal(premW.entitlement.warranty.monthlyFree.used, 5);
+
+  // 5. Advance into Jan 2027 IST after Premium expires -> Free 5/month resets cleanly
+  currentNow = Date.UTC(2027, 0, 15, 10, 0, 0);
+  const janSnap = await entitlementService.getEntitlements({ uid });
+  assert.equal(janSnap.period.periodId, "2027-01");
+  assert.equal(janSnap.premium.active, false);
+  assert.equal(janSnap.warranty.monthlyFree.used, 0);
+  assert.equal(janSnap.warranty.monthlyFree.remaining, 5);
+  assert.equal(janSnap.warranty.canCreateWarranty, true);
+});
+
+test("HTTP POST /api/warranties enforces Bearer auth, supports idempotent replay (200) without double consumption, and returns 403 when exhausted", async () => {
+  const store = createFullInMemoryStore();
+  const nowMillis = Date.UTC(2026, 11, 15, 10, 0, 0);
+  const paymentService = createPaymentService({
+    config: { razorpayKeyId: TEST_KEY_ID, razorpayKeySecret: TEST_KEY_SECRET },
+    store,
+    nowMs: () => nowMillis,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => nowMillis });
+  const handler = createHttpHandler({
+    paymentService,
+    entitlementService,
+    verifyIdToken: async (token) => {
+      if (token === "valid_warranty_token") return { uid: "uid_http_warranty" };
+      throw new Error("Invalid");
+    },
+  });
+
+  // Unauthenticated rejected with 401
+  const res401 = createMockRes();
+  await handler({ method: "POST", path: "/api/warranties", headers: {}, body: {} }, res401);
+  assert.equal(res401.statusCode, 401);
+
+  // First creation with X-Idempotency-Key returns 201 and consumes 1 slot
+  const res201 = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/warranties",
+      headers: {
+        Authorization: "Bearer valid_warranty_token",
+        "X-Idempotency-Key": "wc_idemp_retry_01",
+      },
+      body: { warranty: createSampleWarranty(1, { startDate: "2024-02-29", durationYears: 1 }) },
+    },
+    res201
+  );
+  assert.equal(res201.statusCode, 201);
+  assert.equal(res201.body.created, true);
+  assert.equal(res201.body.alreadyExisted, false);
+  assert.equal(res201.body.warranty.expiryDate, "2025-02-28");
+  assert.equal(res201.body.entitlement.warranty.monthlyFree.used, 1);
+
+  // Duplicate retry with same X-Idempotency-Key returns 200, same warranty ID, and STILL 1 slot used
+  const resReplay = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/warranties",
+      headers: {
+        Authorization: "Bearer valid_warranty_token",
+        "X-Idempotency-Key": "wc_idemp_retry_01",
+      },
+      body: { warranty: createSampleWarranty(1, { startDate: "2024-02-29", durationYears: 1 }) },
+    },
+    resReplay
+  );
+  assert.equal(resReplay.statusCode, 200);
+  assert.equal(resReplay.body.alreadyExisted, true);
+  assert.equal(resReplay.body.warranty.id, res201.body.warranty.id);
+  assert.equal(resReplay.body.entitlement.warranty.monthlyFree.used, 1);
+
+  // Create remaining 4 warranties (total 5), then 6th returns 403 WARRANTY_QUOTA_EXCEEDED
+  for (let i = 2; i <= 5; i++) {
+    const r = createMockRes();
+    await handler(
+      {
+        method: "POST",
+        path: "/api/warranties",
+        headers: {
+          Authorization: "Bearer valid_warranty_token",
+          "X-Idempotency-Key": `wc_idemp_${i}`,
+        },
+        body: { warranty: createSampleWarranty(i) },
+      },
+      r
+    );
+    assert.equal(r.statusCode, 201);
+  }
+
+  const res403 = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/warranties",
+      headers: {
+        Authorization: "Bearer valid_warranty_token",
+        "X-Idempotency-Key": "wc_idemp_6",
+      },
+      body: { warranty: createSampleWarranty(6) },
+    },
+    res403
+  );
+  assert.equal(res403.statusCode, 403);
+  assert.equal(res403.body.error.code, "WARRANTY_QUOTA_EXCEEDED");
+  assert.equal(res403.body.error.details.entitlement.warranty.monthlyFree.remaining, 0);
+});
+
 

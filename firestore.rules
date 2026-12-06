@@ -100,6 +100,17 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // 4b. WarrantyTerm Validation Blueprint (completely separate from quotation/invoice terms)
+    function isValidWarrantyTerm(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.content is string && data.content.size() >= 1 && data.content.size() <= 1000 &&
+             data.defaultSelected is bool &&
+             (!('isActive' in data) || data.isActive is bool) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     // 5. Quotation Validation Blueprint
     function isValidQuotation(data) {
       return data.userId is string && data.userId == request.auth.uid &&
@@ -309,6 +320,57 @@ service cloud.firestore {
 
       // Immutable Quotation Entitlement Usage History (server-managed, read-only for owner)
       match /usage_history/{usageId} {
+        allow get: if isOwner(userId) && isValidId(usageId);
+        allow list: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      // Warranty Terms & Conditions Subcollection (separate from quotation/invoice terms)
+      match /warranty_terms/{termId} {
+        allow get: if isOwner(userId) && isValidId(termId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(termId) &&
+                         incoming().keys().hasAll(['userId', 'title', 'content', 'defaultSelected', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'title', 'content', 'defaultSelected', 'isActive', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWarrantyTerm(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(termId) &&
+                         isValidWarrantyTerm(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'content', 'defaultSelected', 'isActive', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(termId);
+      }
+
+      // Warranty Certificates Subcollection
+      // Creation is strictly backend-only (POST /api/warranties) to enforce monthly warranty entitlements atomically.
+      // Updates are disallowed so issued warranty certificates preserve immutable historical snapshots.
+      // Deleting a warranty certificate never restores consumed warranty usage.
+      match /warranties/{warrantyId} {
+        allow get: if isOwner(userId) && isValidId(warrantyId);
+        allow list: if isOwner(userId);
+        allow create: if false;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(warrantyId);
+      }
+
+      // Monthly Warranty Usage Counter Subcollection (IST calendar month YYYY-MM; server-managed, read-only for owner)
+      match /warranty_monthly_usage/{periodId} {
+        allow get: if isOwner(userId) && isValidId(periodId);
+        allow list: if isOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      // Immutable Warranty Entitlement Usage History (server-managed, read-only for owner)
+      match /warranty_usage_history/{usageId} {
         allow get: if isOwner(userId) && isValidId(usageId);
         allow list: if isOwner(userId);
         allow create, update, delete: if false;

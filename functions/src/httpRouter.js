@@ -129,6 +129,32 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
 
       if (
         method === "POST" &&
+        (normalizedPath === "/api/warranties" || normalizedPath === "/warranties")
+      ) {
+        if (!entitlementService || typeof entitlementService.createAuthorizedWarranty !== "function") {
+          throw new PaymentHttpError(
+            503,
+            "ENTITLEMENT_SERVICE_UNAVAILABLE",
+            "Warranty entitlement service is not configured on this endpoint."
+          );
+        }
+        const user = await authenticateRequest(req, verifyIdToken);
+        const body = parseJsonBody(req);
+        const payload = body && typeof body.warranty === "object" ? body.warranty : body;
+        const headerKey =
+          (req.headers && (req.headers["x-idempotency-key"] || req.headers["X-Idempotency-Key"])) ||
+          "";
+        const idempotencyKey = String(headerKey || body.idempotencyKey || payload.idempotencyKey || "").trim();
+        const result = await entitlementService.createAuthorizedWarranty({
+          uid: user.uid,
+          warranty: payload,
+          idempotencyKey,
+        });
+        return sendJson(res, result.alreadyExisted ? 200 : 201, result);
+      }
+
+      if (
+        method === "POST" &&
         (normalizedPath === "/api/create-order" || normalizedPath === "/create-order")
       ) {
         const user = await authenticateRequest(req, verifyIdToken);

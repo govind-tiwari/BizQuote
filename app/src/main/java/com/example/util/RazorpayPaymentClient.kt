@@ -8,6 +8,7 @@ import com.example.data.EntitlementSummary
 import com.example.data.Quotation
 import com.example.data.QuotaPolicyHelper
 import com.example.data.QuoteLineItem
+import com.example.data.WarrantyCertificate
 import com.google.firebase.Timestamp
 import com.razorpay.Checkout
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,13 @@ data class CreateQuotationApiResponse(
     val quotation: Quotation,
     val entitlementTypeUsed: String,
     val entitlement: EntitlementSummary
+)
+
+data class CreateWarrantyApiResponse(
+    val warranty: WarrantyCertificate,
+    val entitlementTypeUsed: String,
+    val entitlement: EntitlementSummary,
+    val alreadyExisted: Boolean = false
 )
 
 class RazorpayApiException(
@@ -279,6 +287,131 @@ class RazorpayPaymentClient(
                     quotation = savedQuotation,
                     entitlementTypeUsed = json.optString("entitlementTypeUsed"),
                     entitlement = entitlement
+                )
+            }
+        }
+    }
+
+    suspend fun createAuthorizedWarranty(
+        firebaseIdToken: String,
+        warranty: WarrantyCertificate,
+        idempotencyKey: String
+    ): Result<CreateWarrantyApiResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            if (firebaseIdToken.isBlank()) {
+                throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again before creating a warranty certificate.")
+            }
+
+            val cleanKey = idempotencyKey.trim().replace(Regex("[^a-zA-Z0-9_-]"), "").take(80)
+            val termsArray = JSONArray()
+            warranty.selectedWarrantyTerms.take(30).forEach { term ->
+                if (term.isNotBlank()) termsArray.put(term.trim().take(1000))
+            }
+
+            val warrantyJson = JSONObject().apply {
+                put("certificateNumber", warranty.certificateNumber.trim().take(50))
+                put("customerId", warranty.customerId.ifBlank { "custom_client" }.take(128))
+                put("customerName", warranty.customerName.trim().take(120))
+                put("customerCompanyName", warranty.customerCompanyName.trim().take(120))
+                put("customerPhone", warranty.customerPhone.trim().take(40))
+                put("customerEmail", warranty.customerEmail.trim().take(120))
+                put("customerAddress", warranty.customerAddress.trim().take(300))
+                put("productId", warranty.productId.ifBlank { "custom_product" }.take(128))
+                put("productName", warranty.productName.trim().take(120))
+                put("productDescription", warranty.productDescription.trim().take(400))
+                put("productSku", warranty.productSku.trim().take(60))
+                put("productUnit", warranty.productUnit.ifBlank { "pcs" }.take(30))
+                put("durationYears", warranty.durationYears.coerceIn(1, 99))
+                put("issueDate", warranty.issueDate.trim().take(20))
+                put("startDate", warranty.startDate.trim().take(20))
+                put("expiryDate", warranty.expiryDate.trim().take(20))
+                put("selectedWarrantyTerms", termsArray)
+                put("notes", warranty.notes.trim().take(500))
+                if (cleanKey.isNotBlank()) {
+                    put("idempotencyKey", cleanKey)
+                }
+            }
+
+            val reqJson = JSONObject().apply {
+                put("warranty", warrantyJson)
+                if (cleanKey.isNotBlank()) {
+                    put("idempotencyKey", cleanKey)
+                }
+            }
+
+            val reqBuilder = Request.Builder()
+                .url("$baseUrl/api/warranties")
+                .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+            if (cleanKey.isNotBlank()) {
+                reqBuilder.addHeader("X-Idempotency-Key", cleanKey)
+            }
+            val request = reqBuilder
+                .post(reqJson.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            executeJsonRequest(request) { json ->
+                val savedObj = json.optJSONObject("warranty")
+                    ?: throw RazorpayApiException(502, "INVALID_WARRANTY_RESPONSE", "Server returned an invalid warranty certificate response.")
+                val savedId = savedObj.optString("id").trim()
+                if (savedId.isBlank()) {
+                    throw RazorpayApiException(502, "INVALID_WARRANTY_RESPONSE", "Server warranty response missing document ID.")
+                }
+
+                val savedTerms = buildList {
+                    val arr = savedObj.optJSONArray("selectedWarrantyTerms")
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                }
+
+                val createdMs = savedObj.optLong("createdAtMillis", System.currentTimeMillis())
+                val createdTs = Timestamp(Date(createdMs))
+                val savedWarranty = warranty.copy(
+                    id = savedId,
+                    userId = savedObj.optString("userId", warranty.userId),
+                    certificateNumber = savedObj.optString("certificateNumber", warranty.certificateNumber),
+                    customerId = savedObj.optString("customerId", warranty.customerId),
+                    customerName = savedObj.optString("customerName", warranty.customerName),
+                    customerCompanyName = savedObj.optString("customerCompanyName", warranty.customerCompanyName),
+                    customerPhone = savedObj.optString("customerPhone", warranty.customerPhone),
+                    customerEmail = savedObj.optString("customerEmail", warranty.customerEmail),
+                    customerAddress = savedObj.optString("customerAddress", warranty.customerAddress),
+                    productId = savedObj.optString("productId", warranty.productId),
+                    productName = savedObj.optString("productName", warranty.productName),
+                    productDescription = savedObj.optString("productDescription", warranty.productDescription),
+                    productSku = savedObj.optString("productSku", warranty.productSku),
+                    productUnit = savedObj.optString("productUnit", warranty.productUnit),
+                    durationYears = savedObj.optInt("durationYears", warranty.durationYears),
+                    issueDate = savedObj.optString("issueDate", warranty.issueDate),
+                    startDate = savedObj.optString("startDate", warranty.startDate),
+                    expiryDate = savedObj.optString("expiryDate", warranty.expiryDate),
+                    selectedWarrantyTerms = savedTerms.ifEmpty { warranty.selectedWarrantyTerms },
+                    notes = savedObj.optString("notes", warranty.notes),
+                    status = savedObj.optString("status", "ACTIVE"),
+                    entitlementType = savedObj.optString("entitlementType", json.optString("entitlementTypeUsed")),
+                    entitlementPeriodId = savedObj.optString("entitlementPeriodId"),
+                    idempotencyKey = savedObj.optString("idempotencyKey", cleanKey),
+                    createdAt = createdTs,
+                    updatedAt = createdTs
+                )
+
+                val entitlementObj = json.optJSONObject("entitlement")
+                val entitlement = if (entitlementObj != null) {
+                    parseEntitlementJson(entitlementObj)
+                } else {
+                    EntitlementSummary(isServerSynced = true)
+                }
+
+                CreateWarrantyApiResponse(
+                    warranty = savedWarranty,
+                    entitlementTypeUsed = json.optString("entitlementTypeUsed"),
+                    entitlement = entitlement,
+                    alreadyExisted = json.optBoolean("alreadyExisted", false)
                 )
             }
         }
@@ -510,6 +643,17 @@ class RazorpayPaymentClient(
                 json.optInt("totalAvailableQuotations", freeRemaining + creditsRemaining)
             }
 
+            val warrantyObj = json.optJSONObject("warranty")
+            val warrantyFreeObj = warrantyObj?.optJSONObject("monthlyFree")
+            val warrantyAllowance = warrantyFreeObj?.optInt("allowance", QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT)
+                ?: QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT
+            val warrantyFreeUsed = warrantyFreeObj?.optInt("used", 0) ?: 0
+            val warrantyFreeRemaining = warrantyFreeObj?.optInt("remaining", (warrantyAllowance - warrantyFreeUsed).coerceAtLeast(0))
+                ?: (warrantyAllowance - warrantyFreeUsed).coerceAtLeast(0)
+            val warrantyTotalCreated = warrantyFreeObj?.optInt("totalCreatedInPeriod", warrantyFreeUsed) ?: warrantyFreeUsed
+            val canCreateWarranty = warrantyObj?.optBoolean("canCreateWarranty", isPremiumActive || warrantyFreeRemaining > 0)
+                ?: (isPremiumActive || warrantyFreeRemaining > 0)
+
             return EntitlementSummary(
                 periodId = periodObj?.optString("periodId").orEmpty().ifBlank { QuotaPolicyHelper.currentIstPeriodId() },
                 periodStartMillis = periodObj?.optLong("periodStartMillis", 0L) ?: 0L,
@@ -532,6 +676,11 @@ class RazorpayPaymentClient(
                 purchasedCreditsRemaining = creditsRemaining,
                 totalAvailableQuotations = totalAvailable,
                 canCreateQuotation = json.optBoolean("canCreateQuotation", isPremiumActive || freeRemaining > 0 || creditsRemaining > 0),
+                warrantyFreeAllowance = warrantyAllowance,
+                warrantyFreeUsed = warrantyFreeUsed,
+                warrantyFreeRemaining = warrantyFreeRemaining,
+                warrantyTotalCreatedInPeriod = warrantyTotalCreated,
+                canCreateWarranty = canCreateWarranty,
                 isServerSynced = true
             )
         }
@@ -595,6 +744,7 @@ class RazorpayPaymentClient(
                 "/api/verify-payment",
                 "/api/entitlements",
                 "/api/quotations",
+                "/api/warranties",
                 "/api/health",
                 "/api"
             ).fold(trimmed) { acc, suffix ->

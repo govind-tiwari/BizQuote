@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -108,8 +109,10 @@ import com.example.data.QuotaPolicyHelper
 import com.example.data.RazorpayPayment
 import com.example.data.TermCondition
 import com.example.data.UiState
+import com.example.data.WarrantyTerm
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.ValidationErrorBanner
 import com.example.ui.theme.AppThemeMode
@@ -159,6 +162,10 @@ fun BusinessProfileScreen(
     onReturnToHome: () -> Unit = {},
     onSaveTerm: (TermCondition) -> Unit = {},
     onDeleteTerm: (String) -> Unit = {},
+    warrantyTermsState: UiState<List<WarrantyTerm>> = UiState.Success(emptyList()),
+    onSaveWarrantyTerm: (WarrantyTerm, (Boolean) -> Unit) -> Unit = { _, done -> done(true) },
+    onDeleteWarrantyTerm: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.success(Unit)) },
+    onSeedDefaultWarrantyTerms: () -> Unit = {},
     onSeedSampleData: () -> Unit = {},
     onRetrySync: () -> Unit = {},
     onOpenPlansAndBilling: () -> Unit = {},
@@ -183,13 +190,19 @@ fun BusinessProfileScreen(
     val semanticColors = LocalSemanticStatusColors.current
     val currentProfile = (profileState as? UiState.Success)?.data
 
-    // Vertical Settings Hub (null = Hub Overview, non-null = focused sub-screen)
-    var activeSubTab by remember { mutableStateOf<String?>(null) }
+    // Vertical Settings Hub (null = Hub Overview, non-null = focused sub-screen).
+    // Synchronously seeded from requestedSection so direct Home -> Business Profile navigation
+    // NEVER renders an intermediate Settings Hub frame before transitioning.
+    var activeSubTab by remember {
+        mutableStateOf<String?>(requestedSection?.takeIf { it.isNotBlank() })
+    }
     var pendingSubTabSwitch by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(requestedSection) {
         if (!requestedSection.isNullOrBlank()) {
-            activeSubTab = requestedSection
+            if (activeSubTab != requestedSection) {
+                activeSubTab = requestedSection
+            }
             onSectionConsumed()
         }
     }
@@ -400,6 +413,7 @@ fun BusinessProfileScreen(
         "INFO" -> "Business Profile"
         "BRANDING" -> "PDF Branding & Signature"
         "TERMS" -> "Terms & Conditions"
+        "WARRANTY_TERMS" -> "Warranty Terms & Conditions"
         "APPEARANCE" -> "Appearance"
         "BACKUP" -> "Backup & Restore"
         "BILLING" -> "Plans & Billing"
@@ -459,6 +473,11 @@ fun BusinessProfileScreen(
                                 compact = true,
                                 testTagValue = "settings_hub_premium_badge"
                             )
+                        } else if (activeSubTab == null && entitlementSummary.isPremiumExpired) {
+                            PremiumExpiredBadge(
+                                compact = true,
+                                testTagValue = "settings_hub_expired_badge"
+                            )
                         }
                     }
                     if (activeSubTab == null && userEmailOrPhone.isNotBlank()) {
@@ -483,6 +502,16 @@ fun BusinessProfileScreen(
                     onDeleteTerm = onDeleteTerm,
                     onSeedSampleData = onSeedSampleData,
                     onRetrySync = onRetrySync
+                )
+            }
+        } else if (activeSubTab == "WARRANTY_TERMS") {
+            Box(modifier = Modifier.weight(1f)) {
+                WarrantyTermsCrudScreen(
+                    warrantyTermsState = warrantyTermsState,
+                    onSaveWarrantyTerm = onSaveWarrantyTerm,
+                    onDeleteWarrantyTerm = onDeleteWarrantyTerm,
+                    onSeedDefaultWarrantyTerms = onSeedDefaultWarrantyTerms,
+                    onRetry = onRetrySync
                 )
             }
         } else {
@@ -527,6 +556,15 @@ fun BusinessProfileScreen(
                             subtitle = "${terms.size} saved clause(s) for quotes & invoices",
                             testTagValue = "settings_subtab_terms",
                             onClick = { requestNavigateToSubTab("TERMS") }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        val savedWarrantyTermsCount = (warrantyTermsState as? UiState.Success)?.data?.size ?: 0
+                        SettingsHubRow(
+                            icon = Icons.Default.VerifiedUser,
+                            title = "Warranty Terms & Conditions",
+                            subtitle = "$savedWarrantyTermsCount dedicated warranty clause(s)",
+                            testTagValue = "settings_subtab_warranty_terms",
+                            onClick = { requestNavigateToSubTab("WARRANTY_TERMS") }
                         )
                     }
 
@@ -645,9 +683,14 @@ fun BusinessProfileScreen(
                                 )
                                 if (entitlementSummary.isPremiumActive) {
                                     PremiumIdentityBadge(
-                                        label = "PREMIUM",
+                                        label = "PREMIUM MEMBER",
                                         compact = true,
                                         testTagValue = "business_info_premium_badge"
+                                    )
+                                } else if (entitlementSummary.isPremiumExpired) {
+                                    PremiumExpiredBadge(
+                                        compact = true,
+                                        testTagValue = "business_info_expired_badge"
                                     )
                                 }
                             }

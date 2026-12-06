@@ -556,5 +556,119 @@ test("Currency standardization rules: INR currency succeeds on profile & product
   );
 });
 
+test("Warranty rules: warranty_terms owner CRUD allowed; warranties & warranty usage collections block direct client create/update", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = new Date(Date.now() - 5000);
+  const updated = new Date(Date.now() - 1000);
+
+  // 1. Separate warranty_terms: owner CRUD succeeds, cross-user fails
+  const wTermRef = aliceDb.collection("users").doc(ALICE_UID).collection("warranty_terms").doc("wterm_1");
+  await assertSucceeds(
+    wTermRef.set({
+      userId: ALICE_UID,
+      title: "Manufacturing Defects",
+      content: "Covers hardware defects under normal usage.",
+      defaultSelected: true,
+      isActive: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    wTermRef.update({
+      isActive: false,
+      updatedAt: updated,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("warranty_terms").get());
+  await assertSucceeds(wTermRef.delete());
+
+  // 2. Direct client creation of warranties MUST FAIL (server-enforced quota)
+  const warrantyRef = aliceDb.collection("users").doc(ALICE_UID).collection("warranties").doc("wc_1");
+  const sampleWarranty = {
+    userId: ALICE_UID,
+    certificateNumber: "WC-2026-001",
+    issueDate: "2026-12-10",
+    customerId: "cust_1",
+    customerNameSnapshot: "Rahul Sharma",
+    customerAddressSnapshot: "MG Road, Bengaluru",
+    productId: "prod_1",
+    productNameSnapshot: "Solar Inverter 3kVA",
+    durationYears: 3,
+    startDate: "2026-12-10",
+    expiryDate: "2029-12-10",
+    selectedWarrantyTerms: [{ title: "Standard", content: "3-year parts coverage." }],
+    entitlementType: "FREE_MONTHLY",
+    entitlementPeriodId: "2026-12",
+    createdAt: created,
+    updatedAt: created,
+  };
+  await assertFails(warrantyRef.set(sampleWarranty));
+
+  // Seed server-written warranty + usage docs via Admin SDK
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const adminDb = ctx.firestore();
+    const userDoc = adminDb.collection("users").doc(ALICE_UID);
+    await userDoc.collection("warranties").doc("wc_1").set(sampleWarranty);
+    await userDoc.collection("warranty_monthly_usage").doc("2026-12").set({
+      userId: ALICE_UID,
+      periodId: "2026-12",
+      timezone: "Asia/Kolkata",
+      freeAllowance: 5,
+      freeUsed: 5,
+      freeRemaining: 0,
+      totalCreatedInPeriod: 5,
+      createdAt: created,
+      updatedAt: updated,
+    });
+    await userDoc.collection("warranty_usage_history").doc("wc_hist_1").set({
+      userId: ALICE_UID,
+      warrantyId: "wc_1",
+      certificateNumber: "WC-2026-001",
+      entitlementType: "FREE_MONTHLY",
+      periodId: "2026-12",
+      consumedAtMillis: Date.now(),
+      createdAt: created,
+    });
+  });
+
+  // Owner can read/list own warranties and usage; cannot mutate issued warranty snapshot or reset usage
+  await assertSucceeds(warrantyRef.get());
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("warranties").get());
+  await assertFails(warrantyRef.update({ durationYears: 10, updatedAt: updated }));
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("warranty_monthly_usage").doc("2026-12").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("warranty_usage_history").get()
+  );
+
+  // Cross-user access denied across all warranty collections
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("warranties").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("warranty_monthly_usage").doc("2026-12").get()
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("warranty_usage_history").get());
+
+  // Client cannot reset/delete warranty usage or audit history
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("warranty_monthly_usage").doc("2026-12").update({
+      freeUsed: 0,
+      freeRemaining: 5,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("warranty_monthly_usage").doc("2026-12").delete()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("warranty_usage_history").doc("wc_hist_1").delete()
+  );
+
+  // Owner can delete issued certificate document (usage counter remains immutable)
+  await assertSucceeds(warrantyRef.delete());
+});
+
+
 
 

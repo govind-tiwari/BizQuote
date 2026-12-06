@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -134,6 +135,7 @@ import com.example.data.QuotaUsageStatus
 import com.example.data.TermCondition
 import com.example.data.TermStyleHelper
 import com.example.data.UiState
+import com.example.data.WarrantyCertificate
 import com.example.ui.theme.Ink100
 import com.example.ui.theme.Ink200
 import com.example.ui.theme.Ink400
@@ -151,6 +153,7 @@ import com.example.ui.components.CompanyIdentityAvatar
 import com.example.ui.components.DashboardPlanStatusStrip
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.SkeletonCardList
 import com.example.ui.components.ValidationErrorBanner
@@ -192,7 +195,12 @@ fun QuotationsDashboardScreen(
     onShowMessage: (String) -> Unit,
     @Suppress("UNUSED_PARAMETER")
     onOpenBackupCenter: () -> Unit = {},
-    onRetrySync: () -> Unit = {}
+    onRetrySync: () -> Unit = {},
+    warrantiesState: UiState<List<WarrantyCertificate>> = UiState.Success(emptyList()),
+    homeDocumentMode: String = "QUOTATIONS",
+    onChangeHomeDocumentMode: (String) -> Unit = {},
+    onCreateNewWarranty: () -> Unit = {},
+    onDeleteWarranty: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.success(Unit)) }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -202,9 +210,42 @@ fun QuotationsDashboardScreen(
     var selectedStatusFilter by remember { mutableStateOf("ALL") }
     var previewQuotation by remember { mutableStateOf<Quotation?>(null) }
     var previewAsInvoice by remember { mutableStateOf(false) }
+    var previewWarranty by remember { mutableStateOf<WarrantyCertificate?>(null) }
     var convertingQuotation by remember { mutableStateOf<Quotation?>(null) }
     var quotationPendingDelete by remember { mutableStateOf<Quotation?>(null) }
     var exportingPdfLabel by remember { mutableStateOf<String?>(null) }
+
+    fun exportWarrantyAsync(
+        warranty: WarrantyCertificate,
+        shareToWhatsApp: Boolean
+    ) {
+        if (exportingPdfLabel != null) return
+        exportingPdfLabel = "Preparing Warranty Certificate PDF..."
+        scope.launch {
+            val res = PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
+                context = context,
+                warranty = warranty,
+                businessProfile = businessProfile
+            )
+            exportingPdfLabel = null
+            res.onSuccess { export ->
+                if (shareToWhatsApp) {
+                    PdfAndWhatsAppHelper.sendWarrantyToWhatsApp(
+                        context = context,
+                        warranty = warranty,
+                        businessProfile = businessProfile,
+                        exportResult = export
+                    )
+                } else {
+                    onShowMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
+                    PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                }
+            }.onFailure { err ->
+                val action = if (shareToWhatsApp) "share warranty via WhatsApp" else "export warranty PDF"
+                onShowMessage(AppErrorHandler.mapException(err, action).userSummary)
+            }
+        }
+    }
 
     fun exportQuotationAsync(
         quotation: Quotation,
@@ -318,7 +359,7 @@ fun QuotationsDashboardScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Calm Dashboard Header: "Quotations" + Business Name + Business Profile quick button
+        // Calm Dashboard Header: "Quotations" + Clickable Company Identity (Name + Logo + Premium Badge)
         val businessName = businessProfile?.businessName?.trim().orEmpty()
         val hasCustomBusinessName = businessName.isNotBlank() && !businessName.equals("My Business", ignoreCase = true)
         val businessInitials = remember(businessName, hasCustomBusinessName) {
@@ -328,6 +369,11 @@ fun QuotationsDashboardScreen(
                 .take(2)
                 .joinToString("") { it.first().uppercase() }
         }
+        val headerLogoBitmap = remember(businessProfile?.logoBase64) {
+            businessProfile?.logoBase64?.takeIf { it.isNotBlank() }?.let {
+                ImageBrandingHelper.base64ToImageBitmap(it)
+            }
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -336,14 +382,21 @@ fun QuotationsDashboardScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(vertical = 2.dp)
+            ) {
                 Text(
-                    text = "Quotations",
+                    text = if (homeDocumentMode == "WARRANTIES") "Warranties" else "Quotations",
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onOpenBusinessProfile)
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -351,17 +404,35 @@ fun QuotationsDashboardScreen(
                 ) {
                     Text(
                         text = if (hasCustomBusinessName) businessName else "Set up your business profile",
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            fontWeight = if (entitlementSummary.isPremiumActive) FontWeight.SemiBold else FontWeight.Normal
+                        ),
+                        color = if (entitlementSummary.isPremiumActive) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClick = onOpenBusinessProfile)
+                            .testTag("dashboard_business_identity_area")
                     )
                     if (entitlementSummary.isPremiumActive) {
                         PremiumIdentityBadge(
                             label = "PREMIUM",
                             compact = true,
-                            testTagValue = "dashboard_premium_badge"
+                            testTagValue = "dashboard_premium_badge",
+                            modifier = Modifier.clickable(onClick = onOpenBusinessProfile)
+                        )
+                    } else if (entitlementSummary.isPremiumExpired) {
+                        PremiumExpiredBadge(
+                            compact = true,
+                            testTagValue = "dashboard_expired_badge",
+                            modifier = Modifier.clickable(onClick = onOpenBusinessProfile)
                         )
                     }
                 }
@@ -371,6 +442,7 @@ fun QuotationsDashboardScreen(
 
             CompanyIdentityAvatar(
                 initials = businessInitials,
+                logoBitmap = headerLogoBitmap,
                 isPremiumActive = entitlementSummary.isPremiumActive,
                 onClick = onOpenBusinessProfile
             )
@@ -384,6 +456,70 @@ fun QuotationsDashboardScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
 
+        val warrantiesCount = (warrantiesState as? UiState.Success)?.data?.size ?: 0
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val isQuotesMode = homeDocumentMode != "WARRANTIES"
+            Surface(
+                onClick = { onChangeHomeDocumentMode("QUOTATIONS") },
+                shape = RoundedCornerShape(10.dp),
+                color = if (isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 40.dp)
+                    .testTag("home_mode_quotations_tab")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = if (allQuotations.isNotEmpty()) "Quotations (${allQuotations.size})" else "Quotations",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isQuotesMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Surface(
+                onClick = { onChangeHomeDocumentMode("WARRANTIES") },
+                shape = RoundedCornerShape(10.dp),
+                color = if (!isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (!isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 40.dp)
+                    .testTag("home_mode_warranties_tab")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = if (warrantiesCount > 0) "Warranties ($warrantiesCount)" else "Warranties",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (!isQuotesMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
         AnimatedVisibility(
             visible = exportingPdfLabel != null,
             enter = expandVertically() + fadeIn(),
@@ -396,6 +532,27 @@ fun QuotationsDashboardScreen(
                 )
             }
         }
+
+        if (homeDocumentMode == "WARRANTIES") {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+            ) {
+                WarrantyCertificatesSection(
+                    warrantiesState = warrantiesState,
+                    entitlementSummary = entitlementSummary,
+                    onCreateWarrantyClick = onCreateNewWarranty,
+                    onUpgradeClick = onOpenPlansAndBilling,
+                    onPreviewWarranty = { previewWarranty = it },
+                    onDownloadPdf = { exportWarrantyAsync(it, shareToWhatsApp = false) },
+                    onSendWhatsApp = { exportWarrantyAsync(it, shareToWhatsApp = true) },
+                    onDeleteWarranty = onDeleteWarranty,
+                    onRetry = onRetrySync
+                )
+            }
+        } else {
 
         val filteredQuotations = remember(allQuotations, selectedStatusFilter, searchQuery) {
             allQuotations.filter { q ->
@@ -827,6 +984,18 @@ fun QuotationsDashboardScreen(
                 }
             }
         }
+        }
+    }
+
+    if (previewWarranty != null) {
+        val targetWarranty = previewWarranty!!
+        WarrantyCertificatePreviewDialog(
+            warranty = targetWarranty,
+            businessProfile = businessProfile,
+            onDownloadPdf = { exportWarrantyAsync(targetWarranty, shareToWhatsApp = false) },
+            onSendWhatsApp = { exportWarrantyAsync(targetWarranty, shareToWhatsApp = true) },
+            onDismiss = { previewWarranty = null }
+        )
     }
 
     if (previewQuotation != null) {
@@ -3807,7 +3976,7 @@ fun QuotationDetailPreviewDialog(
             bottomBar = {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 8.dp,
+                    shadowElevation = 10.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("quotation_preview_bottom_bar")
@@ -3820,15 +3989,15 @@ fun QuotationDetailPreviewDialog(
                                 .navigationBarsPadding()
                                 .imePadding()
                                 .displayCutoutPadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             if (!isConverted && onConvertToInvoice != null) {
                                 OutlinedButton(
                                     onClick = { onConvertToInvoice(quotation) },
                                     shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
@@ -3837,14 +4006,17 @@ fun QuotationDetailPreviewDialog(
                                     Icon(
                                         Icons.Default.ReceiptLong,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(18.dp),
                                         tint = MaterialTheme.colorScheme.onSurface
                                     )
-                                    Spacer(Modifier.width(6.dp))
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = "Convert Quotation to Tax Invoice",
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        style = MaterialTheme.typography.labelMedium,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
                                         maxLines = 1,
                                         softWrap = false,
                                         overflow = TextOverflow.Ellipsis
@@ -3852,57 +4024,101 @@ fun QuotationDetailPreviewDialog(
                                 }
                             }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Button(
-                                    onClick = { onDownloadPdf(quotation, showAsInvoice, onlyShowHeaderFooter) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primary,
-                                        contentColor = MaterialTheme.colorScheme.onPrimary
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("modal_download_pdf_button")
-                                ) {
-                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (showAsInvoice) "Invoice PDF" else "Download PDF",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                            val pdfLabel = if (showAsInvoice) "Invoice PDF" else "Download PDF"
+                            val whatsappLabel = "Send WhatsApp"
+
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val availableWidth = maxWidth
+                                val stackVertically = availableWidth < 340.dp || fontScale >= 1.25f
+
+                                val pdfButton: @Composable (Modifier) -> Unit = { btnModifier ->
+                                    Button(
+                                        onClick = { onDownloadPdf(quotation, showAsInvoice, onlyShowHeaderFooter) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                                        modifier = btnModifier
+                                            .heightIn(min = 52.dp)
+                                            .testTag("modal_download_pdf_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Download,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = pdfLabel,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontSize = 14.sp,
+                                                lineHeight = 18.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                letterSpacing = 0.1.sp
+                                            ),
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
 
-                                Button(
-                                    onClick = { onSendWhatsApp(quotation, showAsInvoice, onlyShowHeaderFooter) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = statusColors.whatsappContainer,
-                                        contentColor = statusColors.onWhatsappContainer
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("modal_send_whatsapp_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = "WhatsApp",
-                                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                val whatsappButton: @Composable (Modifier) -> Unit = { btnModifier ->
+                                    Button(
+                                        onClick = { onSendWhatsApp(quotation, showAsInvoice, onlyShowHeaderFooter) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = statusColors.whatsappContainer,
+                                            contentColor = statusColors.onWhatsappContainer
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                                        modifier = btnModifier
+                                            .heightIn(min = 52.dp)
+                                            .testTag("modal_send_whatsapp_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (availableWidth < 380.dp && !stackVertically) "WhatsApp" else whatsappLabel,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontSize = 14.sp,
+                                                lineHeight = 18.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                letterSpacing = 0.1.sp
+                                            ),
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+
+                                if (stackVertically) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        whatsappButton(Modifier.fillMaxWidth())
+                                        pdfButton(Modifier.fillMaxWidth())
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        pdfButton(Modifier.weight(1f))
+                                        whatsappButton(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }

@@ -3,10 +3,12 @@
 const { PaymentHttpError, PLAN_MONTHLY_PREMIUM } = require("./paymentService");
 
 const FREE_MONTHLY_QUOTA = 10;
+const FREE_MONTHLY_WARRANTY_QUOTA = 5;
 const CURRENCY_INR = "INR";
 const IST_TIMEZONE = "Asia/Kolkata";
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000; // UTC+05:30 (India has no DST)
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 const ENTITLEMENT_TYPE_PREMIUM = "PREMIUM_MEMBERSHIP";
 const ENTITLEMENT_TYPE_FREE = "FREE_MONTHLY";
@@ -14,6 +16,9 @@ const ENTITLEMENT_TYPE_CREDIT = "PURCHASED_CREDIT";
 
 const QUOTA_EXCEEDED_MESSAGE =
   "You have used all 10 free quotations for this month. Purchase additional quotation credits or upgrade to Monthly Premium to continue creating quotations.";
+
+const WARRANTY_QUOTA_EXCEEDED_MESSAGE =
+  "You have used all 5 free warranty certificates for this month. Upgrade to Monthly Premium for unlimited warranty certificates.";
 
 const ALLOWED_QUOTATION_STATUSES = new Set([
   "DRAFT",
@@ -45,13 +50,67 @@ function getIstMonthlyPeriod(nowMillis = Date.now()) {
   };
 }
 
+function formatIstDateIso(nowMillis = Date.now()) {
+  const safeNow = Number.isFinite(nowMillis) ? Math.floor(nowMillis) : Date.now();
+  const istShifted = new Date(safeNow + IST_OFFSET_MS);
+  const year = istShifted.getUTCFullYear();
+  const month = String(istShifted.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(istShifted.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function parseIsoDateParts(isoDate) {
+  const trimmed = String(isoDate || "").trim();
+  if (!ISO_DATE_REGEX.test(trimmed)) return null;
+  const [yStr, mStr, dStr] = trimmed.split("-");
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function calculateWarrantyExpiryIso(startDateIso, durationYears) {
+  const parts = parseIsoDateParts(startDateIso);
+  if (!parts) {
+    throw new PaymentHttpError(
+      400,
+      "INVALID_WARRANTY_PAYLOAD",
+      "Valid warranty start date (YYYY-MM-DD) is required."
+    );
+  }
+  const safeYears = Math.floor(Number(durationYears));
+  if (!Number.isFinite(safeYears) || safeYears < 1 || safeYears > 99) {
+    throw new PaymentHttpError(
+      400,
+      "INVALID_WARRANTY_PAYLOAD",
+      "Warranty duration must be an integer between 1 and 99 years."
+    );
+  }
+  const targetYear = parts.year + safeYears;
+  const lastDayOfTargetMonth = new Date(Date.UTC(targetYear, parts.month, 0)).getUTCDate();
+  const clampedDay = Math.min(parts.day, lastDayOfTargetMonth);
+  return `${String(targetYear).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}-${String(
+    clampedDay
+  ).padStart(2, "0")}`;
+}
+
 /**
- * Pure entitlement state calculator shared by GET /api/entitlements and POST /api/quotations.
- * Never derives usage counts from the quotations collection.
+ * Pure entitlement state calculator shared by GET /api/entitlements, POST /api/quotations,
+ * and POST /api/warranties. Never derives usage counts from document collections.
  */
 function computeEntitlementSnapshot({
   userData = {},
   monthlyUsage = null,
+  warrantyMonthlyUsage = null,
   nowMillis = Date.now(),
   period = getIstMonthlyPeriod(nowMillis),
 }) {
@@ -59,6 +118,12 @@ function computeEntitlementSnapshot({
   const safeUsage =
     monthlyUsage && typeof monthlyUsage === "object" && monthlyUsage.periodId === period.periodId
       ? monthlyUsage
+      : {};
+  const safeWarrantyUsage =
+    warrantyMonthlyUsage &&
+    typeof warrantyMonthlyUsage === "object" &&
+    warrantyMonthlyUsage.periodId === period.periodId
+      ? warrantyMonthlyUsage
       : {};
 
   const subscriptionPlan = String(safeUser.subscriptionPlan || "FREE").trim().toUpperCase() || "FREE";
@@ -92,6 +157,20 @@ function computeEntitlementSnapshot({
     0,
     Math.floor(Number(safeUsage.creditCreatedInPeriod || 0))
   );
+
+  const warrantyFreeAllowance = FREE_MONTHLY_WARRANTY_QUOTA;
+  const warrantyFreeUsed = Math.max(0, Math.floor(Number(safeWarrantyUsage.freeUsed || 0)));
+  const warrantyFreeRemaining = Math.max(0, warrantyFreeAllowance - warrantyFreeUsed);
+  const warrantyTotalCreatedInPeriod = Math.max(
+    warrantyFreeUsed,
+    Math.floor(Number(safeWarrantyUsage.totalCreatedInPeriod || 0))
+  );
+  const warrantyPremiumCreatedInPeriod = Math.max(
+    0,
+    Math.floor(Number(safeWarrantyUsage.premiumCreatedInPeriod || 0))
+  );
+  // Quotation credits NEVER unlock warranty certificates.
+  const canCreateWarranty = isPremiumActive || warrantyFreeRemaining > 0;
 
   const purchasedCreditsRemaining = Math.max(
     0,
@@ -147,6 +226,17 @@ function computeEntitlementSnapshot({
       total: purchasedCreditsTotal,
       consumed: purchasedCreditsConsumed,
       remaining: purchasedCreditsRemaining,
+    },
+    warranty: {
+      unlimited: isPremiumActive,
+      canCreateWarranty,
+      monthlyFree: {
+        allowance: warrantyFreeAllowance,
+        used: warrantyFreeUsed,
+        remaining: warrantyFreeRemaining,
+        totalCreatedInPeriod: warrantyTotalCreatedInPeriod,
+        premiumCreatedInPeriod: warrantyPremiumCreatedInPeriod,
+      },
     },
   };
 }
@@ -317,7 +407,103 @@ function sanitizeQuotationPayload(raw, nowMillis = Date.now()) {
 }
 
 /**
- * Core server-authoritative entitlement and quotation creation service.
+ * Validates and sanitizes an incoming warranty certificate payload.
+ * Server-computes expiryDate deterministically from startDate + durationYears.
+ */
+function sanitizeWarrantyPayload(raw, nowMillis = Date.now()) {
+  if (!raw || typeof raw !== "object") {
+    throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Warranty payload is required.");
+  }
+
+  const customerName = String(raw.customerName || "").trim().slice(0, 120);
+  if (!customerName) {
+    throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Customer name is required.");
+  }
+
+  const customerAddress = String(raw.customerAddress || "").trim().slice(0, 300);
+  if (!customerAddress) {
+    throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Customer address is required.");
+  }
+
+  const productName = String(raw.productName || "").trim().slice(0, 120);
+  if (!productName) {
+    throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Product name is required.");
+  }
+
+  const rawDuration = Number(raw.durationYears);
+  if (!Number.isInteger(rawDuration) || rawDuration < 1 || rawDuration > 99) {
+    throw new PaymentHttpError(
+      400,
+      "INVALID_WARRANTY_PAYLOAD",
+      "Warranty duration must be a whole number between 1 and 99 years."
+    );
+  }
+
+  const todayIso = formatIstDateIso(nowMillis);
+  const issueDate = String(raw.issueDate || "").trim() || todayIso;
+  if (!parseIsoDateParts(issueDate)) {
+    throw new PaymentHttpError(
+      400,
+      "INVALID_WARRANTY_PAYLOAD",
+      "Issue date must be in YYYY-MM-DD format."
+    );
+  }
+
+  const startDate = String(raw.startDate || "").trim() || issueDate;
+  if (!parseIsoDateParts(startDate)) {
+    throw new PaymentHttpError(
+      400,
+      "INVALID_WARRANTY_PAYLOAD",
+      "Warranty start date must be in YYYY-MM-DD format."
+    );
+  }
+
+  const expiryDate = calculateWarrantyExpiryIso(startDate, rawDuration);
+  const yearPrefix = issueDate.slice(0, 4);
+  const fallbackNumber = `WC-${yearPrefix}-${String(Math.floor(nowMillis / 1000) % 100000).padStart(
+    5,
+    "0"
+  )}`;
+  const certificateNumber = String(raw.certificateNumber || "").trim().slice(0, 50) || fallbackNumber;
+
+  const selectedWarrantyTerms = (
+    Array.isArray(raw.selectedWarrantyTerms) ? raw.selectedWarrantyTerms : []
+  )
+    .slice(0, 30)
+    .map((t) => String(t || "").trim().slice(0, 1000))
+    .filter(Boolean);
+
+  const idempotencyKey = String(raw.idempotencyKey || "")
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, "")
+    .slice(0, 80);
+
+  return {
+    certificateNumber,
+    customerId: String(raw.customerId || "custom_client").trim().slice(0, 128) || "custom_client",
+    customerName,
+    customerCompanyName: String(raw.customerCompanyName || "").trim().slice(0, 120),
+    customerPhone: String(raw.customerPhone || "").trim().slice(0, 40),
+    customerEmail: String(raw.customerEmail || "").trim().slice(0, 120),
+    customerAddress,
+    productId: String(raw.productId || "custom_product").trim().slice(0, 128) || "custom_product",
+    productName,
+    productDescription: String(raw.productDescription || "").trim().slice(0, 400),
+    productSku: String(raw.productSku || "").trim().slice(0, 60),
+    productUnit: String(raw.productUnit || "pcs").trim().slice(0, 30) || "pcs",
+    durationYears: rawDuration,
+    issueDate,
+    startDate,
+    expiryDate,
+    selectedWarrantyTerms,
+    notes: String(raw.notes || "").trim().slice(0, 500),
+    status: "ACTIVE",
+    idempotencyKey,
+  };
+}
+
+/**
+ * Core server-authoritative entitlement, quotation creation, and warranty creation service.
  */
 function createEntitlementService({ store, nowMs = () => Date.now() }) {
   async function getEntitlements({ uid }) {
@@ -326,8 +512,17 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
     }
     const nowMillis = nowMs();
     const period = getIstMonthlyPeriod(nowMillis);
-    const { userData, monthlyUsage } = await store.getEntitlementState(uid, period.periodId);
-    return computeEntitlementSnapshot({ userData, monthlyUsage, nowMillis, period });
+    const { userData, monthlyUsage, warrantyMonthlyUsage = null } = await store.getEntitlementState(
+      uid,
+      period.periodId
+    );
+    return computeEntitlementSnapshot({
+      userData,
+      monthlyUsage,
+      warrantyMonthlyUsage,
+      nowMillis,
+      period,
+    });
   }
 
   async function createAuthorizedQuotation({ uid, quotation }) {
@@ -349,6 +544,7 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
     const entitlement = computeEntitlementSnapshot({
       userData: outcome.userData,
       monthlyUsage: outcome.monthlyUsage,
+      warrantyMonthlyUsage: outcome.warrantyMonthlyUsage || null,
       nowMillis,
       period,
     });
@@ -367,14 +563,63 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
     };
   }
 
+  async function createAuthorizedWarranty({ uid, warranty, idempotencyKey = "" }) {
+    if (!uid || typeof uid !== "string") {
+      throw new PaymentHttpError(401, "UNAUTHENTICATED", "Valid user authentication is required.");
+    }
+    const nowMillis = nowMs();
+    const period = getIstMonthlyPeriod(nowMillis);
+    const warrantyData = sanitizeWarrantyPayload(warranty, nowMillis);
+    const effectiveIdempotencyKey = String(idempotencyKey || warrantyData.idempotencyKey || "")
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, "")
+      .slice(0, 80);
+
+    const outcome = await store.consumeEntitlementAndCreateWarranty({
+      uid,
+      warrantyData: {
+        ...warrantyData,
+        idempotencyKey: effectiveIdempotencyKey,
+      },
+      period,
+      nowMillis,
+      freeWarrantyLimit: FREE_MONTHLY_WARRANTY_QUOTA,
+      idempotencyKey: effectiveIdempotencyKey,
+    });
+
+    const entitlement = computeEntitlementSnapshot({
+      userData: outcome.userData,
+      monthlyUsage: outcome.monthlyUsage || null,
+      warrantyMonthlyUsage: outcome.warrantyMonthlyUsage || null,
+      nowMillis,
+      period,
+    });
+
+    if (!outcome.allowed) {
+      throw new PaymentHttpError(403, "WARRANTY_QUOTA_EXCEEDED", WARRANTY_QUOTA_EXCEEDED_MESSAGE, {
+        entitlement,
+      });
+    }
+
+    return {
+      created: true,
+      alreadyExisted: Boolean(outcome.alreadyExisted),
+      entitlementTypeUsed: outcome.entitlementTypeUsed,
+      warranty: outcome.warranty,
+      entitlement,
+    };
+  }
+
   return {
     getEntitlements,
     createAuthorizedQuotation,
+    createAuthorizedWarranty,
   };
 }
 
 module.exports = {
   FREE_MONTHLY_QUOTA,
+  FREE_MONTHLY_WARRANTY_QUOTA,
   CURRENCY_INR,
   IST_TIMEZONE,
   IST_OFFSET_MS,
@@ -382,10 +627,15 @@ module.exports = {
   ENTITLEMENT_TYPE_FREE,
   ENTITLEMENT_TYPE_CREDIT,
   QUOTA_EXCEEDED_MESSAGE,
+  WARRANTY_QUOTA_EXCEEDED_MESSAGE,
   roundInr,
   roundQuantity,
+  formatIstDateIso,
+  parseIsoDateParts,
+  calculateWarrantyExpiryIso,
   getIstMonthlyPeriod,
   computeEntitlementSnapshot,
   sanitizeQuotationPayload,
+  sanitizeWarrantyPayload,
   createEntitlementService,
 };

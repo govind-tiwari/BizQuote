@@ -238,6 +238,177 @@ data class TermCondition(
     fun isInvoiceTerm(): Boolean = termType.equals("INVOICE", ignoreCase = true)
 }
 
+@Keep
+@IgnoreExtraProperties
+data class WarrantyTerm(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val content: String = "",
+    val defaultSelected: Boolean = true,
+    val isActive: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun formattedClause(): String {
+        val cleanTitle = title.trim()
+        val cleanContent = content.trim()
+        return if (cleanTitle.isBlank()) cleanContent else "$cleanTitle: $cleanContent"
+    }
+}
+
+object WarrantyDateHelper {
+    private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+    fun todayIsoIst(nowMillis: Long = System.currentTimeMillis()): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone(QuotaPolicyHelper.IST_TIMEZONE)
+        }
+        return fmt.format(Date(nowMillis))
+    }
+
+    fun isValidIsoDate(isoDate: String): Boolean {
+        val trimmed = isoDate.trim()
+        if (!ISO_DATE_REGEX.matches(trimmed)) return false
+        return runCatching {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            fmt.parse(trimmed) != null
+        }.getOrDefault(false)
+    }
+
+    fun calculateExpiryIso(startDateIso: String, durationYears: Int): String {
+        val safeYears = durationYears.coerceIn(1, 99)
+        val cleanStart = startDateIso.trim().takeIf { isValidIsoDate(it) } ?: todayIsoIst()
+        val parts = cleanStart.split("-")
+        val year = parts[0].toInt()
+        val month = parts[1].toInt()
+        val day = parts[2].toInt()
+        val targetYear = year + safeYears
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(Calendar.YEAR, targetYear)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, 1)
+        }
+        val maxDayInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+        val clampedDay = day.coerceAtMost(maxDayInMonth)
+        return String.format(Locale.US, "%04d-%02d-%02d", targetYear, month, clampedDay)
+    }
+
+    fun formatDisplayDate(isoDate: String): String {
+        val trimmed = isoDate.trim()
+        if (!isValidIsoDate(trimmed)) return trimmed
+        return runCatching {
+            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            val parsed = parser.parse(trimmed) ?: return trimmed
+            val formatter = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            formatter.format(parsed)
+        }.getOrDefault(trimmed)
+    }
+
+    fun isExpired(expiryDateIso: String, nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val trimmed = expiryDateIso.trim()
+        if (!isValidIsoDate(trimmed)) return false
+        return todayIsoIst(nowMillis) > trimmed
+    }
+
+    fun isoToUtcMillis(isoDate: String): Long? {
+        val trimmed = isoDate.trim()
+        if (!isValidIsoDate(trimmed)) return null
+        return runCatching {
+            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }
+            parser.parse(trimmed)?.time
+        }.getOrNull()
+    }
+
+    fun utcMillisToIso(utcMillis: Long): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return fmt.format(Date(utcMillis))
+    }
+
+    fun defaultCertificateNumber(nowMillis: Long = System.currentTimeMillis()): String {
+        val year = todayIsoIst(nowMillis).take(4)
+        val suffix = ((nowMillis / 1000L) % 100000L).toString().padStart(5, '0')
+        return "WC-$year-$suffix"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class WarrantyCertificate(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val certificateNumber: String = "",
+    val customerId: String = "",
+    val customerName: String = "",
+    val customerCompanyName: String = "",
+    val customerPhone: String = "",
+    val customerEmail: String = "",
+    val customerAddress: String = "",
+    val productId: String = "",
+    val productName: String = "",
+    val productDescription: String = "",
+    val productSku: String = "",
+    val productUnit: String = "pcs",
+    val durationYears: Int = 1,
+    val issueDate: String = "",
+    val startDate: String = "",
+    val expiryDate: String = "",
+    val selectedWarrantyTerms: List<String> = emptyList(),
+    val notes: String = "",
+    val status: String = "ACTIVE",
+    val entitlementType: String = "",
+    val entitlementPeriodId: String = "",
+    val idempotencyKey: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (expiryDate.isBlank()) return false
+        return WarrantyDateHelper.isExpired(expiryDate, nowMillis)
+    }
+
+    fun effectiveStatus(nowMillis: Long = System.currentTimeMillis()): String {
+        return if (isExpired(nowMillis)) "EXPIRED" else "ACTIVE"
+    }
+
+    fun durationLabel(): String {
+        val years = durationYears.coerceAtLeast(1)
+        return if (years == 1) "1 Year" else "$years Years"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class WarrantyMonthlyUsageRecord(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val periodId: String = "",
+    val timezone: String = QuotaPolicyHelper.IST_TIMEZONE,
+    val periodStartMillis: Long = 0L,
+    val periodEndMillis: Long = 0L,
+    val freeAllowance: Int = QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT,
+    val freeUsed: Int = 0,
+    val freeRemaining: Int = QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT,
+    val totalCreatedInPeriod: Int = 0,
+    val premiumCreatedInPeriod: Int = 0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
 data class ParsedTermClause(
     val text: String,
     val fontStyle: String = "NORMAL",
@@ -531,10 +702,18 @@ data class EntitlementSummary(
     val purchasedCreditsRemaining: Int = 0,
     val totalAvailableQuotations: Int? = QuotaPolicyHelper.FREE_MONTHLY_LIMIT,
     val canCreateQuotation: Boolean = true,
+    val warrantyFreeAllowance: Int = QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT,
+    val warrantyFreeUsed: Int = 0,
+    val warrantyFreeRemaining: Int = QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT,
+    val warrantyTotalCreatedInPeriod: Int = 0,
+    val canCreateWarranty: Boolean = true,
     val isServerSynced: Boolean = false
 ) {
     val isMonthlyFreeExhausted: Boolean
         get() = monthlyFreeRemaining <= 0
+
+    val isWarrantyMonthlyFreeExhausted: Boolean
+        get() = warrantyFreeRemaining <= 0
 
     fun formattedExpiryDate(): String {
         if (premiumExpiresAtMillis <= 0L) return ""
@@ -549,6 +728,15 @@ data class EntitlementSummary(
     }
 
     fun limitReachedMessage(): String = QuotaPolicyHelper.QUOTA_EXCEEDED_MESSAGE
+
+    fun warrantyLimitReachedMessage(): String = QuotaPolicyHelper.WARRANTY_QUOTA_EXCEEDED_MESSAGE
+
+    fun warrantyShortStatusLabel(): String {
+        return when {
+            isPremiumActive -> "Unlimited · Premium"
+            else -> "$warrantyFreeRemaining/$warrantyFreeAllowance free left this month"
+        }
+    }
 
     fun shortStatusLabel(): String {
         return when {
@@ -596,12 +784,16 @@ data class QuotaUsageStatus(
 
 object QuotaPolicyHelper {
     const val FREE_MONTHLY_LIMIT = 10
+    const val FREE_MONTHLY_WARRANTY_LIMIT = 5
     const val MONTHLY_PREMIUM_PRICE_INR = 100.0
     const val PER_QUOTATION_PRICE_INR = 10.0
     const val IST_TIMEZONE = "Asia/Kolkata"
     val CREDIT_PACK_OPTIONS: List<Int> = listOf(1, 2, 5, 10)
+    val WARRANTY_DURATION_PRESETS: List<Int> = listOf(1, 2, 3, 5)
     const val QUOTA_EXCEEDED_MESSAGE =
         "You have used all 10 free quotations for this month. Purchase additional quotation credits or upgrade to Monthly Premium to continue creating quotations."
+    const val WARRANTY_QUOTA_EXCEEDED_MESSAGE =
+        "You have used all 5 free warranty certificates for this month. Upgrade to Monthly Premium for unlimited warranty certificates."
 
     fun currentIstPeriodId(nowMillis: Long = System.currentTimeMillis()): String {
         val cal = Calendar.getInstance(TimeZone.getTimeZone(IST_TIMEZONE)).apply {
@@ -629,18 +821,23 @@ object QuotaPolicyHelper {
     }
 
     /**
-     * Computes authoritative EntitlementSummary purely from BusinessProfile + MonthlyUsageRecord.
-     * NEVER counts stored quotation documents so deleting quotations never alters plan usage.
+     * Computes authoritative EntitlementSummary purely from BusinessProfile + MonthlyUsageRecord + WarrantyMonthlyUsageRecord.
+     * NEVER counts stored quotation or warranty documents so deleting records never alters plan usage.
+     * Quotation credits NEVER unlock warranty certificates.
      */
     fun computeEntitlementSummary(
         profile: BusinessProfile?,
         monthlyUsage: MonthlyUsageRecord?,
         nowMillis: Long = System.currentTimeMillis(),
-        isServerSynced: Boolean = false
+        isServerSynced: Boolean = false,
+        warrantyMonthlyUsage: WarrantyMonthlyUsageRecord? = null
     ): EntitlementSummary {
         val periodId = currentIstPeriodId(nowMillis)
         val (defaultStart, defaultEnd) = istPeriodBounds(nowMillis)
         val matchingUsage = monthlyUsage?.takeIf {
+            it.periodId.isBlank() || it.periodId == periodId
+        }
+        val matchingWarrantyUsage = warrantyMonthlyUsage?.takeIf {
             it.periodId.isBlank() || it.periodId == periodId
         }
 
@@ -653,6 +850,12 @@ object QuotaPolicyHelper {
         val freeUsed = (matchingUsage?.freeUsed ?: 0).coerceAtLeast(0)
         val freeRemaining = (allowance - freeUsed).coerceAtLeast(0)
         val totalCreated = maxOf(freeUsed, matchingUsage?.totalCreatedInPeriod ?: 0)
+
+        val warrantyAllowance = FREE_MONTHLY_WARRANTY_LIMIT
+        val warrantyFreeUsed = (matchingWarrantyUsage?.freeUsed ?: 0).coerceAtLeast(0)
+        val warrantyFreeRemaining = (warrantyAllowance - warrantyFreeUsed).coerceAtLeast(0)
+        val warrantyTotalCreated = maxOf(warrantyFreeUsed, matchingWarrantyUsage?.totalCreatedInPeriod ?: 0)
+        val canCreateWarranty = isPremiumActive || warrantyFreeRemaining > 0
 
         val creditsRemaining = (profile?.paidQuotationCredits ?: 0).coerceAtLeast(0)
         val creditsConsumed = (profile?.purchasedCreditsConsumed ?: 0).coerceAtLeast(0)
@@ -689,6 +892,11 @@ object QuotaPolicyHelper {
             purchasedCreditsRemaining = creditsRemaining,
             totalAvailableQuotations = totalAvailable,
             canCreateQuotation = canCreate,
+            warrantyFreeAllowance = warrantyAllowance,
+            warrantyFreeUsed = warrantyFreeUsed,
+            warrantyFreeRemaining = warrantyFreeRemaining,
+            warrantyTotalCreatedInPeriod = warrantyTotalCreated,
+            canCreateWarranty = canCreateWarranty,
             isServerSynced = isServerSynced
         )
     }

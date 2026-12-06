@@ -18,6 +18,8 @@ import com.example.data.BusinessProfile
 import com.example.data.CurrencyConfig
 import com.example.data.Quotation
 import com.example.data.TermStyleHelper
+import com.example.data.WarrantyCertificate
+import com.example.data.WarrantyDateHelper
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -903,6 +905,546 @@ object PdfAndWhatsAppHelper {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             context.startActivity(Intent.createChooser(fallbackShare, "Share Quotation PDF"))
+        }
+    }
+
+    /**
+     * Off-main-thread wrapper around [generateWarrantyCertificatePdf].
+     */
+    suspend fun generateWarrantyCertificatePdfAsync(
+        context: Context,
+        warranty: WarrantyCertificate,
+        businessProfile: BusinessProfile?,
+        onlyShowHeaderFooterOverride: Boolean? = null
+    ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
+        generateWarrantyCertificatePdf(
+            context = context,
+            warranty = warranty,
+            businessProfile = businessProfile,
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride
+        )
+    }
+
+    /**
+     * Generates a formal A4 Warranty Certificate PDF matching BizQuote branding:
+     * - Header Banner (page 1 only) & Company identity / logo.
+     * - Formal WARRANTY CERTIFICATE heading, unique certificate number, issue date, status.
+     * - Customer details + certificate-specific address snapshot.
+     * - Covered single product snapshot (name, SKU, unit, description).
+     * - Warranty coverage summary strip (Duration in years, Start Date, Expiry Date).
+     * - Immutable Warranty Terms & Conditions snapshot with multi-line wrapping & page breaks.
+     * - Authorized Signatory + Footer Banner (last page only).
+     */
+    fun generateWarrantyCertificatePdf(
+        context: Context,
+        warranty: WarrantyCertificate,
+        businessProfile: BusinessProfile?,
+        onlyShowHeaderFooterOverride: Boolean? = null
+    ): Result<PdfExportResult> {
+        val pdfDoc = PdfDocument()
+        return try {
+            val pageWidth = 595
+            val pageHeight = 842
+            val margin = 32f
+            val rightEdge = pageWidth - margin
+
+            val navyColor = Color.parseColor("#09090B")
+            val emeraldColor = Color.parseColor("#047857")
+            val slateColor = Color.parseColor("#52525B")
+            val lightSlateBg = Color.parseColor("#F4F4F5")
+            val borderGray = Color.parseColor("#E4E4E7")
+
+            val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = navyColor
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 14f
+            }
+            val regularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = slateColor
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                textSize = 10f
+            }
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+            }
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 1f
+                color = borderGray
+            }
+
+            val headerBmp = businessProfile?.headerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+            val footerBmp = businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+            val hasHeaderOrFooter = headerBmp != null || footerBmp != null
+            val onlyShowHeaderFooter = onlyShowHeaderFooterOverride ?: (businessProfile?.onlyShowHeaderFooter ?: true)
+            val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
+
+            val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
+            val issueDisplay = WarrantyDateHelper.formatDisplayDate(
+                warranty.issueDate.ifBlank { WarrantyDateHelper.todayIsoIst() }
+            )
+            val startDisplay = WarrantyDateHelper.formatDisplayDate(
+                warranty.startDate.ifBlank { warranty.issueDate }
+            )
+            val expiryDisplay = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)
+            val statusLabel = warranty.effectiveStatus()
+
+            val lastPageFooterReservedHeight = if (footerBmp != null) 74f else 38f
+            val regularPageBottomLimit = pageHeight - 32f
+
+            var currentPageNumber = 1
+            var currentPage = pdfDoc.startPage(
+                PdfDocument.PageInfo.Builder(pageWidth, pageHeight, currentPageNumber).create()
+            )
+            var canvas: Canvas = currentPage.canvas
+            var currentY = 24f
+
+            fun drawLastPageFooter(targetCanvas: Canvas, totalPages: Int) {
+                if (footerBmp != null) {
+                    val footerRect = RectF(margin, pageHeight - 66f, rightEdge, pageHeight - 20f)
+                    targetCanvas.drawBitmap(footerBmp, null, footerRect, null)
+                } else {
+                    val footerPaint = Paint(regularPaint).apply {
+                        textSize = 8f
+                        color = slateColor
+                    }
+                    val genText = if (hideCompanyIdentity) {
+                        "Warranty Certificate • Generated via BizQuote"
+                    } else {
+                        "Warranty Certificate • $bizName"
+                    }
+                    targetCanvas.drawText(genText, margin, pageHeight - 22f, footerPaint)
+                    if (totalPages > 1) {
+                        val pageNumPaint = Paint(footerPaint).apply { textAlign = Paint.Align.RIGHT }
+                        targetCanvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 22f, pageNumPaint)
+                    }
+                }
+            }
+
+            fun startNewPageIfNeeded(requiredHeight: Float, bottomLimit: Float = regularPageBottomLimit) {
+                if (currentY + requiredHeight > bottomLimit) {
+                    pdfDoc.finishPage(currentPage)
+                    currentPageNumber++
+                    currentPage = pdfDoc.startPage(
+                        PdfDocument.PageInfo.Builder(pageWidth, pageHeight, currentPageNumber).create()
+                    )
+                    canvas = currentPage.canvas
+                    currentY = 28f
+                }
+            }
+
+            // 1. Header Banner or Accent Bar
+            if (headerBmp != null) {
+                val destRect = RectF(margin, currentY, rightEdge, currentY + 66f)
+                canvas.drawBitmap(headerBmp, null, destRect, null)
+                currentY += 76f
+            } else {
+                fillPaint.color = navyColor
+                canvas.drawRect(margin, currentY, rightEdge, currentY + 5f, fillPaint)
+                currentY += 16f
+            }
+
+            // 2. Company Details + WARRANTY CERTIFICATE Header
+            val topBlockY = currentY
+            if (hideCompanyIdentity) {
+                val headingPaint = Paint(boldPaint).apply {
+                    textSize = 17f
+                    color = navyColor
+                }
+                canvas.drawText("WARRANTY CERTIFICATE", margin, topBlockY + 16f, headingPaint)
+
+                regularPaint.textSize = 9.5f
+                regularPaint.color = emeraldColor
+                canvas.drawText("Status: $statusLabel", margin, topBlockY + 31f, regularPaint)
+
+                val rightMetaPaint = Paint(regularPaint).apply {
+                    textAlign = Paint.Align.RIGHT
+                    textSize = 9.5f
+                    color = navyColor
+                }
+                canvas.drawText("Certificate #: ${warranty.certificateNumber}", rightEdge, topBlockY + 15f, rightMetaPaint)
+                canvas.drawText("Issue Date: $issueDisplay", rightEdge, topBlockY + 30f, rightMetaPaint)
+                currentY = topBlockY + 42f
+            } else {
+                var leftX = margin
+                val logoBmp = businessProfile?.logoBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+                if (logoBmp != null) {
+                    val logoRect = RectF(leftX, topBlockY, leftX + 54f, topBlockY + 54f)
+                    canvas.drawBitmap(logoBmp, null, logoRect, null)
+                    leftX += 64f
+                }
+
+                val leftMaxWidth = (rightEdge - leftX - 185f).coerceAtLeast(150f)
+                boldPaint.textSize = 15f
+                boldPaint.color = navyColor
+                var leftInfoY = currentY + 14f
+                wrapTextToLines(bizName, boldPaint, leftMaxWidth).forEach { line ->
+                    canvas.drawText(line, leftX, leftInfoY, boldPaint)
+                    leftInfoY += 16f
+                }
+
+                regularPaint.textSize = 9.2f
+                regularPaint.color = slateColor
+                if (!businessProfile?.tagline.isNullOrBlank()) {
+                    wrapTextToLines(businessProfile!!.tagline, regularPaint, leftMaxWidth).forEach { line ->
+                        canvas.drawText(line, leftX, leftInfoY, regularPaint)
+                        leftInfoY += 12.5f
+                    }
+                }
+                if (!businessProfile?.address.isNullOrBlank()) {
+                    wrapTextToLines(businessProfile!!.address, regularPaint, leftMaxWidth).forEach { line ->
+                        canvas.drawText(line, leftX, leftInfoY, regularPaint)
+                        leftInfoY += 12.5f
+                    }
+                }
+                val contactLine = listOfNotNull(
+                    businessProfile?.phone?.takeIf { it.isNotBlank() },
+                    businessProfile?.email?.takeIf { it.isNotBlank() },
+                    businessProfile?.website?.takeIf { it.isNotBlank() }
+                ).joinToString("  |  ")
+                if (contactLine.isNotBlank()) {
+                    wrapTextToLines(contactLine, regularPaint, leftMaxWidth).forEach { line ->
+                        canvas.drawText(line, leftX, leftInfoY, regularPaint)
+                        leftInfoY += 12.5f
+                    }
+                }
+                if (!businessProfile?.taxId.isNullOrBlank()) {
+                    boldPaint.textSize = 9f
+                    wrapTextToLines("Tax / GST ID: ${businessProfile!!.taxId}", boldPaint, leftMaxWidth).forEach { line ->
+                        canvas.drawText(line, leftX, leftInfoY, boldPaint)
+                        leftInfoY += 12.5f
+                    }
+                }
+
+                val rightTitlePaint = Paint(boldPaint).apply {
+                    textAlign = Paint.Align.RIGHT
+                    textSize = 15.5f
+                    color = navyColor
+                }
+                canvas.drawText("WARRANTY CERTIFICATE", rightEdge, topBlockY + 16f, rightTitlePaint)
+
+                val rightMetaPaint = Paint(regularPaint).apply {
+                    textAlign = Paint.Align.RIGHT
+                    textSize = 9.5f
+                    color = navyColor
+                }
+                canvas.drawText("Certificate #: ${warranty.certificateNumber}", rightEdge, topBlockY + 32f, rightMetaPaint)
+                canvas.drawText("Issue Date: $issueDisplay", rightEdge, topBlockY + 45f, rightMetaPaint)
+                canvas.drawText("Status: $statusLabel", rightEdge, topBlockY + 58f, rightMetaPaint)
+
+                currentY = maxOf(leftInfoY, topBlockY + 72f) + 10f
+            }
+
+            canvas.drawLine(margin, currentY, rightEdge, currentY, strokePaint)
+            currentY += 14f
+
+            // 3. Warranty Coverage Highlight Strip (Duration | Start Date | Expiry Date)
+            val bandHeight = 52f
+            startNewPageIfNeeded(bandHeight + 12f)
+            fillPaint.color = navyColor
+            canvas.drawRoundRect(RectF(margin, currentY, rightEdge, currentY + bandHeight), 8f, 8f, fillPaint)
+
+            val colWidth = (rightEdge - margin) / 3f
+            val bandLabelPaint = Paint(boldPaint).apply {
+                color = Color.parseColor("#A1A1AA")
+                textSize = 8f
+            }
+            val bandValuePaint = Paint(boldPaint).apply {
+                color = Color.WHITE
+                textSize = 12f
+            }
+            val cols = listOf(
+                "WARRANTY PERIOD" to warranty.durationLabel(),
+                "START DATE" to startDisplay,
+                "EXPIRY DATE" to expiryDisplay
+            )
+            cols.forEachIndexed { idx, (label, value) ->
+                val x = margin + 14f + (idx * colWidth)
+                canvas.drawText(label, x, currentY + 18f, bandLabelPaint)
+                canvas.drawText(value, x, currentY + 36f, bandValuePaint)
+            }
+            currentY += bandHeight + 14f
+
+            // 4. Customer Details Box (Snapshot including certificate-specific address)
+            val boxInnerWidth = (rightEdge - margin) - 24f
+            val sectionTitlePaint = Paint(boldPaint).apply {
+                textSize = 8.5f
+                color = slateColor
+            }
+            val mainValuePaint = Paint(boldPaint).apply {
+                textSize = 11.5f
+                color = navyColor
+            }
+            val detailPaint = Paint(regularPaint).apply {
+                textSize = 9.2f
+                color = slateColor
+            }
+
+            val custNameLines = wrapTextToLines(
+                buildString {
+                    append(warranty.customerName.ifBlank { "Valued Customer" })
+                    if (warranty.customerCompanyName.isNotBlank()) {
+                        append(" (${warranty.customerCompanyName.trim()})")
+                    }
+                },
+                mainValuePaint,
+                boxInnerWidth
+            )
+            val custDetailsRaw = buildString {
+                val contacts = listOfNotNull(
+                    warranty.customerPhone.takeIf { it.isNotBlank() }?.let { "Tel: $it" },
+                    warranty.customerEmail.takeIf { it.isNotBlank() }
+                ).joinToString("   •   ")
+                if (contacts.isNotBlank()) append(contacts)
+                if (warranty.customerAddress.isNotBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append("Address: ${warranty.customerAddress.trim()}")
+                }
+            }
+            val custDetailLines = wrapTextToLines(custDetailsRaw, detailPaint, boxInnerWidth)
+            val customerBoxHeight = 22f +
+                (custNameLines.size * 14f) +
+                (if (custDetailLines.isNotEmpty()) 4f + (custDetailLines.size * 12.5f) else 0f) +
+                10f
+
+            startNewPageIfNeeded(customerBoxHeight + 14f)
+            fillPaint.color = lightSlateBg
+            canvas.drawRoundRect(RectF(margin, currentY, rightEdge, currentY + customerBoxHeight), 8f, 8f, fillPaint)
+            canvas.drawText("ISSUED TO (CUSTOMER)", margin + 12f, currentY + 14f, sectionTitlePaint)
+
+            var cy = currentY + 28f
+            custNameLines.forEach { line ->
+                canvas.drawText(line, margin + 12f, cy, mainValuePaint)
+                cy += 14f
+            }
+            if (custDetailLines.isNotEmpty()) {
+                cy += 2f
+                custDetailLines.forEach { line ->
+                    canvas.drawText(line, margin + 12f, cy, detailPaint)
+                    cy += 12.5f
+                }
+            }
+            currentY += customerBoxHeight + 12f
+
+            // 5. Covered Product Details Box (Immutable Snapshot)
+            val prodNameLines = wrapTextToLines(
+                warranty.productName.ifBlank { "Covered Product" },
+                mainValuePaint,
+                boxInnerWidth
+            )
+            val prodMetaRaw = buildString {
+                val metaParts = listOfNotNull(
+                    warranty.productSku.takeIf { it.isNotBlank() }?.let { "SKU / Code: $it" },
+                    warranty.productUnit.takeIf { it.isNotBlank() }?.let { "Unit: $it" }
+                ).joinToString("   •   ")
+                if (metaParts.isNotBlank()) append(metaParts)
+                if (warranty.productDescription.isNotBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append(warranty.productDescription.trim())
+                }
+                if (warranty.notes.isNotBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append("Notes / Serial Ref: ${warranty.notes.trim()}")
+                }
+            }
+            val prodMetaLines = wrapTextToLines(prodMetaRaw, detailPaint, boxInnerWidth)
+            val productBoxHeight = 22f +
+                (prodNameLines.size * 14f) +
+                (if (prodMetaLines.isNotEmpty()) 4f + (prodMetaLines.size * 12.5f) else 0f) +
+                10f
+
+            startNewPageIfNeeded(productBoxHeight + 14f)
+            fillPaint.color = Color.WHITE
+            val prodRect = RectF(margin, currentY, rightEdge, currentY + productBoxHeight)
+            canvas.drawRoundRect(prodRect, 8f, 8f, fillPaint)
+            canvas.drawRoundRect(prodRect, 8f, 8f, strokePaint)
+            canvas.drawText("COVERED PRODUCT DETAILS", margin + 12f, currentY + 14f, sectionTitlePaint)
+
+            var py = currentY + 28f
+            prodNameLines.forEach { line ->
+                canvas.drawText(line, margin + 12f, py, mainValuePaint)
+                py += 14f
+            }
+            if (prodMetaLines.isNotEmpty()) {
+                py += 2f
+                prodMetaLines.forEach { line ->
+                    canvas.drawText(line, margin + 12f, py, detailPaint)
+                    py += 12.5f
+                }
+            }
+            currentY += productBoxHeight + 16f
+
+            // 6. Selected Warranty Terms & Conditions Snapshot
+            if (warranty.selectedWarrantyTerms.isNotEmpty()) {
+                startNewPageIfNeeded(36f)
+                boldPaint.color = navyColor
+                boldPaint.textSize = 10f
+                canvas.drawText("WARRANTY TERMS & CONDITIONS", margin, currentY + 8f, boldPaint)
+                currentY += 22f
+
+                val termPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = slateColor
+                    typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                    textSize = 9.2f
+                }
+                warranty.selectedWarrantyTerms.forEachIndexed { idx, clause ->
+                    val prefix = "${idx + 1}. "
+                    val prefixWidth = termPaint.measureText(prefix)
+                    val clauseWidth = (rightEdge - (margin + prefixWidth)).coerceAtLeast(200f)
+                    val wrapped = wrapTextToLines(clause, termPaint, clauseWidth)
+                    wrapped.forEachIndexed { lineIdx, line ->
+                        startNewPageIfNeeded(16f)
+                        if (lineIdx == 0) {
+                            canvas.drawText(prefix, margin, currentY, termPaint)
+                        }
+                        canvas.drawText(line, margin + prefixWidth, currentY, termPaint)
+                        currentY += 13f
+                    }
+                    currentY += 4f
+                }
+                currentY += 10f
+            }
+
+            // 7. Declaration & Authorized Signature Block
+            val sigBmp = businessProfile?.signatureBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+            val sigHeight = 96f
+            val finalPageBottomLimit = pageHeight - lastPageFooterReservedHeight
+            startNewPageIfNeeded(sigHeight, bottomLimit = finalPageBottomLimit)
+
+            val sigTopY = currentY + 6f
+            val sigBoxLeft = rightEdge - 150f
+            val declHeadingPaint = Paint(boldPaint).apply {
+                textSize = 9.5f
+                color = navyColor
+            }
+            val declBodyPaint = Paint(regularPaint).apply {
+                textSize = 8.6f
+                color = slateColor
+            }
+            canvas.drawText("Certificate Verification", margin, sigTopY + 14f, declHeadingPaint)
+            val declText = "This certificate confirms warranty coverage for ${warranty.productName} from $startDisplay through $expiryDisplay (${warranty.durationLabel()})."
+            var declY = sigTopY + 28f
+            wrapTextToLines(declText, declBodyPaint, (sigBoxLeft - margin - 20f).coerceAtLeast(160f))
+                .take(4)
+                .forEach { line ->
+                    canvas.drawText(line, margin, declY, declBodyPaint)
+                    declY += 12f
+                }
+
+            val sigCenterX = (sigBoxLeft + rightEdge) / 2f
+            if (!hideCompanyIdentity) {
+                val forBizPaint = Paint(boldPaint).apply {
+                    textSize = 8.8f
+                    color = navyColor
+                    textAlign = Paint.Align.CENTER
+                }
+                var fy = sigTopY + 10f
+                wrapTextToLines("For $bizName", forBizPaint, 146f).take(2).forEach { line ->
+                    canvas.drawText(line, sigCenterX, fy, forBizPaint)
+                    fy += 10.5f
+                }
+            }
+            if (sigBmp != null) {
+                val sigRect = RectF(sigBoxLeft + 6f, sigTopY + 22f, rightEdge - 6f, sigTopY + 66f)
+                canvas.drawBitmap(sigBmp, null, sigRect, null)
+            }
+            canvas.drawLine(sigBoxLeft, sigTopY + 70f, rightEdge, sigTopY + 70f, strokePaint)
+            val sigLabelPaint = Paint(boldPaint).apply {
+                textSize = 8.8f
+                color = navyColor
+                textAlign = Paint.Align.CENTER
+            }
+            canvas.drawText("Authorized Signatory", sigCenterX, sigTopY + 82f, sigLabelPaint)
+
+            // 8. Footer Banner on last page only
+            drawLastPageFooter(canvas, currentPageNumber)
+            pdfDoc.finishPage(currentPage)
+
+            val safeFileName = warranty.certificateNumber
+                .replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
+                .ifBlank { "Warranty_Certificate" } + ".pdf"
+            val warrantiesDir = File(context.cacheDir, "quotations").apply { mkdirs() }
+            val pdfFile = File(warrantiesDir, safeFileName)
+            FileOutputStream(pdfFile).use { out ->
+                pdfDoc.writeTo(out)
+            }
+
+            val savedPath = savePdfToPublicDownloads(context, pdfFile, safeFileName)
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+
+            Result.success(
+                PdfExportResult(
+                    file = pdfFile,
+                    contentUri = contentUri,
+                    savedToDownloadsPath = savedPath
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { pdfDoc.close() }
+        }
+    }
+
+    /**
+     * Shares a generated Warranty Certificate PDF and coverage summary directly to WhatsApp (or fallback chooser).
+     */
+    fun sendWarrantyToWhatsApp(
+        context: Context,
+        warranty: WarrantyCertificate,
+        businessProfile: BusinessProfile?,
+        exportResult: PdfExportResult
+    ) {
+        val bizName = businessProfile?.businessName?.ifBlank { "BizQuote" } ?: "BizQuote"
+        val startDisplay = WarrantyDateHelper.formatDisplayDate(warranty.startDate)
+        val expiryDisplay = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)
+        val messageBody = buildString {
+            append("Hello *${warranty.customerName}*,\n\n")
+            append("Please find attached your official Warranty Certificate *${warranty.certificateNumber}* from *$bizName*.\n\n")
+            append("• *Product:* ${warranty.productName}\n")
+            append("• *Warranty Duration:* ${warranty.durationLabel()}\n")
+            append("• *Valid From:* $startDisplay\n")
+            append("• *Valid Until:* $expiryDisplay\n")
+            append("\nPlease keep this certificate safe for future warranty support.")
+        }
+
+        val cleanDigits = warranty.customerPhone.filter { it.isDigit() }
+        val pm = context.packageManager
+        val whatsappPackage = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
+            try {
+                pm.getPackageInfo(pkg, 0)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        try {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
+                putExtra(Intent.EXTRA_TEXT, messageBody)
+                if (cleanDigits.isNotBlank()) {
+                    putExtra("jid", "$cleanDigits@s.whatsapp.net")
+                }
+                if (whatsappPackage != null) {
+                    setPackage(whatsappPackage)
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(sendIntent, "Send Warranty Certificate via WhatsApp"))
+        } catch (_: Exception) {
+            val fallbackShare = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
+                putExtra(Intent.EXTRA_TEXT, messageBody)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(fallbackShare, "Share Warranty Certificate PDF"))
         }
     }
 

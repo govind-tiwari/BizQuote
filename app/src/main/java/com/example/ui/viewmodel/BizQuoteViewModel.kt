@@ -15,6 +15,9 @@ import com.example.data.QuotaPolicyHelper
 import com.example.data.RazorpayPayment
 import com.example.data.TermCondition
 import com.example.data.UiState
+import com.example.data.WarrantyCertificate
+import com.example.data.WarrantyMonthlyUsageRecord
+import com.example.data.WarrantyTerm
 import com.example.ui.screens.RazorpayCheckoutUiState
 import com.example.util.AppErrorHandler
 import com.example.util.DataBackupHelper
@@ -64,6 +67,12 @@ class BizQuoteViewModel(
     private val _quotaLimitPrompt = MutableStateFlow<String?>(null)
     val quotaLimitPrompt: StateFlow<String?> = _quotaLimitPrompt.asStateFlow()
 
+    private val _isSubmittingWarranty = MutableStateFlow(false)
+    val isSubmittingWarranty: StateFlow<Boolean> = _isSubmittingWarranty.asStateFlow()
+
+    private val _warrantySubmitError = MutableStateFlow<String?>(null)
+    val warrantySubmitError: StateFlow<String?> = _warrantySubmitError.asStateFlow()
+
     private var pendingVerificationPayload: RazorpayCheckoutPayload? = null
 
     // Incrementing this counter cleanly re-subscribes all live Firestore streams when user taps Retry.
@@ -85,6 +94,10 @@ class BizQuoteViewModel(
 
     fun showQuotaLimitPrompt(message: String = QuotaPolicyHelper.QUOTA_EXCEEDED_MESSAGE) {
         _quotaLimitPrompt.value = message
+    }
+
+    fun clearWarrantySubmitError() {
+        _warrantySubmitError.value = null
     }
 
     fun refreshEntitlementsFromServer(silent: Boolean = false) {
@@ -259,17 +272,71 @@ class BizQuoteViewModel(
             initialValue = null
         )
 
+    val warrantyTermsState: StateFlow<UiState<List<WarrantyTerm>>> =
+        _retryTrigger.flatMapLatest {
+            repository.observeWarrantyTerms(currentUserId)
+                .map<List<WarrantyTerm>, UiState<List<WarrantyTerm>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load warranty terms")
+                    emit(UiState.Error(mapped.userSummary))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val warrantiesState: StateFlow<UiState<List<WarrantyCertificate>>> =
+        _retryTrigger.flatMapLatest {
+            repository.observeWarranties(currentUserId)
+                .map<List<WarrantyCertificate>, UiState<List<WarrantyCertificate>>> { UiState.Success(it) }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load warranty certificates")
+                    emit(UiState.Error(mapped.userSummary))
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val warrantyMonthlyUsageState: StateFlow<WarrantyMonthlyUsageRecord?> =
+        _retryTrigger.flatMapLatest {
+            repository.observeWarrantyMonthlyUsage(currentUserId, QuotaPolicyHelper.currentIstPeriodId())
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(null)
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
     val entitlementSummary: StateFlow<EntitlementSummary> =
         combine(
             businessProfileState,
             monthlyUsageState,
+            warrantyMonthlyUsageState,
             _serverEntitlementState
-        ) { profileUiState, monthlyUsage, serverSnapshot ->
+        ) { profileUiState, monthlyUsage, warrantyUsage, serverSnapshot ->
             val nowMillis = System.currentTimeMillis()
             val profile = (profileUiState as? UiState.Success)?.data
             val firestoreSummary = QuotaPolicyHelper.computeEntitlementSummary(
                 profile = profile,
                 monthlyUsage = monthlyUsage,
+                warrantyMonthlyUsage = warrantyUsage,
                 nowMillis = nowMillis,
                 isServerSynced = false
             )
@@ -299,6 +366,11 @@ class BizQuoteViewModel(
                 val mergedCreditsRemaining = (mergedCreditsTotal - mergedCreditsConsumed).coerceAtLeast(0)
                 val canCreate = isPremiumActive || mergedFreeRemaining > 0 || mergedCreditsRemaining > 0
 
+                val mergedWarrantyFreeUsed = maxOf(firestoreSummary.warrantyFreeUsed, serverSnapshot.warrantyFreeUsed)
+                val mergedWarrantyFreeRemaining = (QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT - mergedWarrantyFreeUsed).coerceAtLeast(0)
+                val mergedWarrantyTotal = maxOf(firestoreSummary.warrantyTotalCreatedInPeriod, serverSnapshot.warrantyTotalCreatedInPeriod)
+                val canCreateWarranty = isPremiumActive || mergedWarrantyFreeRemaining > 0
+
                 EntitlementSummary(
                     periodId = firestoreSummary.periodId,
                     periodStartMillis = serverSnapshot.periodStartMillis.takeIf { it > 0L } ?: firestoreSummary.periodStartMillis,
@@ -327,6 +399,11 @@ class BizQuoteViewModel(
                     purchasedCreditsRemaining = mergedCreditsRemaining,
                     totalAvailableQuotations = if (isPremiumActive) null else (mergedFreeRemaining + mergedCreditsRemaining),
                     canCreateQuotation = canCreate,
+                    warrantyFreeAllowance = QuotaPolicyHelper.FREE_MONTHLY_WARRANTY_LIMIT,
+                    warrantyFreeUsed = mergedWarrantyFreeUsed,
+                    warrantyFreeRemaining = mergedWarrantyFreeRemaining,
+                    warrantyTotalCreatedInPeriod = mergedWarrantyTotal,
+                    canCreateWarranty = canCreateWarranty,
                     isServerSynced = true
                 )
             }
@@ -487,6 +564,152 @@ class BizQuoteViewModel(
                 val mapped = AppErrorHandler.mapException(err, "delete term & condition")
                 _statusMessage.value = mapped.userSummary
                 onError(mapped.userSummary)
+            }
+        }
+    }
+
+    // =========================================================================
+    // Separate Warranty Terms & Conditions + Warranty Certificate Management
+    // =========================================================================
+
+    fun saveWarrantyTerm(
+        term: WarrantyTerm,
+        onDone: (Boolean) -> Unit = {}
+    ) {
+        if (_isBusy.value) {
+            onDone(false)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.saveWarrantyTerm(currentUserId, term)
+            _isBusy.value = false
+            result.onSuccess {
+                _statusMessage.value = if (term.id.isBlank()) "Warranty term added." else "Warranty term updated."
+                onDone(true)
+            }.onFailure { err ->
+                val mapped = AppErrorHandler.mapException(err, "save warranty term")
+                _statusMessage.value = mapped.userSummary
+                onDone(false)
+            }
+        }
+    }
+
+    fun deleteWarrantyTerm(
+        termId: String,
+        onDone: (Result<Unit>) -> Unit = {}
+    ) {
+        if (_isBusy.value) {
+            onDone(Result.failure(IllegalStateException("Another operation is in progress.")))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.deleteWarrantyTerm(currentUserId, termId)
+            _isBusy.value = false
+            result.onSuccess {
+                _statusMessage.value = "Warranty term deleted."
+                onDone(Result.success(Unit))
+            }.onFailure { err ->
+                val mapped = AppErrorHandler.mapException(err, "delete warranty term")
+                _statusMessage.value = mapped.userSummary
+                onDone(Result.failure(Exception(mapped.userSummary)))
+            }
+        }
+    }
+
+    fun seedDefaultWarrantyTerms() {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.seedDefaultWarrantyTerms(currentUserId)
+            _isBusy.value = false
+            result.onSuccess {
+                _statusMessage.value = "Standard warranty clauses added."
+            }.onFailure { err ->
+                val mapped = AppErrorHandler.mapException(err, "add default warranty terms")
+                _statusMessage.value = mapped.userSummary
+            }
+        }
+    }
+
+    fun createWarrantyCertificate(
+        warranty: WarrantyCertificate,
+        idempotencyKey: String,
+        alsoUpdateCustomerMasterAddress: Boolean,
+        selectedCustomer: Customer?,
+        onCreated: (WarrantyCertificate) -> Unit = {}
+    ) {
+        if (_isSubmittingWarranty.value) return
+        viewModelScope.launch {
+            _isSubmittingWarranty.value = true
+            _warrantySubmitError.value = null
+            val idToken = runCatching { idTokenProvider() }.getOrDefault("")
+            if (idToken.isBlank()) {
+                _isSubmittingWarranty.value = false
+                val msg = "Your sign-in session expired. Please sign in again before issuing a warranty certificate."
+                _warrantySubmitError.value = msg
+                _statusMessage.value = msg
+                return@launch
+            }
+            val result = paymentClient.createAuthorizedWarranty(
+                firebaseIdToken = idToken,
+                warranty = warranty,
+                idempotencyKey = idempotencyKey
+            )
+            _isSubmittingWarranty.value = false
+            result.onSuccess { response ->
+                _serverEntitlementState.value = response.entitlement
+                if (alsoUpdateCustomerMasterAddress &&
+                    selectedCustomer != null &&
+                    selectedCustomer.id.isNotBlank() &&
+                    warranty.customerAddress.isNotBlank() &&
+                    warranty.customerAddress.trim() != selectedCustomer.address.trim()
+                ) {
+                    repository.saveCustomer(
+                        currentUserId,
+                        selectedCustomer.copy(address = warranty.customerAddress.trim())
+                    )
+                }
+                _statusMessage.value = if (response.alreadyExisted) {
+                    "Warranty Certificate ${response.warranty.certificateNumber} already issued."
+                } else {
+                    "Warranty Certificate ${response.warranty.certificateNumber} issued!"
+                }
+                onCreated(response.warranty)
+            }.onFailure { err ->
+                val apiErr = err as? RazorpayApiException
+                if (apiErr != null && apiErr.errorCode.equals("WARRANTY_QUOTA_EXCEEDED", ignoreCase = true)) {
+                    apiErr.entitlement?.let { _serverEntitlementState.value = it }
+                    _quotaLimitPrompt.value = apiErr.message
+                } else {
+                    val msg = apiErr?.message ?: AppErrorHandler.mapException(err, "issue warranty certificate").userSummary
+                    _warrantySubmitError.value = msg
+                    _statusMessage.value = msg
+                }
+            }
+        }
+    }
+
+    fun deleteWarrantyCertificate(
+        warrantyId: String,
+        onDone: (Result<Unit>) -> Unit = {}
+    ) {
+        if (_isBusy.value) {
+            onDone(Result.failure(IllegalStateException("Another operation is in progress.")))
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val result = repository.deleteWarranty(currentUserId, warrantyId)
+            _isBusy.value = false
+            result.onSuccess {
+                _statusMessage.value = "Warranty certificate deleted."
+                onDone(Result.success(Unit))
+            }.onFailure { err ->
+                val mapped = AppErrorHandler.mapException(err, "delete warranty certificate")
+                _statusMessage.value = mapped.userSummary
+                onDone(Result.failure(Exception(mapped.userSummary)))
             }
         }
     }

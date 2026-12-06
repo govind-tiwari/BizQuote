@@ -260,6 +260,90 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "WarrantyTerm": {
+      "title": "WarrantyTerm",
+      "description": "Reusable warranty terms and conditions clause stored separately from quotation/invoice terms.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "title": { "type": "string", "description": "Short heading for the warranty term clause" },
+        "content": { "type": "string", "description": "Full clause text for the warranty certificate" },
+        "defaultSelected": { "type": "boolean", "description": "Whether pre-selected by default when creating a warranty certificate" },
+        "isActive": { "type": "boolean", "description": "Whether this warranty term is active for selection" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
+      },
+      "required": ["userId", "title", "content", "defaultSelected", "createdAt", "updatedAt"]
+    },
+    "WarrantyCertificate": {
+      "title": "WarrantyCertificate",
+      "description": "Immutable issued warranty certificate created atomically by POST /api/warranties with customer, address, single-product, duration/date, and warranty terms snapshots.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID" },
+        "certificateNumber": { "type": "string", "description": "Unique warranty certificate number (e.g. WC-2026-00001)" },
+        "customerId": { "type": "string", "description": "Referenced Customer document ID" },
+        "customerName": { "type": "string", "description": "Snapshot of customer name" },
+        "customerCompanyName": { "type": "string", "description": "Snapshot of customer company name" },
+        "customerPhone": { "type": "string", "description": "Snapshot of customer phone" },
+        "customerEmail": { "type": "string", "description": "Snapshot of customer email" },
+        "customerAddress": { "type": "string", "description": "Certificate-specific snapshot of customer address" },
+        "productId": { "type": "string", "description": "Referenced Product document ID" },
+        "productName": { "type": "string", "description": "Snapshot of covered product name" },
+        "productDescription": { "type": "string", "description": "Snapshot of covered product description" },
+        "productSku": { "type": "string", "description": "Snapshot of covered product SKU" },
+        "productUnit": { "type": "string", "description": "Snapshot of covered product unit" },
+        "durationYears": { "type": "number", "description": "Warranty duration in whole years (1..99)" },
+        "issueDate": { "type": "string", "description": "Certificate issue date (YYYY-MM-DD IST)" },
+        "startDate": { "type": "string", "description": "Warranty start date (YYYY-MM-DD)" },
+        "expiryDate": { "type": "string", "description": "Server-calculated warranty expiry date (YYYY-MM-DD)" },
+        "selectedWarrantyTerms": { "type": "array", "description": "Immutable snapshot of selected warranty terms clauses" },
+        "notes": { "type": "string", "description": "Optional certificate notes or serial number reference" },
+        "status": { "type": "string", "enum": ["ACTIVE", "EXPIRED"], "description": "Certificate status" },
+        "entitlementType": { "type": "string", "enum": ["FREE_MONTHLY", "PREMIUM_MEMBERSHIP"], "description": "Server-stamped warranty entitlement bucket used" },
+        "entitlementPeriodId": { "type": "string", "description": "IST calendar month period ID (YYYY-MM)" },
+        "idempotencyKey": { "type": "string", "description": "Optional client idempotency key preventing duplicate issuance" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
+      },
+      "required": ["userId", "certificateNumber", "customerName", "customerAddress", "productName", "durationYears", "issueDate", "startDate", "expiryDate", "createdAt", "updatedAt"]
+    },
+    "WarrantyMonthlyUsage": {
+      "title": "WarrantyMonthlyUsage",
+      "description": "Server-authoritative warranty certificate usage counter for one IST calendar month (YYYY-MM). Separate from quotation usage and never reduced on delete.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "periodId": { "type": "string" },
+        "timezone": { "type": "string" },
+        "periodStartMillis": { "type": "number" },
+        "periodEndMillis": { "type": "number" },
+        "freeAllowance": { "type": "number" },
+        "freeUsed": { "type": "number" },
+        "freeRemaining": { "type": "number" },
+        "totalCreatedInPeriod": { "type": "number" },
+        "premiumCreatedInPeriod": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "periodId", "freeAllowance", "freeUsed", "freeRemaining", "createdAt", "updatedAt"]
+    },
+    "WarrantyUsageHistory": {
+      "title": "WarrantyUsageHistory",
+      "description": "Immutable server-written audit and idempotency record for warranty certificate entitlement consumption.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "warrantyId": { "type": "string" },
+        "certificateNumber": { "type": "string" },
+        "entitlementType": { "type": "string", "enum": ["FREE_MONTHLY", "PREMIUM_MEMBERSHIP"] },
+        "periodId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "consumedAtMillis": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "warrantyId", "entitlementType", "periodId", "consumedAtMillis", "createdAt"]
     }
   },
   "firestore": {
@@ -302,6 +386,22 @@
     "/users/{userId}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/CloudBackupSnapshot" },
       "description": "Cloud backup snapshots of the whole business data for one-tap cloud backup & restore"
+    },
+    "/users/{userId}/warranty_terms/{termId}": {
+      "schema": { "$ref": "#/entities/WarrantyTerm" },
+      "description": "Separate reusable warranty terms & conditions templates managed by the business owner"
+    },
+    "/users/{userId}/warranties/{warrantyId}": {
+      "schema": { "$ref": "#/entities/WarrantyCertificate" },
+      "description": "Immutable warranty certificates created via backend entitlement API; owner can read and delete"
+    },
+    "/users/{userId}/warranty_monthly_usage/{periodId}": {
+      "schema": { "$ref": "#/entities/WarrantyMonthlyUsage" },
+      "description": "Server-managed monthly free warranty usage counters by IST calendar month YYYY-MM (read-only for owner)"
+    },
+    "/users/{userId}/warranty_usage_history/{usageId}": {
+      "schema": { "$ref": "#/entities/WarrantyUsageHistory" },
+      "description": "Immutable server-written warranty entitlement usage audit and idempotency trail (read-only for owner)"
     }
   }
 }
