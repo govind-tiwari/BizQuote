@@ -1,6 +1,8 @@
 package com.example.util
 
 import android.app.Activity
+import android.content.Context
+import android.os.SystemClock
 import com.example.BuildConfig
 import com.example.data.BusinessProfile
 import com.example.data.CurrencyConfig
@@ -13,6 +15,7 @@ import com.google.firebase.Timestamp
 import com.razorpay.Checkout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -22,6 +25,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class RazorpayOrderResponse(
     val orderId: String,
@@ -34,7 +38,10 @@ data class RazorpayOrderResponse(
     val quantity: Int,
     val creditsAdded: Int,
     val keyId: String,
-    val mode: String
+    val mode: String,
+    val reusedExistingOrder: Boolean = false,
+    val serverTimingMs: Long = 0L,
+    val clientDurationMs: Long = 0L
 )
 
 data class RazorpayCheckoutPayload(
@@ -60,7 +67,10 @@ data class RazorpayVerifyResponse(
     val paidQuotationCredits: Int?,
     val purchasedCreditsTotal: Int? = null,
     val purchasedCreditsConsumed: Int? = null,
-    val message: String
+    val message: String,
+    val entitlement: EntitlementSummary? = null,
+    val serverTimingMs: Long = 0L,
+    val clientDurationMs: Long = 0L
 )
 
 data class CreateQuotationApiResponse(
@@ -100,9 +110,31 @@ enum class RazorpayEnvironmentMode {
  * - Creates new/duplicated quotations atomically server-side (`POST /api/quotations`).
  */
 class RazorpayPaymentClient(
-    private val httpClient: OkHttpClient = defaultHttpClient(),
+    private val httpClient: OkHttpClient = sharedHttpClient,
     private val baseUrlProvider: () -> String = { configuredApiBaseUrl() }
 ) {
+
+    /**
+     * Lightweight unauthenticated GET /api/health warm-up call triggered when the Plans & Billing
+     * screen opens so TLS connection pooling and serverless cold starts complete before the user
+     * taps "Pay".
+     */
+    suspend fun warmUpBackend(): Result<Long> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            val startMs = SystemClock.elapsedRealtime()
+            val request = Request.Builder()
+                .url("$baseUrl/api/health")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+                .get()
+                .build()
+            httpClient.newCall(request).execute().use { res ->
+                res.body?.close()
+            }
+            (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+        }
+    }
 
     suspend fun fetchEntitlements(
         firebaseIdToken: String
@@ -445,7 +477,9 @@ class RazorpayPaymentClient(
                 .post(reqJson.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
+            val startMs = SystemClock.elapsedRealtime()
             executeJsonRequest(request) { json ->
+                val elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
                 val orderId = json.optString("orderId").trim()
                 val amountPaise = json.optLong("amountPaise", 0L)
                 val keyId = json.optString("keyId").trim().ifBlank { configuredPublicKeyId() }
@@ -463,7 +497,10 @@ class RazorpayPaymentClient(
                     quantity = json.optInt("quantity", quantity),
                     creditsAdded = json.optInt("creditsAdded", 0),
                     keyId = keyId,
-                    mode = json.optString("mode", if (isTestModeKey(keyId)) "TEST" else "LIVE")
+                    mode = json.optString("mode", if (isTestModeKey(keyId)) "TEST" else "LIVE"),
+                    reusedExistingOrder = json.optBoolean("reusedExistingOrder", false),
+                    serverTimingMs = json.optLong("serverTimingMs", 0L),
+                    clientDurationMs = elapsedMs
                 )
             }
         }
@@ -504,48 +541,107 @@ class RazorpayPaymentClient(
                 .post(reqJson.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
+            val startMs = SystemClock.elapsedRealtime()
             executeJsonRequest(request) { json ->
-                RazorpayVerifyResponse(
-                    verified = json.optBoolean("verified", false),
-                    pending = json.optBoolean("pending", false),
-                    alreadyProcessed = json.optBoolean("alreadyProcessed", false),
-                    status = json.optString("status", "PENDING"),
-                    entitlementGrantStatus = json.optString("entitlementGrantStatus"),
-                    orderId = json.optString("orderId", payload.razorpayOrderId),
-                    paymentId = json.optString("paymentId", payload.razorpayPaymentId),
-                    planType = json.optString("planType"),
-                    amountInr = json.optDouble("amountInr", 0.0),
-                    creditsAdded = json.optInt("creditsAdded", 0),
-                    subscriptionPlan = json.optString("subscriptionPlan").takeIf { it.isNotBlank() },
-                    subscriptionStartedAtMillis = if (json.has("subscriptionStartedAtMillis")) {
-                        json.optLong("subscriptionStartedAtMillis")
-                    } else {
-                        null
-                    },
-                    subscriptionExpiresAtMillis = if (json.has("subscriptionExpiresAtMillis")) {
-                        json.optLong("subscriptionExpiresAtMillis")
-                    } else {
-                        null
-                    },
-                    paidQuotationCredits = if (json.has("paidQuotationCredits")) {
-                        json.optInt("paidQuotationCredits")
-                    } else {
-                        null
-                    },
-                    purchasedCreditsTotal = if (json.has("purchasedCreditsTotal")) {
-                        json.optInt("purchasedCreditsTotal")
-                    } else {
-                        null
-                    },
-                    purchasedCreditsConsumed = if (json.has("purchasedCreditsConsumed")) {
-                        json.optInt("purchasedCreditsConsumed")
-                    } else {
-                        null
-                    },
-                    message = json.optString("message", "Payment verification complete.")
+                parseVerifyResponseJson(
+                    json = json,
+                    fallbackOrderId = payload.razorpayOrderId,
+                    fallbackPaymentId = payload.razorpayPaymentId,
+                    elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
                 )
             }
         }
+    }
+
+    /**
+     * Reconciles a pending or interrupted order directly with the backend (`GET /api/payment-status/:orderId`)
+     * without requiring the Android SDK callback payload (server verifies capture status directly with Razorpay API).
+     */
+    suspend fun checkPaymentStatus(
+        firebaseIdToken: String,
+        orderId: String
+    ): Result<RazorpayVerifyResponse> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            val cleanOrderId = orderId.trim()
+            if (firebaseIdToken.isBlank()) {
+                throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again to check payment status.")
+            }
+            if (cleanOrderId.isBlank()) {
+                throw RazorpayApiException(400, "MISSING_ORDER_ID", "Order ID is required to check payment status.")
+            }
+
+            val request = Request.Builder()
+                .url("$baseUrl/api/payment-status/$cleanOrderId")
+                .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+                .get()
+                .build()
+
+            val startMs = SystemClock.elapsedRealtime()
+            executeJsonRequest(request) { json ->
+                parseVerifyResponseJson(
+                    json = json,
+                    fallbackOrderId = cleanOrderId,
+                    fallbackPaymentId = "",
+                    elapsedMs = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+                )
+            }
+        }
+    }
+
+    private fun parseVerifyResponseJson(
+        json: JSONObject,
+        fallbackOrderId: String,
+        fallbackPaymentId: String,
+        elapsedMs: Long
+    ): RazorpayVerifyResponse {
+        val parsedEntitlement = json.optJSONObject("entitlement")?.let {
+            runCatching { parseEntitlementJson(it) }.getOrNull()
+        }
+        return RazorpayVerifyResponse(
+            verified = json.optBoolean("verified", false),
+            pending = json.optBoolean("pending", false),
+            alreadyProcessed = json.optBoolean("alreadyProcessed", false),
+            status = json.optString("status", "PENDING"),
+            entitlementGrantStatus = json.optString("entitlementGrantStatus"),
+            orderId = json.optString("orderId", fallbackOrderId),
+            paymentId = json.optString("paymentId", fallbackPaymentId),
+            planType = json.optString("planType"),
+            amountInr = json.optDouble("amountInr", 0.0),
+            creditsAdded = json.optInt("creditsAdded", 0),
+            subscriptionPlan = json.optString("subscriptionPlan").takeIf { it.isNotBlank() },
+            subscriptionStartedAtMillis = if (json.has("subscriptionStartedAtMillis")) {
+                json.optLong("subscriptionStartedAtMillis")
+            } else {
+                null
+            },
+            subscriptionExpiresAtMillis = if (json.has("subscriptionExpiresAtMillis")) {
+                json.optLong("subscriptionExpiresAtMillis")
+            } else {
+                null
+            },
+            paidQuotationCredits = if (json.has("paidQuotationCredits")) {
+                json.optInt("paidQuotationCredits")
+            } else {
+                null
+            },
+            purchasedCreditsTotal = if (json.has("purchasedCreditsTotal")) {
+                json.optInt("purchasedCreditsTotal")
+            } else {
+                null
+            },
+            purchasedCreditsConsumed = if (json.has("purchasedCreditsConsumed")) {
+                json.optInt("purchasedCreditsConsumed")
+            } else {
+                null
+            },
+            message = json.optString("message", "Payment verification complete."),
+            entitlement = parsedEntitlement,
+            serverTimingMs = json.optLong("serverTimingMs", 0L),
+            clientDurationMs = elapsedMs
+        )
     }
 
     private fun <T> executeJsonRequest(request: Request, parser: (JSONObject) -> T): T {
@@ -624,7 +720,7 @@ class RazorpayPaymentClient(
             val creditsObj = json.optJSONObject("purchasedCredits")
 
             val isPremiumActive = premiumObj?.optBoolean("active", false)
-                ?: json.optBoolean("unlimited", false)
+                ?: (json.optBoolean("unlimited", false) || json.optBoolean("isPremiumActive", false))
             val premiumStatus = premiumObj?.optString("status", if (isPremiumActive) "ACTIVE" else "NONE")
                 ?: if (isPremiumActive) "ACTIVE" else "NONE"
             val freeAllowance = freeObj?.optInt("allowance", QuotaPolicyHelper.FREE_MONTHLY_LIMIT)
@@ -685,11 +781,31 @@ class RazorpayPaymentClient(
             )
         }
 
+        private val checkoutPreloaded = AtomicBoolean(false)
+
+        val sharedHttpClient: OkHttpClient by lazy { defaultHttpClient() }
+
         fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
+
+        /**
+         * Lazily preloads Razorpay Standard Checkout WebView assets once per process when the
+         * user opens Plans & Billing (not at cold app startup, avoiding Chromium startup crashes).
+         */
+        fun preloadCheckout(applicationContext: Context) {
+            if (checkoutPreloaded.compareAndSet(false, true)) {
+                runCatching {
+                    Checkout.preload(applicationContext.applicationContext)
+                }.onFailure {
+                    checkoutPreloaded.set(false)
+                }
+            }
+        }
 
         fun configuredApiBaseUrl(): String {
             return runCatching { BuildConfig.PAYMENT_API_BASE_URL }

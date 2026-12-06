@@ -26,11 +26,24 @@ async function authenticateRequest(req, verifyIdToken) {
   }
 }
 
-function sendJson(res, statusCode, body) {
+function sendJson(res, statusCode, body, startedAtMs = null) {
+  const durationMs = startedAtMs !== null ? Math.max(0, Date.now() - startedAtMs) : null;
   if (typeof res.set === "function") {
     res.set("Content-Type", "application/json; charset=utf-8");
+    if (durationMs !== null) {
+      res.set("X-Response-Time-Ms", String(durationMs));
+    }
   }
-  res.status(statusCode).json(body);
+  const finalBody =
+    durationMs !== null &&
+    body &&
+    typeof body === "object" &&
+    !Array.isArray(body) &&
+    !body.error &&
+    body.serverTimingMs === undefined
+      ? { ...body, serverTimingMs: durationMs }
+      : body;
+  res.status(statusCode).json(finalBody);
 }
 
 function parseJsonBody(req) {
@@ -70,6 +83,7 @@ function parseJsonBody(req) {
  */
 function createHttpHandler({ paymentService, entitlementService = null, verifyIdToken }) {
   return async function handleRequest(req, res) {
+    const startedAtMs = Date.now();
     const method = String(req.method || "GET").toUpperCase();
     const rawPath = String(req.path || req.url || "/").split("?")[0];
     const normalizedPath =
@@ -83,11 +97,11 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         if (typeof res.send === "function") {
           return res.status(204).send("");
         }
-        return sendJson(res, 200, { ok: true });
+        return sendJson(res, 200, { ok: true }, startedAtMs);
       }
 
       if (method === "GET" && (normalizedPath === "/api/health" || normalizedPath === "/health")) {
-        return sendJson(res, 200, { ok: true, service: "bizquote-razorpay-payments" });
+        return sendJson(res, 200, { ok: true, service: "bizquote-razorpay-payments" }, startedAtMs);
       }
 
       if (
@@ -166,7 +180,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           clientAmountPaise: body.amountPaise,
           checkoutRef: body.checkoutRef,
         });
-        return sendJson(res, 200, result);
+        return sendJson(res, 200, result, startedAtMs);
       }
 
       if (
@@ -181,8 +195,53 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           razorpayPaymentId: body.razorpay_payment_id,
           razorpaySignature: body.razorpay_signature,
         });
+        if (
+          result &&
+          result.verified &&
+          !result.entitlement &&
+          entitlementService &&
+          typeof entitlementService.getEntitlements === "function"
+        ) {
+          try {
+            result.entitlement = await entitlementService.getEntitlements({ uid: user.uid });
+          } catch (_) {
+            // Never fail a verified payment response if optional inline entitlement summary fails
+          }
+        }
         const statusCode = result.pending ? 202 : 200;
-        return sendJson(res, statusCode, result);
+        return sendJson(res, statusCode, result, startedAtMs);
+      }
+
+      const paymentStatusMatch = normalizedPath.match(/^\/(?:api\/)?payment-status\/([^/]+)$/);
+      if (method === "GET" && paymentStatusMatch) {
+        if (typeof paymentService.getPaymentStatus !== "function") {
+          throw new PaymentHttpError(
+            503,
+            "PAYMENT_STATUS_UNAVAILABLE",
+            "Payment status reconciliation endpoint is not configured."
+          );
+        }
+        const user = await authenticateRequest(req, verifyIdToken);
+        const orderId = decodeURIComponent(paymentStatusMatch[1]);
+        const result = await paymentService.getPaymentStatus({
+          uid: user.uid,
+          orderId,
+        });
+        if (
+          result &&
+          result.verified &&
+          !result.entitlement &&
+          entitlementService &&
+          typeof entitlementService.getEntitlements === "function"
+        ) {
+          try {
+            result.entitlement = await entitlementService.getEntitlements({ uid: user.uid });
+          } catch (_) {
+            // Keep reconciliation response intact
+          }
+        }
+        const statusCode = result.pending ? 202 : 200;
+        return sendJson(res, statusCode, result, startedAtMs);
       }
 
       if (
@@ -199,7 +258,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           signature: String(signature),
           eventId: String(eventId),
         });
-        return sendJson(res, 200, result);
+        return sendJson(res, 200, result, startedAtMs);
       }
 
       return sendJson(res, 404, {

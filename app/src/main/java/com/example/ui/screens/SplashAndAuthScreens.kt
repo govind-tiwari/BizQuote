@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -191,6 +192,12 @@ fun BizQuoteSplashScreen(onSplashFinished: () -> Unit) {
     }
 }
 
+private tailrec fun Context.findAuthActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findAuthActivity()
+    else -> null
+}
+
 fun attemptAutoSignIn(
     context: Context,
     credentialManager: CredentialManager,
@@ -205,7 +212,15 @@ fun attemptAutoSignIn(
         return
     }
     if (currentUser != null) {
-        onAuthSuccess()
+        scope.launch {
+            runCatching { currentUser.getIdToken(false).await() }
+            onAuthSuccess()
+        }
+        return
+    }
+    val activity = context.findAuthActivity()
+    if (activity == null) {
+        onUnauthenticated()
         return
     }
     val clientId = try {
@@ -224,10 +239,12 @@ fun attemptAutoSignIn(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context, request).credential
+            val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val authResult = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                // Force-refresh Firebase ID token so Firestore SDK receives fresh auth credentials before listeners attach
+                runCatching { authResult.user?.getIdToken(true)?.await() }
                 onAuthSuccess()
             } else {
                 onUnauthenticated()
@@ -246,6 +263,11 @@ fun onGoogleSignInClicked(
     scope: CoroutineScope,
     onAuthCancelled: () -> Unit = {}
 ) {
+    val activity = context.findAuthActivity()
+    if (activity == null) {
+        onAuthError("Unable to start Google Sign-In because no active screen was found.")
+        return
+    }
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
@@ -258,10 +280,12 @@ fun onGoogleSignInClicked(
         .build()
     scope.launch {
         try {
-            val cred = credentialManager.getCredential(context as Activity, request).credential
+            val cred = credentialManager.getCredential(activity, request).credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                val authResult = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
+                // Ensure fresh Firebase Auth token is ready before authenticated Firestore listeners start
+                runCatching { authResult.user?.getIdToken(true)?.await() }
                 onAuthSuccess()
             } else {
                 onAuthError("Unexpected credential type")
@@ -279,8 +303,11 @@ fun onGoogleSignInClicked(
 fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    onBeforeSignOut: () -> Unit = {},
     onSignOutComplete: () -> Unit = {}
 ) {
+    // 1. Synchronously detach active Firestore snapshot listeners BEFORE revoking auth credentials
+    runCatching { onBeforeSignOut() }
     scope.launch {
         withContext(NonCancellable) {
             try {
@@ -288,7 +315,7 @@ fun signOutUser(
             } catch (e: Exception) {
                 Log.w("Auth", "Failed to clear credential state: ${e.message}")
             } finally {
-                Firebase.auth.signOut()
+                runCatching { Firebase.auth.signOut() }
                 onSignOutComplete()
             }
         }
@@ -300,6 +327,7 @@ fun signOutUser(
 // ============================================================================
 @Composable
 fun AuthScreen(
+    suppressAutoSignIn: Boolean = false,
     onAuthSuccess: (loginIdentifier: String) -> Unit
 ) {
     val context = LocalContext.current
@@ -340,14 +368,16 @@ fun AuthScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = { onAuthSuccess(Firebase.auth.currentUser?.email.orEmpty()) },
-            onUnauthenticated = {},
-            scope = scope
-        )
+    LaunchedEffect(suppressAutoSignIn) {
+        if (!suppressAutoSignIn) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { onAuthSuccess(Firebase.auth.currentUser?.email.orEmpty()) },
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     Box(

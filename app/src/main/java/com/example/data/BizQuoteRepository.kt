@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.example.util.FormValidators
 import com.google.firebase.Firebase
@@ -195,13 +196,18 @@ class BizQuoteRepository(
                             (nowMillis - createdTs.toDate().time) >= Quotation.THIRTY_DAYS_MS
 
                         if (isExpiredSent) {
-                            // Auto-update status to REJECTED in Firestore when SENT and not converted to invoice within 30 days
-                            doc.reference.update(
-                                mapOf(
-                                    "status" to "REJECTED",
-                                    "updatedAt" to FieldValue.serverTimestamp()
-                                )
-                            )
+                            val activeAuthUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
+                            if (activeAuthUid == uid) {
+                                // Auto-update status to REJECTED in Firestore when SENT and not converted to invoice within 30 days
+                                doc.reference.update(
+                                    mapOf(
+                                        "status" to "REJECTED",
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                ).addOnFailureListener { err ->
+                                    Log.w("BizQuoteRepo", "Deferred quote auto-expire skipped: ${err.message}")
+                                }
+                            }
                         }
 
                         val resolvedStatus = when {

@@ -115,8 +115,10 @@ import com.example.data.WarrantyTerm
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.KeyboardSafeFormDialog
 import com.example.ui.components.SkeletonCardList
 import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.components.bizQuoteOutlinedTextFieldColors
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.util.ImageBrandingHelper
 import java.util.UUID
@@ -452,105 +454,12 @@ fun WarrantyTermEditorDialog(
     var titleError by remember { mutableStateOf<String?>(null) }
     var contentError by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
+    val fieldColors = bizQuoteOutlinedTextFieldColors()
+
+    KeyboardSafeFormDialog(
+        title = if (initialTerm == null) "Add Warranty Term" else "Edit Warranty Term",
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = if (initialTerm == null) "Add Warranty Term" else "Edit Warranty Term",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = title,
-                    onValueChange = {
-                        title = it.take(120)
-                        titleError = null
-                    },
-                    label = { Text("Clause Title *") },
-                    placeholder = { Text("e.g., Manufacturing Defect Coverage") },
-                    singleLine = true,
-                    isError = titleError != null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("warranty_term_title_input")
-                )
-                FieldErrorText(titleError)
-
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = {
-                        content = it.take(1000)
-                        contentError = null
-                    },
-                    label = { Text("Warranty Clause Text *") },
-                    placeholder = { Text("Describe coverage scope, exclusions, or claim instructions...") },
-                    minLines = 3,
-                    maxLines = 6,
-                    isError = contentError != null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("warranty_term_content_input")
-                )
-                FieldErrorText(contentError)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pre-select by default",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Auto-checked on new warranty certificates",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = defaultSelected,
-                        onCheckedChange = { defaultSelected = it },
-                        modifier = Modifier.testTag("warranty_term_default_switch")
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Active template",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "Show this clause in the warranty builder",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = isActive,
-                        onCheckedChange = { isActive = it },
-                        modifier = Modifier.testTag("warranty_term_active_switch")
-                    )
-                }
-            }
-        },
+        testTagValue = "warranty_term_editor_dialog",
         dismissButton = {
             OutlinedButton(
                 onClick = onDismiss,
@@ -588,7 +497,90 @@ fun WarrantyTermEditorDialog(
                 Text("Save Clause", fontWeight = FontWeight.SemiBold)
             }
         }
-    )
+    ) {
+        OutlinedTextField(
+            value = title,
+            onValueChange = {
+                title = it.take(120)
+                titleError = null
+            },
+            label = { Text("Clause Title *") },
+            placeholder = { Text("e.g., Manufacturing Defect Coverage") },
+            singleLine = true,
+            isError = titleError != null,
+            colors = fieldColors,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("warranty_term_title_input")
+        )
+        FieldErrorText(titleError)
+
+        OutlinedTextField(
+            value = content,
+            onValueChange = {
+                content = it.take(1000)
+                contentError = null
+            },
+            label = { Text("Warranty Clause Text *") },
+            placeholder = { Text("Describe coverage scope, exclusions, or claim instructions...") },
+            minLines = 3,
+            maxLines = 6,
+            isError = contentError != null,
+            colors = fieldColors,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("warranty_term_content_input")
+        )
+        FieldErrorText(contentError)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Pre-select by default",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Auto-checked on new warranty certificates",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = defaultSelected,
+                onCheckedChange = { defaultSelected = it },
+                modifier = Modifier.testTag("warranty_term_default_switch")
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Active template",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    text = "Show this clause in the warranty builder",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Switch(
+                checked = isActive,
+                onCheckedChange = { isActive = it },
+                modifier = Modifier.testTag("warranty_term_active_switch")
+            )
+        }
+    }
 }
 
 // =========================================================================
@@ -1623,83 +1615,80 @@ fun WarrantyBuilderScreen(
                     it.phone.lowercase().contains(q)
             }
         }
-        AlertDialog(
+        KeyboardSafeFormDialog(
+            title = "Select Customer",
             onDismissRequest = { showCustomerPicker = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Select Customer", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = customerSearch,
-                        onValueChange = { customerSearch = it },
-                        placeholder = { Text("Search customer...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (matchingCustomers.isEmpty()) {
-                        Text(
-                            text = "No customers found. Add a customer in the Customers tab first.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 320.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(matchingCustomers, key = { it.id }) { cust ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selectedCustomer?.id == cust.id) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            selectedCustomer = cust
-                                            // Prefill customer's saved address (or empty for entry)
-                                            customerAddressInput = cust.address.trim()
-                                            alsoUpdateMasterAddress = false
-                                            customerError = null
-                                            addressError = null
-                                            showCustomerPicker = false
-                                        }
-                                        .testTag("warranty_pick_customer_${cust.id}")
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = cust.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        if (cust.address.isNotBlank()) {
-                                            Text(
-                                                text = cust.address,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        } else {
-                                            Text(
-                                                text = "No address saved (can be entered on certificate)",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
+            testTagValue = "warranty_customer_picker_dialog",
+            dismissButton = {},
+            confirmButton = {
+                TextButton(
+                    onClick = { showCustomerPicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Close") }
+            }
+        ) {
+            OutlinedTextField(
+                value = customerSearch,
+                onValueChange = { customerSearch = it },
+                placeholder = { Text("Search customer...") },
+                singleLine = true,
+                colors = bizQuoteOutlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (matchingCustomers.isEmpty()) {
+                Text(
+                    text = "No customers found. Add a customer in the Customers tab first.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                matchingCustomers.forEach { cust ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selectedCustomer?.id == cust.id) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedCustomer = cust
+                                customerAddressInput = cust.address.trim()
+                                alsoUpdateMasterAddress = false
+                                customerError = null
+                                addressError = null
+                                showCustomerPicker = false
+                            }
+                            .testTag("warranty_pick_customer_${cust.id}")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = cust.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (cust.address.isNotBlank()) {
+                                Text(
+                                    text = cust.address,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    text = "No address saved (can be entered on certificate)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCustomerPicker = false }) { Text("Close") }
             }
-        )
+        }
     }
 
     // Product Picker Dialog
@@ -1714,76 +1703,74 @@ fun WarrantyBuilderScreen(
                     it.description.lowercase().contains(q)
             }
         }
-        AlertDialog(
+        KeyboardSafeFormDialog(
+            title = "Select Product",
             onDismissRequest = { showProductPicker = false },
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Select Product", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = productSearch,
-                        onValueChange = { productSearch = it },
-                        placeholder = { Text("Search product or SKU...") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (matchingProducts.isEmpty()) {
-                        Text(
-                            text = "No products found. Add a product in the Products tab first.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.heightIn(max = 320.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(matchingProducts, key = { it.id }) { prod ->
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = if (selectedProduct?.id == prod.id) {
-                                        MaterialTheme.colorScheme.primaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            selectedProduct = prod
-                                            productError = null
-                                            showProductPicker = false
-                                        }
-                                        .testTag("warranty_pick_product_${prod.id}")
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = prod.name,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        if (prod.sku.isNotBlank() || prod.description.isNotBlank()) {
-                                            Text(
-                                                text = listOfNotNull(
-                                                    prod.sku.takeIf { it.isNotBlank() }?.let { "SKU: $it" },
-                                                    prod.description.takeIf { it.isNotBlank() }
-                                                ).joinToString(" • "),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
+            testTagValue = "warranty_product_picker_dialog",
+            dismissButton = {},
+            confirmButton = {
+                TextButton(
+                    onClick = { showProductPicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Close") }
+            }
+        ) {
+            OutlinedTextField(
+                value = productSearch,
+                onValueChange = { productSearch = it },
+                placeholder = { Text("Search product or SKU...") },
+                singleLine = true,
+                colors = bizQuoteOutlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (matchingProducts.isEmpty()) {
+                Text(
+                    text = "No products found. Add a product in the Products tab first.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                matchingProducts.forEach { prod ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selectedProduct?.id == prod.id) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedProduct = prod
+                                productError = null
+                                showProductPicker = false
+                            }
+                            .testTag("warranty_pick_product_${prod.id}")
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = prod.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (prod.sku.isNotBlank() || prod.description.isNotBlank()) {
+                                Text(
+                                    text = listOfNotNull(
+                                        prod.sku.takeIf { it.isNotBlank() }?.let { "SKU: $it" },
+                                        prod.description.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showProductPicker = false }) { Text("Close") }
             }
-        )
+        }
     }
 
     // Start Date Picker Dialog
@@ -1839,11 +1826,22 @@ fun WarrantyCertificatePreviewDialog(
     businessProfile: BusinessProfile?,
     onDownloadPdf: () -> Unit,
     onSendWhatsApp: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    useDialogWindow: Boolean = false
 ) {
     val semantic = LocalSemanticStatusColors.current
     val logoBitmap = remember(businessProfile?.logoBase64) {
         businessProfile?.logoBase64?.takeIf { it.isNotBlank() }?.let {
+            ImageBrandingHelper.base64ToBitmap(it)?.asImageBitmap()
+        }
+    }
+    val headerBitmap = remember(businessProfile?.headerBase64) {
+        businessProfile?.headerBase64?.takeIf { it.isNotBlank() }?.let {
+            ImageBrandingHelper.base64ToBitmap(it)?.asImageBitmap()
+        }
+    }
+    val footerBitmap = remember(businessProfile?.footerBase64) {
+        businessProfile?.footerBase64?.takeIf { it.isNotBlank() }?.let {
             ImageBrandingHelper.base64ToBitmap(it)?.asImageBitmap()
         }
     }
@@ -1857,32 +1855,9 @@ fun WarrantyCertificatePreviewDialog(
     val surfaceArgb = surfaceColor.toArgb()
     val surfaceIsLight = surfaceColor.luminance() > 0.5f
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
-        )
-    ) {
-        val dialogView = LocalView.current
-        SideEffect {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                window.setDimAmount(0f)
-                window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
-                @Suppress("DEPRECATION")
-                window.statusBarColor = surfaceArgb
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = surfaceArgb
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.isAppearanceLightStatusBars = surfaceIsLight
-                controller.isAppearanceLightNavigationBars = surfaceIsLight
-                ViewCompat.requestApplyInsets(window.decorView)
-            }
-        }
+    BackHandler(enabled = !useDialogWindow, onBack = onDismiss)
 
+    val previewScaffold: @Composable () -> Unit = {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -2084,6 +2059,19 @@ fun WarrantyCertificatePreviewDialog(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        // Optional Custom Header Banner (matches generated PDF)
+                        if (headerBitmap != null) {
+                            Image(
+                                bitmap = headerBitmap,
+                                contentDescription = "Warranty header banner",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 72.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                            )
+                        }
+
                         // Issuer Company Header
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2094,7 +2082,7 @@ fun WarrantyCertificatePreviewDialog(
                                 Image(
                                     bitmap = logoBitmap,
                                     contentDescription = "Business logo",
-                                    contentScale = ContentScale.Crop,
+                                    contentScale = ContentScale.Fit,
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(RoundedCornerShape(10.dp))
@@ -2314,9 +2302,59 @@ fun WarrantyCertificatePreviewDialog(
                                 }
                             }
                         }
+
+                        // Optional Custom Footer Banner (matches generated PDF)
+                        if (footerBitmap != null) {
+                            Image(
+                                bitmap = footerBitmap,
+                                contentDescription = "Warranty footer banner",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                            )
+                        }
                     }
                 }
             }
+        }
+    }
+
+    if (useDialogWindow) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            val dialogView = LocalView.current
+            SideEffect {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                if (window != null) {
+                    window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                    window.setDimAmount(0f)
+                    window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = surfaceArgb
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = surfaceArgb
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    controller.isAppearanceLightStatusBars = surfaceIsLight
+                    controller.isAppearanceLightNavigationBars = surfaceIsLight
+                    ViewCompat.requestApplyInsets(window.decorView)
+                }
+            }
+            previewScaffold()
+        }
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            previewScaffold()
         }
     }
 }

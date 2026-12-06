@@ -18,34 +18,57 @@ const DEFAULT_DATABASE_ID =
   process.env.FIRESTORE_DATABASE_ID ||
   "ai-studio-android-bizquote-1f2701de-e927-414e-ba9f-8cc50ceb2086";
 
+const FUNCTION_REGION = (process.env.FUNCTION_REGION || "asia-south1").trim();
+
 const razorpayKeySecretParam = defineSecret("RAZORPAY_KEY_SECRET");
 const razorpayWebhookSecretParam = defineSecret("RAZORPAY_WEBHOOK_SECRET");
 
+// Reuse Firestore client, store, services, and HTTP handler across warm Cloud Function invocations
+// to avoid per-request initialization overhead.
+let cachedHandler = null;
+let cachedConfigSignature = "";
+
+function getOrCreateCachedHandler() {
+  const databaseId = process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID;
+  const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || "").trim();
+  const razorpayKeySecret = razorpayKeySecretParam.value().trim();
+  const razorpayWebhookSecret = razorpayWebhookSecretParam.value().trim();
+  const signature = `${databaseId}|${razorpayKeyId}|${razorpayKeySecret.length}|${razorpayWebhookSecret.length}`;
+
+  if (cachedHandler && cachedConfigSignature === signature) {
+    return cachedHandler;
+  }
+
+  const db = getFirestore(admin.app(), databaseId);
+  const store = createFirestorePaymentStore(db);
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId,
+      razorpayKeySecret,
+      razorpayWebhookSecret,
+    },
+    store,
+  });
+  const entitlementService = createEntitlementService({ store });
+  const auth = admin.auth();
+  cachedHandler = createHttpHandler({
+    paymentService,
+    entitlementService,
+    verifyIdToken: (token) => auth.verifyIdToken(token),
+  });
+  cachedConfigSignature = signature;
+  return cachedHandler;
+}
+
 exports.paymentApi = onRequest(
   {
-    region: "us-central1",
+    region: FUNCTION_REGION,
     invoker: "public",
     cors: true,
     secrets: [razorpayKeySecretParam, razorpayWebhookSecretParam],
   },
   async (req, res) => {
-    const databaseId = process.env.FIRESTORE_DATABASE_ID || DEFAULT_DATABASE_ID;
-    const db = getFirestore(admin.app(), databaseId);
-    const store = createFirestorePaymentStore(db);
-    const paymentService = createPaymentService({
-      config: {
-        razorpayKeyId: (process.env.RAZORPAY_KEY_ID || "").trim(),
-        razorpayKeySecret: razorpayKeySecretParam.value().trim(),
-        razorpayWebhookSecret: razorpayWebhookSecretParam.value().trim(),
-      },
-      store,
-    });
-    const entitlementService = createEntitlementService({ store });
-    const handler = createHttpHandler({
-      paymentService,
-      entitlementService,
-      verifyIdToken: (token) => admin.auth().verifyIdToken(token),
-    });
+    const handler = getOrCreateCachedHandler();
     return handler(req, res);
   }
 );

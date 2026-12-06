@@ -662,3 +662,271 @@ test("Router supports /paymentApi path prefix, stringified JSON bodies, Content-
   await handler({ method: "OPTIONS", path: "/api/create-order", headers: {} }, optionsRes);
   assert.equal(optionsRes.statusCode, 204);
 });
+
+test("createOrder reuses recent CREATED order for matching checkoutRef and avoids duplicate Razorpay calls", async () => {
+  const store = createInMemoryStore();
+  store.findReusableOrderByCheckoutRef = async (
+    uid,
+    checkoutRef,
+    { planType, quantity, amountPaise, minCreatedAtMillis }
+  ) => {
+    for (const [k, doc] of store.ordersByUser.entries()) {
+      if (
+        k.startsWith(`${uid}:`) &&
+        doc.checkoutRef === checkoutRef &&
+        doc.status === "CREATED" &&
+        doc.planType === planType &&
+        doc.quantity === quantity &&
+        doc.amountPaise === amountPaise &&
+        Number(doc.createdAtMillis || 0) >= minCreatedAtMillis
+      ) {
+        return { ...doc };
+      }
+    }
+    return null;
+  };
+
+  let createCalls = 0;
+  let now = 1_750_000_000_000;
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: {
+      async createOrder({ amountPaise, currency, receipt }) {
+        createCalls += 1;
+        return { id: `order_Reuse00${createCalls}`, amount: amountPaise, currency, receipt, status: "created" };
+      },
+      async fetchPayment() {
+        throw new Error("Unexpected fetchPayment");
+      },
+    },
+    nowMs: () => now,
+  });
+
+  const first = await paymentService.createOrder({
+    uid: "user_alice",
+    planType: PLAN_MONTHLY_PREMIUM,
+    quantity: 1,
+    checkoutRef: "ref_retry_123",
+  });
+  assert.equal(first.orderId, "order_Reuse001");
+  assert.equal(first.reusedExistingOrder, false);
+  assert.equal(createCalls, 1);
+
+  // Retry 15 seconds later with same checkoutRef & plan -> reuses existing order without hitting Razorpay API
+  now += 15_000;
+  const second = await paymentService.createOrder({
+    uid: "user_alice",
+    planType: PLAN_MONTHLY_PREMIUM,
+    quantity: 1,
+    checkoutRef: "ref_retry_123",
+  });
+  assert.equal(second.orderId, "order_Reuse001");
+  assert.equal(second.reusedExistingOrder, true);
+  assert.equal(createCalls, 1);
+
+  // Different plan with same ref -> creates a new order
+  const differentPlan = await paymentService.createOrder({
+    uid: "user_alice",
+    planType: PLAN_PER_QUOTATION,
+    quantity: 5,
+    checkoutRef: "ref_retry_123",
+  });
+  assert.equal(differentPlan.orderId, "order_Reuse002");
+  assert.equal(differentPlan.reusedExistingOrder, false);
+  assert.equal(createCalls, 2);
+});
+
+test("POST /api/verify-payment returns inline entitlement + X-Response-Time-Ms header", async () => {
+  const store = createInMemoryStore();
+  const paymentsById = new Map();
+  let seq = 0;
+  const now = 1_750_000_000_000;
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: {
+      async createOrder({ amountPaise, currency, receipt }) {
+        seq += 1;
+        return { id: `order_Fast00${seq}`, amount: amountPaise, currency, receipt, status: "created" };
+      },
+      async fetchPayment(paymentId) {
+        return paymentsById.get(paymentId);
+      },
+    },
+    nowMs: () => now,
+  });
+
+  const mockEntitlementService = {
+    async getEntitlements({ uid }) {
+      const user = store.users.get(uid) || {};
+      return {
+        periodId: "2026-12",
+        effectivePlan: user.subscriptionPlan || "FREE",
+        isPremiumActive: user.subscriptionPlan === PLAN_MONTHLY_PREMIUM,
+        premiumExpiresAtMillis: user.subscriptionExpiresAtMillis || 0,
+        purchasedCreditsRemaining: user.paidQuotationCredits || 0,
+      };
+    },
+  };
+
+  const handler = createHttpHandler({
+    paymentService,
+    entitlementService: mockEntitlementService,
+    verifyIdToken: async (tok) => (tok === "valid_alice_token" ? { uid: "user_alice" } : Promise.reject(new Error("bad"))),
+  });
+
+  const orderRes = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/create-order",
+      headers: { authorization: "Bearer valid_alice_token" },
+      body: { planType: PLAN_MONTHLY_PREMIUM },
+    },
+    orderRes
+  );
+  assert.equal(orderRes.statusCode, 200);
+  const orderId = orderRes.body.orderId;
+
+  const paymentId = "pay_Fast001";
+  paymentsById.set(paymentId, {
+    id: paymentId,
+    order_id: orderId,
+    amount: 10000,
+    currency: "INR",
+    status: "captured",
+  });
+  const sig = computePaymentSignature(orderId, paymentId, TEST_KEY_SECRET);
+
+  const headersMap = {};
+  const verifyRes = {
+    statusCode: 200,
+    body: null,
+    set(k, v) {
+      headersMap[k.toLowerCase()] = v;
+      return this;
+    },
+    status(c) {
+      this.statusCode = c;
+      return this;
+    },
+    json(b) {
+      this.body = b;
+      return this;
+    },
+  };
+  await handler(
+    {
+      method: "POST",
+      path: "/api/verify-payment",
+      headers: { authorization: "Bearer valid_alice_token" },
+      body: {
+        razorpay_order_id: orderId,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: sig,
+      },
+    },
+    verifyRes
+  );
+
+  assert.equal(verifyRes.statusCode, 200);
+  assert.equal(verifyRes.body.verified, true);
+  assert.ok(verifyRes.body.entitlement, "verify-payment should embed inline entitlement summary");
+  assert.equal(verifyRes.body.entitlement.isPremiumActive, true);
+  assert.equal(typeof verifyRes.body.serverTimingMs, "number");
+  assert.ok(headersMap["x-response-time-ms"] !== undefined);
+});
+
+test("GET /api/payment-status/:orderId reconciles interrupted order captured at Razorpay and blocks non-owners", async () => {
+  const store = createInMemoryStore();
+  const orderPayments = new Map();
+  const now = 1_750_000_000_000;
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: {
+      async createOrder({ amountPaise, currency, receipt }) {
+        return { id: "order_Reconcile01", amount: amountPaise, currency, receipt, status: "created" };
+      },
+      async fetchPayment() {
+        throw new Error("Unused");
+      },
+      async fetchOrderPayments(orderId) {
+        return orderPayments.get(orderId) || [];
+      },
+    },
+    nowMs: () => now,
+  });
+
+  const handler = createHttpHandler({
+    paymentService,
+    verifyIdToken: async (tok) => {
+      if (tok === "valid_alice_token") return { uid: "user_alice" };
+      if (tok === "valid_bob_token") return { uid: "user_bob" };
+      throw new Error("bad token");
+    },
+  });
+
+  const createRes = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/create-order",
+      headers: { authorization: "Bearer valid_alice_token" },
+      body: { planType: PLAN_PER_QUOTATION, quantity: 5 },
+    },
+    createRes
+  );
+  assert.equal(createRes.statusCode, 200);
+
+  // Bob cannot inspect Alice's order
+  const bobRes = createMockRes();
+  await handler(
+    {
+      method: "GET",
+      path: "/api/payment-status/order_Reconcile01",
+      headers: { authorization: "Bearer valid_bob_token" },
+    },
+    bobRes
+  );
+  assert.equal(bobRes.statusCode, 404);
+
+  // Razorpay has captured payment while app callback was dropped
+  orderPayments.set("order_Reconcile01", [
+    {
+      id: "pay_CapturedOffline01",
+      order_id: "order_Reconcile01",
+      amount: 5000,
+      currency: "INR",
+      status: "captured",
+    },
+  ]);
+
+  const statusRes = createMockRes();
+  await handler(
+    {
+      method: "GET",
+      path: "/api/payment-status/order_Reconcile01",
+      headers: { authorization: "Bearer valid_alice_token" },
+    },
+    statusRes
+  );
+  assert.equal(statusRes.statusCode, 200);
+  assert.equal(statusRes.body.verified, true);
+  assert.equal(statusRes.body.paymentId, "pay_CapturedOffline01");
+  assert.equal(store.users.get("user_alice").paidQuotationCredits, 5);
+});
+

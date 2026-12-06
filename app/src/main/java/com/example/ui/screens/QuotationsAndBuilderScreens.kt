@@ -161,6 +161,8 @@ import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.SkeletonCardList
 import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.components.bizQuoteOutlinedTextFieldColors
+import com.example.ui.components.rememberIsImeVisible
 import com.example.util.AppErrorHandler
 import com.example.util.FormValidators
 import com.example.util.ImageBrandingHelper
@@ -205,7 +207,9 @@ fun QuotationsDashboardScreen(
     homeDocumentMode: String = "QUOTATIONS",
     onChangeHomeDocumentMode: (String) -> Unit = {},
     onCreateNewWarranty: () -> Unit = {},
-    onDeleteWarranty: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.success(Unit)) }
+    onDeleteWarranty: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.success(Unit)) },
+    onOpenQuotationPreview: ((Quotation, Boolean, (Quotation) -> Unit) -> Unit)? = null,
+    onOpenWarrantyPreview: ((WarrantyCertificate) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -568,7 +572,13 @@ fun QuotationsDashboardScreen(
                     entitlementSummary = entitlementSummary,
                     onCreateWarrantyClick = onCreateNewWarranty,
                     onUpgradeClick = onOpenPlansAndBilling,
-                    onPreviewWarranty = { previewWarranty = it },
+                    onPreviewWarranty = { target ->
+                        if (onOpenWarrantyPreview != null) {
+                            onOpenWarrantyPreview(target)
+                        } else {
+                            previewWarranty = target
+                        }
+                    },
                     onDownloadPdf = { exportWarrantyAsync(it, shareToWhatsApp = false) },
                     onSendWhatsApp = { exportWarrantyAsync(it, shareToWhatsApp = true) },
                     onDeleteWarranty = onDeleteWarranty,
@@ -775,12 +785,7 @@ fun QuotationsDashboardScreen(
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        ),
+                        colors = bizQuoteOutlinedTextFieldColors(),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("search_quotations_input")
@@ -972,8 +977,14 @@ fun QuotationsDashboardScreen(
                                 quotation = quotation,
                                 currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹",
                                 onPreview = {
-                                    previewAsInvoice = isConverted
-                                    previewQuotation = quotation
+                                    if (onOpenQuotationPreview != null) {
+                                        onOpenQuotationPreview(quotation, isConverted) { qToConvert ->
+                                            handleStartConvertToInvoice(qToConvert)
+                                        }
+                                    } else {
+                                        previewAsInvoice = isConverted
+                                        previewQuotation = quotation
+                                    }
                                 },
                                 onEdit = { onEditQuotation(quotation) },
                                 onDuplicate = { onDuplicateQuotation(quotation) },
@@ -2336,6 +2347,7 @@ fun QuotationBuilderScreen(
     val builderScope = rememberCoroutineScope()
     val builderHaptic = LocalHapticFeedback.current
     var exportingBuilderPdfLabel by remember { mutableStateOf<String?>(null) }
+    val isImeVisible = rememberIsImeVisible()
 
     Column(
         modifier = Modifier
@@ -2348,7 +2360,7 @@ fun QuotationBuilderScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = if (isImeVisible) 8.dp else 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2432,47 +2444,49 @@ fun QuotationBuilderScreen(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
 
-        // Compact Step Readiness Summary Strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag("builder_step_progress_bar"),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val stepChips = listOf(
-                Triple("1. Client", selectedCustomer != null, "step_chip_client"),
-                Triple("2. Items (${lineItems.size})", lineItems.isNotEmpty(), "step_chip_items"),
-                Triple("3. T&Cs (${selectedTermContents.size})", selectedTermContents.isNotEmpty(), "step_chip_terms")
-            )
-            stepChips.forEach { (label, completed, tag) ->
-                Surface(
-                    shape = RoundedCornerShape(99.dp),
-                    color = if (completed) statusColors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (completed) statusColors.successBorder else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .semantics(mergeDescendants = true) {}
-                        .testTag(tag)
-                ) {
-                    Text(
-                        text = if (completed) "✓ $label" else label,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium
+        // Compact Step Readiness Summary Strip (collapses while typing so form viewport stays generous)
+        if (!isImeVisible) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("builder_step_progress_bar"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val stepChips = listOf(
+                    Triple("1. Client", selectedCustomer != null, "step_chip_client"),
+                    Triple("2. Items (${lineItems.size})", lineItems.isNotEmpty(), "step_chip_items"),
+                    Triple("3. T&Cs (${selectedTermContents.size})", selectedTermContents.isNotEmpty(), "step_chip_terms")
+                )
+                stepChips.forEach { (label, completed, tag) ->
+                    Surface(
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (completed) statusColors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            1.dp,
+                            if (completed) statusColors.successBorder else MaterialTheme.colorScheme.outline
                         ),
-                        color = if (completed) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                        modifier = Modifier
+                            .semantics(mergeDescendants = true) {}
+                            .testTag(tag)
+                    ) {
+                        Text(
+                            text = if (completed) "✓ $label" else label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            color = if (completed) statusColors.onSuccessContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 1.dp)
 
         AnimatedVisibility(
             visible = exportingBuilderPdfLabel != null,
@@ -2877,10 +2891,7 @@ fun QuotationBuilderScreen(
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
                                         shape = RoundedCornerShape(10.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                                        ),
+                                        colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("line_item_qty_input")
@@ -2898,10 +2909,7 @@ fun QuotationBuilderScreen(
                                         isError = lineItemErrors.containsKey("unit"),
                                         singleLine = true,
                                         shape = RoundedCornerShape(10.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                                        ),
+                                        colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("line_item_unit_input")
@@ -2926,10 +2934,7 @@ fun QuotationBuilderScreen(
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
                                         shape = RoundedCornerShape(10.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                                        ),
+                                        colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("line_item_rate_input")
@@ -2948,10 +2953,7 @@ fun QuotationBuilderScreen(
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
                                         shape = RoundedCornerShape(10.dp),
-                                        colors = OutlinedTextFieldDefaults.colors(
-                                            focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                            unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                                        ),
+                                        colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("line_item_tax_input")
@@ -3517,8 +3519,8 @@ fun QuotationBuilderScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 16.dp, vertical = if (isImeVisible) 8.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isImeVisible) 6.dp else 10.dp)
         ) {
             if (quoteErrors.isNotEmpty()) {
                 ValidationErrorBanner(
@@ -3526,20 +3528,22 @@ fun QuotationBuilderScreen(
                     testTagValue = "quote_builder_error_banner"
                 )
             }
-            Text(
-                text = buildString {
-                    append("Subtotal ${PdfAndWhatsAppHelper.formatCurrency(subtotal, currencySymbol)}")
-                    append(" · GST ${PdfAndWhatsAppHelper.formatCurrency(taxTotal, currencySymbol)}")
-                    if (discountAmount > 0.0) {
-                        append(" · Disc -${PdfAndWhatsAppHelper.formatCurrency(discountAmount, currencySymbol)}")
-                    }
-                },
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("builder_price_breakdown")
-            )
+            if (!isImeVisible) {
+                Text(
+                    text = buildString {
+                        append("Subtotal ${PdfAndWhatsAppHelper.formatCurrency(subtotal, currencySymbol)}")
+                        append(" · GST ${PdfAndWhatsAppHelper.formatCurrency(taxTotal, currencySymbol)}")
+                        if (discountAmount > 0.0) {
+                            append(" · Disc -${PdfAndWhatsAppHelper.formatCurrency(discountAmount, currencySymbol)}")
+                        }
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("builder_price_breakdown")
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -3833,7 +3837,8 @@ fun QuotationDetailPreviewDialog(
     onDismiss: () -> Unit,
     onConvertToInvoice: ((Quotation) -> Unit)? = null,
     onDownloadPdf: (Quotation, Boolean, Boolean) -> Unit,
-    onSendWhatsApp: (Quotation, Boolean, Boolean) -> Unit
+    onSendWhatsApp: (Quotation, Boolean, Boolean) -> Unit,
+    useDialogWindow: Boolean = false
 ) {
     val isConverted = quotation.isConvertedToInvoice()
     var showAsInvoice by remember(quotation.id, isConverted, initialShowAsInvoice) {
@@ -3885,32 +3890,9 @@ fun QuotationDetailPreviewDialog(
         keyboardController?.hide()
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = true
-        )
-    ) {
-        val dialogView = LocalView.current
-        SideEffect {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
-                window.setDimAmount(0f)
-                window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
-                @Suppress("DEPRECATION")
-                window.statusBarColor = surfaceArgb
-                @Suppress("DEPRECATION")
-                window.navigationBarColor = surfaceArgb
-                val controller = WindowCompat.getInsetsController(window, window.decorView)
-                controller.isAppearanceLightStatusBars = surfaceIsLight
-                controller.isAppearanceLightNavigationBars = surfaceIsLight
-                ViewCompat.requestApplyInsets(window.decorView)
-            }
-        }
+    BackHandler(enabled = !useDialogWindow, onBack = onDismiss)
 
+    val previewScaffold: @Composable () -> Unit = {
         Scaffold(
             modifier = Modifier
                 .fillMaxSize()
@@ -4216,15 +4198,15 @@ fun QuotationDetailPreviewDialog(
                         .widthIn(max = 680.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Custom Header Banner Image Strip
+                        // Custom Header Banner Image Strip (aspect-fit to match exported PDF)
                         if (headerImg != null) {
                             Image(
                                 bitmap = headerImg,
                                 contentDescription = "Custom Header Banner Image",
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(52.dp)
+                                    .heightIn(max = 68.dp)
                             )
                         } else {
                             Row(
@@ -4282,6 +4264,7 @@ fun QuotationDetailPreviewDialog(
                                             Image(
                                                 bitmap = logoImg,
                                                 contentDescription = "Business Logo",
+                                                contentScale = ContentScale.Fit,
                                                 modifier = Modifier
                                                     .size(38.dp)
                                                     .clip(RoundedCornerShape(8.dp))
@@ -4700,10 +4683,10 @@ fun QuotationDetailPreviewDialog(
                             Image(
                                 bitmap = footerImg,
                                 contentDescription = "Custom Footer Banner Image",
-                                contentScale = ContentScale.Crop,
+                                contentScale = ContentScale.Fit,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(36.dp)
+                                    .heightIn(max = 48.dp)
                             )
                         } else {
                             Row(
@@ -4736,6 +4719,43 @@ fun QuotationDetailPreviewDialog(
                     }
                 }
             }
+        }
+    }
+
+    if (useDialogWindow) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                decorFitsSystemWindows = false
+            )
+        ) {
+            val dialogView = LocalView.current
+            SideEffect {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                if (window != null) {
+                    window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                    window.setDimAmount(0f)
+                    window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
+                    @Suppress("DEPRECATION")
+                    window.statusBarColor = surfaceArgb
+                    @Suppress("DEPRECATION")
+                    window.navigationBarColor = surfaceArgb
+                    val controller = WindowCompat.getInsetsController(window, window.decorView)
+                    controller.isAppearanceLightStatusBars = surfaceIsLight
+                    controller.isAppearanceLightNavigationBars = surfaceIsLight
+                    ViewCompat.requestApplyInsets(window.decorView)
+                }
+            }
+            previewScaffold()
+        }
+    } else {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            previewScaffold()
         }
     }
 }

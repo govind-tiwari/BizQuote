@@ -1,9 +1,11 @@
 package com.example
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -14,12 +16,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -49,10 +52,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,8 +73,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.MutableCreationExtras
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -87,6 +99,7 @@ import com.example.ui.screens.CustomersCrudScreen
 import com.example.ui.screens.OnboardingTourOverlay
 import com.example.ui.screens.ProductsCrudScreen
 import com.example.ui.screens.QuotationBuilderScreen
+import com.example.ui.screens.QuotationDetailPreviewDialog
 import com.example.ui.screens.QuotationsDashboardScreen
 import com.example.ui.screens.RazorpayCheckoutUiState
 import com.example.ui.screens.RazorpayPlansAndCheckoutDialog
@@ -107,6 +120,7 @@ import com.example.util.RazorpayPaymentClient
 import com.example.util.RazorpaySdkCallback
 import kotlinx.coroutines.launch
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -117,6 +131,7 @@ import com.razorpay.PaymentResultWithDataListener
 class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ensureFirebaseInitialized(this)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -170,47 +185,125 @@ private enum class BizQuoteTab(
     BUSINESS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_business")
 }
 
+private fun ensureFirebaseInitialized(context: Context): Boolean {
+    val appContext = context.applicationContext ?: context
+    return runCatching {
+        if (FirebaseApp.getApps(appContext).isEmpty()) {
+            FirebaseApp.initializeApp(appContext)
+        }
+        FirebaseApp.getApps(appContext).isNotEmpty()
+    }.onFailure { err ->
+        Log.w("BizQuoteStartup", "Firebase initialization deferred or unavailable: ${err.message}", err)
+    }.getOrDefault(false)
+}
+
+internal class SessionViewModelStoreOwner(
+    private val application: Application?
+) : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+    override val viewModelStore: ViewModelStore = ViewModelStore()
+
+    override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+        get() = if (application != null) {
+            ViewModelProvider.AndroidViewModelFactory.getInstance(application)
+        } else {
+            ViewModelProvider.NewInstanceFactory()
+        }
+
+    override val defaultViewModelCreationExtras: CreationExtras
+        get() = MutableCreationExtras().apply {
+            if (application != null) {
+                set(APPLICATION_KEY, application)
+            }
+        }
+}
+
+private data class RootQuotationPreviewState(
+    val quotation: Quotation,
+    val initialShowAsInvoice: Boolean,
+    val onConvertToInvoice: ((Quotation) -> Unit)?
+)
+
 @Composable
 fun BizQuoteRootApp() {
     val context = LocalContext.current
-    val prefsStore = remember(context) { UserPreferencesStore(context.applicationContext) }
+    val appContext = context.applicationContext ?: context
+    val application = appContext as? Application
+    val prefsStore = remember(appContext) { UserPreferencesStore(appContext) }
+    val firebaseReady = remember(appContext) { ensureFirebaseInitialized(appContext) }
     var loginIdentifier by rememberSaveable { mutableStateOf("") }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember {
+        mutableStateOf(
+            if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+        )
+    }
+    var authSessionEpoch by rememberSaveable { mutableIntStateOf(0) }
+    var signedOutExplicitly by rememberSaveable { mutableStateOf(false) }
 
     val activePrefsUserId = currentUser?.uid ?: "guest"
     var appearanceState by remember(activePrefsUserId) {
         mutableStateOf(prefsStore.loadState(activePrefsUserId))
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(firebaseReady) {
+        val firebaseAuth = if (firebaseReady) runCatching { Firebase.auth }.getOrNull() else null
+        var lastObservedUid = firebaseAuth?.currentUser?.uid
         val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+            val nextUser = auth.currentUser
+            val nextUid = nextUser?.uid
+            if (nextUid != lastObservedUid) {
+                authSessionEpoch += 1
+                if (nextUid == null) {
+                    loginIdentifier = ""
+                }
+                lastObservedUid = nextUid
+            }
+            currentUser = nextUser
         }
-        Firebase.auth.addAuthStateListener(listener)
+        firebaseAuth?.addAuthStateListener(listener)
         onDispose {
-            Firebase.auth.removeAuthStateListener(listener)
+            firebaseAuth?.removeAuthStateListener(listener)
         }
     }
 
     MyApplicationTheme(appearanceState = appearanceState) {
         if (currentUser == null) {
             AuthScreen(
+                suppressAutoSignIn = signedOutExplicitly,
                 onAuthSuccess = { enteredId ->
+                    signedOutExplicitly = false
                     loginIdentifier = enteredId
-                    currentUser = Firebase.auth.currentUser
+                    authSessionEpoch += 1
+                    currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
                 }
             )
         } else {
             val uid = currentUser!!.uid
             val defaultIdentifier = loginIdentifier.ifBlank { currentUser?.email.orEmpty() }
-            key(uid) {
-                BizQuoteAuthenticatedWorkspace(
-                    currentUserId = uid,
-                    userEmailOrPhone = defaultIdentifier,
-                    prefsStore = prefsStore,
-                    appearanceState = appearanceState,
-                    onAppearanceStateChanged = { updated -> appearanceState = updated }
-                )
+            key(uid, authSessionEpoch) {
+                val sessionOwner = remember(uid, authSessionEpoch, application) {
+                    SessionViewModelStoreOwner(application)
+                }
+                DisposableEffect(sessionOwner) {
+                    onDispose {
+                        sessionOwner.viewModelStore.clear()
+                    }
+                }
+                CompositionLocalProvider(LocalViewModelStoreOwner provides sessionOwner) {
+                    BizQuoteAuthenticatedWorkspace(
+                        currentUserId = uid,
+                        sessionEpoch = authSessionEpoch,
+                        userEmailOrPhone = defaultIdentifier,
+                        prefsStore = prefsStore,
+                        appearanceState = appearanceState,
+                        onAppearanceStateChanged = { updated -> appearanceState = updated },
+                        onSessionSignedOut = {
+                            signedOutExplicitly = true
+                            loginIdentifier = ""
+                            authSessionEpoch += 1
+                            currentUser = null
+                        }
+                    )
+                }
             }
         }
     }
@@ -220,23 +313,24 @@ fun BizQuoteRootApp() {
 @Composable
 fun BizQuoteAuthenticatedWorkspace(
     currentUserId: String,
+    sessionEpoch: Int = 0,
     userEmailOrPhone: String,
     prefsStore: UserPreferencesStore,
     appearanceState: UserAppearanceState,
-    onAppearanceStateChanged: (UserAppearanceState) -> Unit
+    onAppearanceStateChanged: (UserAppearanceState) -> Unit,
+    onSessionSignedOut: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember { CredentialManager.create(context) }
 
     val viewModel: BizQuoteViewModel = viewModel(
-        key = currentUserId,
+        key = "$currentUserId:$sessionEpoch",
         factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[APPLICATION_KEY]) {
-                    "APPLICATION_KEY missing from CreationExtras"
-                }
-                val databaseId = app.getString(R.string.firestore_database_id)
+                val appContext = this[APPLICATION_KEY] ?: (context.applicationContext ?: context)
+                ensureFirebaseInitialized(appContext)
+                val databaseId = appContext.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
                 BizQuoteViewModel(
                     repository = BizQuoteRepository(db),
@@ -270,6 +364,7 @@ fun BizQuoteAuthenticatedWorkspace(
     var isBuildingQuotation by rememberSaveable { mutableStateOf(false) }
     var isBuildingWarranty by rememberSaveable { mutableStateOf(false) }
     var newlyCreatedWarrantyPreview by remember { mutableStateOf<WarrantyCertificate?>(null) }
+    var rootQuotationPreview by remember { mutableStateOf<RootQuotationPreviewState?>(null) }
     var editingQuotation by remember { mutableStateOf<Quotation?>(null) }
     var duplicatingQuotation by remember { mutableStateOf<Quotation?>(null) }
     var preselectedCustomerId by remember { mutableStateOf<String?>(null) }
@@ -293,6 +388,9 @@ fun BizQuoteAuthenticatedWorkspace(
         initialPlan: String = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM,
         source: String = "app"
     ) {
+        // Warm Razorpay Checkout SDK + serverless backend TLS/cold-start before user taps Pay
+        RazorpayPaymentClient.preloadCheckout(context.applicationContext)
+        viewModel.warmUpPaymentBackend()
         ProductAnalytics.track(
             name = ProductAnalytics.Event.PRICING_MODAL_OPENED,
             stage = ProductAnalytics.Stage.CONSIDERATION,
@@ -423,7 +521,9 @@ fun BizQuoteAuthenticatedWorkspace(
         val isWideScreen = maxWidth >= 600.dp
 
         Scaffold(
-            contentWindowInsets = WindowInsets.safeDrawing,
+            // Use systemBars (not safeDrawing) and consume innerPadding below so inner forms apply
+            // imePadding() exactly once instead of double-subtracting keyboard height to a blank screen.
+            contentWindowInsets = WindowInsets.systemBars,
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             floatingActionButton = {
@@ -507,6 +607,7 @@ fun BizQuoteAuthenticatedWorkspace(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 if (isWideScreen && !isBuildingQuotation && !isBuildingWarranty) {
                     NavigationRail(
@@ -683,7 +784,17 @@ fun BizQuoteAuthenticatedWorkspace(
                                         homeDocumentMode = homeDocumentMode,
                                         onChangeHomeDocumentMode = { homeDocumentMode = it },
                                         onCreateNewWarranty = { requestCreateWarranty() },
-                                        onDeleteWarranty = { id, done -> viewModel.deleteWarrantyCertificate(id, done) }
+                                        onDeleteWarranty = { id, done -> viewModel.deleteWarrantyCertificate(id, done) },
+                                        onOpenQuotationPreview = { quote, showAsInvoice, onConvert ->
+                                            rootQuotationPreview = RootQuotationPreviewState(
+                                                quotation = quote,
+                                                initialShowAsInvoice = showAsInvoice,
+                                                onConvertToInvoice = onConvert
+                                            )
+                                        },
+                                        onOpenWarrantyPreview = { warranty ->
+                                            newlyCreatedWarrantyPreview = warranty
+                                        }
                                     )
                                 }
                                 BizQuoteTab.CUSTOMERS -> {
@@ -811,7 +922,11 @@ fun BizQuoteAuthenticatedWorkspace(
                                         onSignOut = {
                                             signOutUser(
                                                 credentialManager = credentialManager,
-                                                scope = scope
+                                                scope = scope,
+                                                onBeforeSignOut = {
+                                                    viewModel.prepareForSignOut()
+                                                    onSessionSignedOut()
+                                                }
                                             )
                                         }
                                     )
@@ -822,109 +937,164 @@ fun BizQuoteAuthenticatedWorkspace(
                 }
             }
         }
-    }
 
-    if (showOnboardingTour) {
-        OnboardingTourOverlay(
-            onFinish = {
-                ProductAnalytics.track(
-                    name = ProductAnalytics.Event.ONBOARDING_COMPLETED,
-                    stage = ProductAnalytics.Stage.ACTIVATION
-                )
-                showOnboardingTour = false
-                onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
-            },
-            onSkip = {
-                ProductAnalytics.track(
-                    name = ProductAnalytics.Event.ONBOARDING_SKIPPED,
-                    stage = ProductAnalytics.Stage.ACTIVATION
-                )
-                showOnboardingTour = false
-                onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
-            }
-        )
-    }
-
-    if (quotaLimitPrompt != null) {
-        QuotaLimitReachedDialog(
-            message = quotaLimitPrompt.orEmpty(),
-            entitlement = entitlementSummary,
-            onUpgradePremium = {
-                viewModel.dismissQuotaLimitPrompt()
-                openBillingDialog(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, source = "quota_limit_dialog")
-            },
-            onBuyCredits = {
-                viewModel.dismissQuotaLimitPrompt()
-                openBillingDialog(RazorpayPaymentClient.PLAN_PER_QUOTATION, source = "quota_limit_dialog")
-            },
-            onDismiss = {
-                viewModel.dismissQuotaLimitPrompt()
-            }
-        )
-    }
-
-    if (showRazorpayBillingDialog) {
-        RazorpayPlansAndCheckoutDialog(
-            businessProfile = currentBusinessProfile,
-            payments = paymentsList,
-            checkoutState = checkoutUiState,
-            entitlementSummary = entitlementSummary,
-            initialPlanType = billingDialogInitialPlan,
-            onStartCheckout = { planType, quantity ->
-                viewModel.startRazorpayCheckout(planType = planType, quantity = quantity)
-            },
-            onRetryVerification = {
-                viewModel.retryPendingVerification()
-            },
-            onResetState = {
-                viewModel.resetCheckoutState()
-            },
-            onDismiss = {
-                showRazorpayBillingDialog = false
-                viewModel.resetCheckoutState()
-            }
-        )
-    }
-
-    if (newlyCreatedWarrantyPreview != null) {
-        val createdWarranty = newlyCreatedWarrantyPreview!!
-        WarrantyCertificatePreviewDialog(
-            warranty = createdWarranty,
-            businessProfile = currentBusinessProfile,
-            onDownloadPdf = {
-                scope.launch {
-                    PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
-                        context = context,
-                        warranty = createdWarranty,
-                        businessProfile = currentBusinessProfile
-                    ).onSuccess { export ->
-                        viewModel.showMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
-                        PdfAndWhatsAppHelper.openOrSharePdf(context, export)
-                    }.onFailure { err ->
-                        viewModel.showMessage(AppErrorHandler.mapException(err, "export warranty PDF").userSummary)
-                    }
+        if (showOnboardingTour) {
+            OnboardingTourOverlay(
+                onFinish = {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.ONBOARDING_COMPLETED,
+                        stage = ProductAnalytics.Stage.ACTIVATION
+                    )
+                    showOnboardingTour = false
+                    onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
+                },
+                onSkip = {
+                    ProductAnalytics.track(
+                        name = ProductAnalytics.Event.ONBOARDING_SKIPPED,
+                        stage = ProductAnalytics.Stage.ACTIVATION
+                    )
+                    showOnboardingTour = false
+                    onAppearanceStateChanged(prefsStore.setOnboardingCompleted(currentUserId, true))
                 }
-            },
-            onSendWhatsApp = {
-                scope.launch {
-                    PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
-                        context = context,
-                        warranty = createdWarranty,
-                        businessProfile = currentBusinessProfile
-                    ).onSuccess { export ->
-                        PdfAndWhatsAppHelper.sendWarrantyToWhatsApp(
+            )
+        }
+
+        if (quotaLimitPrompt != null) {
+            QuotaLimitReachedDialog(
+                message = quotaLimitPrompt.orEmpty(),
+                entitlement = entitlementSummary,
+                onUpgradePremium = {
+                    viewModel.dismissQuotaLimitPrompt()
+                    openBillingDialog(RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM, source = "quota_limit_dialog")
+                },
+                onBuyCredits = {
+                    viewModel.dismissQuotaLimitPrompt()
+                    openBillingDialog(RazorpayPaymentClient.PLAN_PER_QUOTATION, source = "quota_limit_dialog")
+                },
+                onDismiss = {
+                    viewModel.dismissQuotaLimitPrompt()
+                }
+            )
+        }
+
+        if (showRazorpayBillingDialog) {
+            RazorpayPlansAndCheckoutDialog(
+                businessProfile = currentBusinessProfile,
+                payments = paymentsList,
+                checkoutState = checkoutUiState,
+                entitlementSummary = entitlementSummary,
+                initialPlanType = billingDialogInitialPlan,
+                onStartCheckout = { planType, quantity ->
+                    viewModel.startRazorpayCheckout(planType = planType, quantity = quantity)
+                },
+                onRetryVerification = {
+                    viewModel.retryPendingVerification()
+                },
+                onResetState = {
+                    viewModel.resetCheckoutState()
+                },
+                onDismiss = {
+                    showRazorpayBillingDialog = false
+                    viewModel.resetCheckoutState()
+                }
+            )
+        }
+
+        if (rootQuotationPreview != null) {
+            val previewState = rootQuotationPreview!!
+            QuotationDetailPreviewDialog(
+                quotation = previewState.quotation,
+                businessProfile = currentBusinessProfile,
+                initialShowAsInvoice = previewState.initialShowAsInvoice,
+                onDismiss = { rootQuotationPreview = null },
+                onConvertToInvoice = previewState.onConvertToInvoice?.let { convertAction ->
+                    { q ->
+                        rootQuotationPreview = null
+                        convertAction(q)
+                    }
+                },
+                onDownloadPdf = { q, asInvoice, onlyShowHeaderFooter ->
+                    scope.launch {
+                        PdfAndWhatsAppHelper.generateQuotationPdfAsync(
+                            context = context,
+                            quotation = q,
+                            businessProfile = currentBusinessProfile,
+                            isInvoice = asInvoice,
+                            onlyShowHeaderFooterOverride = onlyShowHeaderFooter
+                        ).onSuccess { export ->
+                            viewModel.showMessage("${if (asInvoice) "Invoice" else "Quotation"} PDF saved to ${export.savedToDownloadsPath}")
+                            PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                        }.onFailure { err ->
+                            viewModel.showMessage(AppErrorHandler.mapException(err, "export PDF").userSummary)
+                        }
+                    }
+                },
+                onSendWhatsApp = { q, asInvoice, onlyShowHeaderFooter ->
+                    scope.launch {
+                        PdfAndWhatsAppHelper.generateQuotationPdfAsync(
+                            context = context,
+                            quotation = q,
+                            businessProfile = currentBusinessProfile,
+                            isInvoice = asInvoice,
+                            onlyShowHeaderFooterOverride = onlyShowHeaderFooter
+                        ).onSuccess { export ->
+                            PdfAndWhatsAppHelper.sendQuotationToWhatsApp(
+                                context = context,
+                                quotation = q,
+                                businessProfile = currentBusinessProfile,
+                                exportResult = export,
+                                isInvoice = asInvoice
+                            )
+                        }.onFailure { err ->
+                            viewModel.showMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
+                        }
+                    }
+                },
+                useDialogWindow = false
+            )
+        }
+
+        if (newlyCreatedWarrantyPreview != null) {
+            val createdWarranty = newlyCreatedWarrantyPreview!!
+            WarrantyCertificatePreviewDialog(
+                warranty = createdWarranty,
+                businessProfile = currentBusinessProfile,
+                onDownloadPdf = {
+                    scope.launch {
+                        PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
                             context = context,
                             warranty = createdWarranty,
-                            businessProfile = currentBusinessProfile,
-                            exportResult = export
-                        )
-                    }.onFailure { err ->
-                        viewModel.showMessage(AppErrorHandler.mapException(err, "share warranty via WhatsApp").userSummary)
+                            businessProfile = currentBusinessProfile
+                        ).onSuccess { export ->
+                            viewModel.showMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
+                            PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                        }.onFailure { err ->
+                            viewModel.showMessage(AppErrorHandler.mapException(err, "export warranty PDF").userSummary)
+                        }
                     }
-                }
-            },
-            onDismiss = { newlyCreatedWarrantyPreview = null }
-        )
+                },
+                onSendWhatsApp = {
+                    scope.launch {
+                        PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
+                            context = context,
+                            warranty = createdWarranty,
+                            businessProfile = currentBusinessProfile
+                        ).onSuccess { export ->
+                            PdfAndWhatsAppHelper.sendWarrantyToWhatsApp(
+                                context = context,
+                                warranty = createdWarranty,
+                                businessProfile = currentBusinessProfile,
+                                exportResult = export
+                            )
+                        }.onFailure { err ->
+                            viewModel.showMessage(AppErrorHandler.mapException(err, "share warranty via WhatsApp").userSummary)
+                        }
+                    }
+                },
+                onDismiss = { newlyCreatedWarrantyPreview = null },
+                useDialogWindow = false
+            )
+        }
     }
 }
 

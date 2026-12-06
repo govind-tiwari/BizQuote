@@ -92,7 +92,9 @@ import com.example.data.UiState
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.KeyboardSafeFormDialog
 import com.example.ui.components.SkeletonCardList
+import com.example.ui.components.bizQuoteOutlinedTextFieldColors
 import com.example.ui.theme.ContrastUtils
 import com.example.ui.theme.Ink950
 import com.example.ui.theme.LocalSemanticStatusColors
@@ -222,12 +224,7 @@ fun CustomersCrudScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                ),
+                colors = bizQuoteOutlinedTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("search_customers_input")
@@ -469,93 +466,19 @@ fun CustomerEditorDialog(
         }
     }
 
-    AlertDialog(
+    val fieldColors = bizQuoteOutlinedTextFieldColors()
+
+    KeyboardSafeFormDialog(
+        title = if (initial.id.isBlank()) "Add New Customer" else "Edit Customer",
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = if (initial.id.isBlank()) "Add New Customer" else "Edit Customer",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        testTagValue = "customer_editor_dialog",
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; revalidateIfAttempted() },
-                    label = { Text("Customer Name *") },
-                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
-                    isError = fieldErrors.containsKey("name"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("customer_name_input")
-                )
-                FieldErrorText(fieldErrors["name"], testTagValue = "customer_name_error")
-
-                OutlinedTextField(
-                    value = companyName,
-                    onValueChange = { companyName = it; revalidateIfAttempted() },
-                    label = { Text("Company / Business Name (Optional)") },
-                    leadingIcon = { Icon(Icons.Default.Business, contentDescription = null) },
-                    isError = fieldErrors.containsKey("companyName"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FieldErrorText(fieldErrors["companyName"])
-
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it; revalidateIfAttempted() },
-                    label = { Text("WhatsApp / Phone Number (Optional)") },
-                    leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
-                    isError = fieldErrors.containsKey("phone"),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("customer_phone_input")
-                )
-                FieldErrorText(fieldErrors["phone"], testTagValue = "customer_phone_error")
-
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it; revalidateIfAttempted() },
-                    label = { Text("Email Address (Optional)") },
-                    isError = fieldErrors.containsKey("email"),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("customer_email_input")
-                )
-                FieldErrorText(fieldErrors["email"], testTagValue = "customer_email_error")
-
-                OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it; revalidateIfAttempted() },
-                    label = { Text("Billing Address (Optional)") },
-                    isError = fieldErrors.containsKey("address"),
-                    maxLines = 2,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FieldErrorText(fieldErrors["address"])
-
-                OutlinedTextField(
-                    value = taxId,
-                    onValueChange = { taxId = it; revalidateIfAttempted() },
-                    label = { Text("Customer GST / Tax ID (Optional)") },
-                    isError = fieldErrors.containsKey("taxId"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FieldErrorText(fieldErrors["taxId"])
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
@@ -597,17 +520,85 @@ fun CustomerEditorDialog(
             ) {
                 Text(if (isSubmitting) "Saving..." else "Save Customer")
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSubmitting,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
         }
-    )
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it; revalidateIfAttempted() },
+            label = { Text("Customer Name *") },
+            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+            isError = fieldErrors.containsKey("name"),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth().testTag("customer_name_input")
+        )
+        FieldErrorText(fieldErrors["name"], testTagValue = "customer_name_error")
+
+        OutlinedTextField(
+            value = companyName,
+            onValueChange = { companyName = it; revalidateIfAttempted() },
+            label = { Text("Company / Business Name (Optional)") },
+            leadingIcon = { Icon(Icons.Default.Business, contentDescription = null) },
+            isError = fieldErrors.containsKey("companyName"),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+        FieldErrorText(fieldErrors["companyName"])
+
+        OutlinedTextField(
+            value = phone,
+            onValueChange = { phone = it; revalidateIfAttempted() },
+            label = { Text("WhatsApp / Phone Number (Optional)") },
+            leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+            isError = fieldErrors.containsKey("phone"),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth().testTag("customer_phone_input")
+        )
+        FieldErrorText(fieldErrors["phone"], testTagValue = "customer_phone_error")
+
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it; revalidateIfAttempted() },
+            label = { Text("Email Address (Optional)") },
+            isError = fieldErrors.containsKey("email"),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth().testTag("customer_email_input")
+        )
+        FieldErrorText(fieldErrors["email"], testTagValue = "customer_email_error")
+
+        OutlinedTextField(
+            value = address,
+            onValueChange = { address = it; revalidateIfAttempted() },
+            label = { Text("Billing Address (Optional)") },
+            isError = fieldErrors.containsKey("address"),
+            maxLines = 3,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+        FieldErrorText(fieldErrors["address"])
+
+        OutlinedTextField(
+            value = taxId,
+            onValueChange = { taxId = it; revalidateIfAttempted() },
+            label = { Text("Customer GST / Tax ID (Optional)") },
+            isError = fieldErrors.containsKey("taxId"),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+        FieldErrorText(fieldErrors["taxId"])
+    }
 }
 
 // ============================================================================
@@ -732,12 +723,7 @@ fun ProductsCrudScreen(
                 },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                ),
+                colors = bizQuoteOutlinedTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("search_products_input")
@@ -977,107 +963,19 @@ fun ProductEditorDialog(
         }
     }
 
-    AlertDialog(
+    val fieldColors = bizQuoteOutlinedTextFieldColors()
+
+    KeyboardSafeFormDialog(
+        title = if (initial.id.isBlank()) "Add Product / Service" else "Edit Product",
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = {
-            Text(
-                text = if (initial.id.isBlank()) "Add Product / Service" else "Edit Product",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+        testTagValue = "product_editor_dialog",
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isSubmitting,
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it; revalidateIfAttempted() },
-                    label = { Text("Product / Service Name *") },
-                    isError = fieldErrors.containsKey("name"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("product_name_input")
-                )
-                FieldErrorText(fieldErrors["name"], testTagValue = "product_name_error")
-
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it; revalidateIfAttempted() },
-                    label = { Text("Description / Specifications") },
-                    isError = fieldErrors.containsKey("description"),
-                    maxLines = 3,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FieldErrorText(fieldErrors["description"])
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = rateText,
-                        onValueChange = { rateText = it; revalidateIfAttempted() },
-                        label = { Text("Default Rate ($currencySymbol) *") },
-                        isError = fieldErrors.containsKey("rate"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).testTag("product_rate_input")
-                    )
-                    OutlinedTextField(
-                        value = taxText,
-                        onValueChange = { taxText = it; revalidateIfAttempted() },
-                        label = { Text("GST / Tax %") },
-                        isError = fieldErrors.containsKey("taxPercent"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(0.8f).testTag("product_tax_input")
-                    )
-                }
-                FieldErrorText(fieldErrors["rate"], testTagValue = "product_rate_error")
-                FieldErrorText(fieldErrors["taxPercent"], testTagValue = "product_tax_error")
-
-                Text(
-                    "Product Type / Unit of Measure (Tap or type custom)",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    commonUnits.forEach { presetUnit ->
-                        FilterChip(
-                            selected = unit.equals(presetUnit, ignoreCase = true),
-                            onClick = { unit = presetUnit; revalidateIfAttempted() },
-                            label = { Text(presetUnit) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = unit,
-                    onValueChange = { unit = it; revalidateIfAttempted() },
-                    label = { Text("Selected / Custom Unit (e.g. sq/ft, kg, hrs, pcs) *") },
-                    isError = fieldErrors.containsKey("unit"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("product_unit_input")
-                )
-                FieldErrorText(fieldErrors["unit"], testTagValue = "product_unit_error")
-
-                OutlinedTextField(
-                    value = sku,
-                    onValueChange = { sku = it; revalidateIfAttempted() },
-                    label = { Text("SKU / Item Code (Optional)") },
-                    isError = fieldErrors.containsKey("sku"),
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                FieldErrorText(fieldErrors["sku"])
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = {
@@ -1119,17 +1017,99 @@ fun ProductEditorDialog(
             ) {
                 Text(if (isSubmitting) "Saving..." else "Save Product")
             }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSubmitting,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    ) {
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it; revalidateIfAttempted() },
+            label = { Text("Product / Service Name *") },
+            isError = fieldErrors.containsKey("name"),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth().testTag("product_name_input")
+        )
+        FieldErrorText(fieldErrors["name"], testTagValue = "product_name_error")
+
+        OutlinedTextField(
+            value = description,
+            onValueChange = { description = it; revalidateIfAttempted() },
+            label = { Text("Description / Specifications") },
+            isError = fieldErrors.containsKey("description"),
+            maxLines = 3,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+        FieldErrorText(fieldErrors["description"])
+
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = rateText,
+                onValueChange = { rateText = it; revalidateIfAttempted() },
+                label = { Text("Default Rate ($currencySymbol) *") },
+                isError = fieldErrors.containsKey("rate"),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = fieldColors,
+                modifier = Modifier.weight(1f).testTag("product_rate_input")
+            )
+            OutlinedTextField(
+                value = taxText,
+                onValueChange = { taxText = it; revalidateIfAttempted() },
+                label = { Text("GST / Tax %") },
+                isError = fieldErrors.containsKey("taxPercent"),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = fieldColors,
+                modifier = Modifier.weight(0.8f).testTag("product_tax_input")
+            )
+        }
+        FieldErrorText(fieldErrors["rate"], testTagValue = "product_rate_error")
+        FieldErrorText(fieldErrors["taxPercent"], testTagValue = "product_tax_error")
+
+        Text(
+            "Product Type / Unit of Measure (Tap or type custom)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            commonUnits.forEach { presetUnit ->
+                FilterChip(
+                    selected = unit.equals(presetUnit, ignoreCase = true),
+                    onClick = { unit = presetUnit; revalidateIfAttempted() },
+                    label = { Text(presetUnit) },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
             }
         }
-    )
+
+        OutlinedTextField(
+            value = unit,
+            onValueChange = { unit = it; revalidateIfAttempted() },
+            label = { Text("Selected / Custom Unit (e.g. sq/ft, kg, hrs, pcs) *") },
+            isError = fieldErrors.containsKey("unit"),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth().testTag("product_unit_input")
+        )
+        FieldErrorText(fieldErrors["unit"], testTagValue = "product_unit_error")
+
+        OutlinedTextField(
+            value = sku,
+            onValueChange = { sku = it; revalidateIfAttempted() },
+            label = { Text("SKU / Item Code (Optional)") },
+            isError = fieldErrors.containsKey("sku"),
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors,
+            modifier = Modifier.fillMaxWidth()
+        )
+        FieldErrorText(fieldErrors["sku"])
+    }
 }
 
 // ============================================================================
@@ -1294,12 +1274,7 @@ fun TermsCrudScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                    ),
+                    colors = bizQuoteOutlinedTextFieldColors(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("search_terms_input")

@@ -3,6 +3,8 @@ package com.example.ui.theme
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.LocalTextSelectionColors
+import androidx.compose.foundation.text.selection.TextSelectionColors
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.runtime.Composable
@@ -136,10 +138,18 @@ fun MyApplicationTheme(
         }
     }
 
+    val selectionColors = remember(colorScheme) {
+        TextSelectionColors(
+            handleColor = colorScheme.primary,
+            backgroundColor = colorScheme.primary.copy(alpha = 0.25f)
+        )
+    }
+
     CompositionLocalProvider(
         LocalBizQuoteAppearance provides resolvedAppearance,
         LocalSemanticStatusColors provides semanticColors,
-        LocalDensity provides scaledDensity
+        LocalDensity provides scaledDensity,
+        LocalTextSelectionColors provides selectionColors
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

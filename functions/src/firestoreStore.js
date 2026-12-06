@@ -46,6 +46,36 @@ function createFirestorePaymentStore(db) {
       return snap.exists ? snap.data() : null;
     },
 
+    async findReusableOrderByCheckoutRef(
+      uid,
+      checkoutRef,
+      { planType, quantity, amountPaise, minCreatedAtMillis }
+    ) {
+      if (!checkoutRef) return null;
+      const snap = await db
+        .collection("users")
+        .doc(uid)
+        .collection("payments")
+        .where("checkoutRef", "==", checkoutRef)
+        .limit(5)
+        .get();
+      if (snap.empty) return null;
+      for (const doc of snap.docs) {
+        const data = doc.data();
+        if (
+          data &&
+          data.status === "CREATED" &&
+          data.planType === planType &&
+          Number(data.quantity || 1) === quantity &&
+          Number(data.amountPaise || 0) === amountPaise &&
+          Number(data.createdAtMillis || 0) >= minCreatedAtMillis
+        ) {
+          return data;
+        }
+      }
+      return null;
+    },
+
     async lookupOrderOwner(orderId) {
       const snap = await db.collection("payment_orders").doc(orderId).get();
       return snap.exists ? snap.data().userId : null;

@@ -31,17 +31,30 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class PaymentFlowTimings(
+    val orderCreateClientMs: Long = 0L,
+    val orderCreateServerMs: Long = 0L,
+    val reusedExistingOrder: Boolean = false,
+    val verifyClientMs: Long = 0L,
+    val verifyServerMs: Long = 0L,
+    val lastUpdatedAtMs: Long = 0L
+)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BizQuoteViewModel(
@@ -74,19 +87,79 @@ class BizQuoteViewModel(
     private val _warrantySubmitError = MutableStateFlow<String?>(null)
     val warrantySubmitError: StateFlow<String?> = _warrantySubmitError.asStateFlow()
 
+    private val _lastPaymentTimings = MutableStateFlow<PaymentFlowTimings?>(null)
+    val lastPaymentTimings: StateFlow<PaymentFlowTimings?> = _lastPaymentTimings.asStateFlow()
+
     private var pendingVerificationPayload: RazorpayCheckoutPayload? = null
+    private var lastActiveOrderId: String? = null
+    private var activeCheckoutRef: String? = null
+    private var activeCheckoutPlanKey: String? = null
+    private val verifiedPaymentIds = mutableSetOf<String>()
+
+    // Explicitly gated to false BEFORE Firebase.auth.signOut() so Firestore listeners detach cleanly
+    // instead of firing terminal PERMISSION_DENIED errors into cached StateFlows.
+    private val _isSessionActive = MutableStateFlow(true)
+    private val permissionRecoveryAttempted = AtomicBoolean(false)
 
     // Incrementing this counter cleanly re-subscribes all live Firestore streams when user taps Retry.
     private val _retryTrigger = MutableStateFlow(0)
+
+    private val streamControl: Flow<Pair<Boolean, Int>> = combine(_isSessionActive, _retryTrigger) { active, retry ->
+        active to retry
+    }
 
     init {
         refreshEntitlementsFromServer(silent = true)
     }
 
+    /**
+     * Must be invoked synchronously BEFORE Firebase.auth.signOut() so all Firestore snapshot listeners
+     * cancel immediately while the session is still shutting down.
+     */
+    fun prepareForSignOut() {
+        _isSessionActive.value = false
+        _serverEntitlementState.value = null
+        _statusMessage.value = null
+        _quotaLimitPrompt.value = null
+        pendingVerificationPayload = null
+        lastActiveOrderId = null
+        activeCheckoutRef = null
+        activeCheckoutPlanKey = null
+        verifiedPaymentIds.clear()
+        _checkoutUiState.value = RazorpayCheckoutUiState.Idle
+    }
+
+    fun warmUpPaymentBackend() {
+        if (!_isSessionActive.value) return
+        viewModelScope.launch {
+            paymentClient.warmUpBackend()
+                .onSuccess { ms -> Log.d(TAG, "Payment backend warmed in ${ms}ms") }
+                .onFailure { err -> Log.d(TAG, "Payment backend warm-up skipped: ${err.message}") }
+        }
+    }
+
     fun retryDataSync() {
+        permissionRecoveryAttempted.set(false)
+        _isSessionActive.value = true
         _retryTrigger.value += 1
         refreshEntitlementsFromServer(silent = true)
         _statusMessage.value = "Reconnecting and refreshing your workspace..."
+    }
+
+    private fun tryRecoverFromPermissionDenied(firestoreError: FirebaseFirestoreException?): Boolean {
+        if (!_isSessionActive.value) return true
+        if (firestoreError?.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) return false
+        val currentAuthUser = runCatching { Firebase.auth.currentUser }.getOrNull() ?: return false
+        if (currentAuthUser.uid != currentUserId) return false
+        if (!permissionRecoveryAttempted.compareAndSet(false, true)) return false
+
+        viewModelScope.launch {
+            runCatching { currentAuthUser.getIdToken(true).await() }
+            if (_isSessionActive.value) {
+                _retryTrigger.value += 1
+            }
+        }
+        return true
     }
 
     fun dismissQuotaLimitPrompt() {
@@ -108,12 +181,15 @@ class BizQuoteViewModel(
     }
 
     fun refreshEntitlementsFromServer(silent: Boolean = false) {
+        if (!_isSessionActive.value) return
         viewModelScope.launch {
             val idToken = runCatching { idTokenProvider() }.getOrDefault("")
-            if (idToken.isBlank()) return@launch
+            if (idToken.isBlank() || !_isSessionActive.value) return@launch
             paymentClient.fetchEntitlements(idToken)
                 .onSuccess { summary ->
-                    _serverEntitlementState.value = summary
+                    if (_isSessionActive.value) {
+                        _serverEntitlementState.value = summary
+                    }
                 }
                 .onFailure { err ->
                     if (!silent) {
@@ -124,7 +200,8 @@ class BizQuoteViewModel(
     }
 
     val businessProfileState: StateFlow<UiState<BusinessProfile?>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeBusinessProfile(currentUserId)
                 .map<BusinessProfile?, UiState<BusinessProfile?>> { profile ->
                     if (profile == null && initialLoginIdentifier.isNotBlank()) {
@@ -146,6 +223,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load your business profile")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -156,7 +234,8 @@ class BizQuoteViewModel(
         )
 
     val customersState: StateFlow<UiState<List<Customer>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeCustomers(currentUserId)
                 .map<List<Customer>, UiState<List<Customer>>> { UiState.Success(it) }
                 .catch { error ->
@@ -164,6 +243,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load customers")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -174,7 +254,8 @@ class BizQuoteViewModel(
         )
 
     val productsState: StateFlow<UiState<List<Product>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeProducts(currentUserId)
                 .map<List<Product>, UiState<List<Product>>> { UiState.Success(it) }
                 .catch { error ->
@@ -182,6 +263,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load products")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -192,7 +274,8 @@ class BizQuoteViewModel(
         )
 
     val termsState: StateFlow<UiState<List<TermCondition>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeTerms(currentUserId)
                 .map<List<TermCondition>, UiState<List<TermCondition>>> { UiState.Success(it) }
                 .catch { error ->
@@ -200,6 +283,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load terms & conditions")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -210,7 +294,8 @@ class BizQuoteViewModel(
         )
 
     val quotationsState: StateFlow<UiState<List<Quotation>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeQuotations(currentUserId)
                 .map<List<Quotation>, UiState<List<Quotation>>> { UiState.Success(it) }
                 .catch { error ->
@@ -218,6 +303,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load quotations")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -228,7 +314,8 @@ class BizQuoteViewModel(
         )
 
     val paymentsState: StateFlow<UiState<List<RazorpayPayment>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observePayments(currentUserId)
                 .map<List<RazorpayPayment>, UiState<List<RazorpayPayment>>> { UiState.Success(it) }
                 .catch { error ->
@@ -236,6 +323,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load payment history")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -246,7 +334,8 @@ class BizQuoteViewModel(
         )
 
     val cloudBackupsState: StateFlow<UiState<List<CloudBackupSnapshot>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeCloudBackups(currentUserId)
                 .map<List<CloudBackupSnapshot>, UiState<List<CloudBackupSnapshot>>> { UiState.Success(it) }
                 .catch { error ->
@@ -254,6 +343,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load cloud backups")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -264,13 +354,15 @@ class BizQuoteViewModel(
         )
 
     val monthlyUsageState: StateFlow<MonthlyUsageRecord?> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeMonthlyUsage(currentUserId, QuotaPolicyHelper.currentIstPeriodId())
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     emit(null)
                 }
         }.stateIn(
@@ -280,7 +372,8 @@ class BizQuoteViewModel(
         )
 
     val warrantyTermsState: StateFlow<UiState<List<WarrantyTerm>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeWarrantyTerms(currentUserId)
                 .map<List<WarrantyTerm>, UiState<List<WarrantyTerm>>> { UiState.Success(it) }
                 .catch { error ->
@@ -288,6 +381,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load warranty terms")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -298,7 +392,8 @@ class BizQuoteViewModel(
         )
 
     val warrantiesState: StateFlow<UiState<List<WarrantyCertificate>>> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeWarranties(currentUserId)
                 .map<List<WarrantyCertificate>, UiState<List<WarrantyCertificate>>> { UiState.Success(it) }
                 .catch { error ->
@@ -306,6 +401,7 @@ class BizQuoteViewModel(
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load warranty certificates")
                     emit(UiState.Error(mapped.userSummary))
                 }
@@ -316,13 +412,15 @@ class BizQuoteViewModel(
         )
 
     val warrantyMonthlyUsageState: StateFlow<WarrantyMonthlyUsageRecord?> =
-        _retryTrigger.flatMapLatest {
+        streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
             repository.observeWarrantyMonthlyUsage(currentUserId, QuotaPolicyHelper.currentIstPeriodId())
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
                         .firstOrNull()
                     if (firestoreError == null && error is CancellationException) throw error
+                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
                     emit(null)
                 }
         }.stateIn(
@@ -875,6 +973,15 @@ class BizQuoteViewModel(
         )
 
         pendingVerificationPayload = null
+        val planKey = "$normalizedPlan:$safeQuantity"
+        val checkoutRef = if (activeCheckoutPlanKey == planKey && !activeCheckoutRef.isNullOrBlank()) {
+            activeCheckoutRef!!
+        } else {
+            UUID.randomUUID().toString().also {
+                activeCheckoutRef = it
+                activeCheckoutPlanKey = planKey
+            }
+        }
         _checkoutUiState.value = RazorpayCheckoutUiState.CreatingOrder(planTitle)
 
         viewModelScope.launch {
@@ -894,9 +1001,21 @@ class BizQuoteViewModel(
             val orderResult = paymentClient.createOrder(
                 firebaseIdToken = idToken,
                 planType = normalizedPlan,
-                quantity = safeQuantity
+                quantity = safeQuantity,
+                checkoutRef = checkoutRef
             )
             orderResult.onSuccess { order ->
+                lastActiveOrderId = order.orderId
+                _lastPaymentTimings.value = (_lastPaymentTimings.value ?: PaymentFlowTimings()).copy(
+                    orderCreateClientMs = order.clientDurationMs,
+                    orderCreateServerMs = order.serverTimingMs,
+                    reusedExistingOrder = order.reusedExistingOrder,
+                    lastUpdatedAtMs = System.currentTimeMillis()
+                )
+                Log.d(
+                    TAG,
+                    "Razorpay order ready (reused=${order.reusedExistingOrder}, client=${order.clientDurationMs}ms, server=${order.serverTimingMs}ms)"
+                )
                 _checkoutUiState.value = RazorpayCheckoutUiState.ReadyToLaunch(order)
             }.onFailure { err ->
                 Log.w(TAG, "Razorpay order creation failed: ${err.message}")
@@ -913,6 +1032,7 @@ class BizQuoteViewModel(
     }
 
     fun markRazorpayCheckoutOpened(order: RazorpayOrderResponse) {
+        lastActiveOrderId = order.orderId
         _checkoutUiState.value = RazorpayCheckoutUiState.CheckoutOpen(order)
     }
 
@@ -921,11 +1041,27 @@ class BizQuoteViewModel(
         orderId: String,
         signature: String
     ) {
+        val cleanPaymentId = paymentId.trim()
+        val cleanOrderId = orderId.trim()
+        val cleanSignature = signature.trim()
+
+        // Guard against duplicate Razorpay SDK callbacks for the same payment while verifying or already verified
+        val currentState = _checkoutUiState.value
+        if (cleanPaymentId.isNotBlank()) {
+            if (cleanPaymentId in verifiedPaymentIds) return
+            if (currentState is RazorpayCheckoutUiState.VerifyingPayment &&
+                currentState.paymentId == cleanPaymentId
+            ) {
+                return
+            }
+        }
+
         val payload = RazorpayCheckoutPayload(
-            razorpayOrderId = orderId.trim(),
-            razorpayPaymentId = paymentId.trim(),
-            razorpaySignature = signature.trim()
+            razorpayOrderId = cleanOrderId,
+            razorpayPaymentId = cleanPaymentId,
+            razorpaySignature = cleanSignature
         )
+        lastActiveOrderId = cleanOrderId.ifBlank { lastActiveOrderId }
         pendingVerificationPayload = payload
         verifyRazorpayPaymentWithServer(payload)
     }
@@ -947,8 +1083,85 @@ class BizQuoteViewModel(
     }
 
     fun retryPendingVerification() {
-        val payload = pendingVerificationPayload ?: return
-        verifyRazorpayPaymentWithServer(payload)
+        val payload = pendingVerificationPayload
+        if (payload != null) {
+            verifyRazorpayPaymentWithServer(payload)
+            return
+        }
+        val orderId = lastActiveOrderId
+        if (!orderId.isNullOrBlank()) {
+            reconcilePendingOrder(orderId)
+        }
+    }
+
+    /**
+     * Queries GET /api/payment-status/:orderId to safely reconcile interrupted or dropped callbacks
+     * where Razorpay may have captured payment while the app was backgrounded or offline.
+     */
+    fun reconcilePendingOrder(orderId: String? = lastActiveOrderId) {
+        val targetOrderId = orderId?.trim().orEmpty()
+        if (targetOrderId.isBlank()) return
+        _checkoutUiState.value = RazorpayCheckoutUiState.VerifyingPayment(
+            orderId = targetOrderId,
+            paymentId = pendingVerificationPayload?.razorpayPaymentId.orEmpty()
+        )
+        viewModelScope.launch {
+            val idToken = runCatching { idTokenProvider() }.getOrDefault("")
+            if (idToken.isBlank()) {
+                _checkoutUiState.value = RazorpayCheckoutUiState.Error(
+                    message = "Sign-in token unavailable. Please reconnect and try again.",
+                    retryPayload = pendingVerificationPayload
+                )
+                return@launch
+            }
+            paymentClient.checkPaymentStatus(idToken, targetOrderId)
+                .onSuccess { res ->
+                    res.entitlement?.let { _serverEntitlementState.value = it }
+                    when {
+                        res.verified -> {
+                            if (res.paymentId.isNotBlank()) verifiedPaymentIds.add(res.paymentId)
+                            pendingVerificationPayload = null
+                            activeCheckoutRef = null
+                            activeCheckoutPlanKey = null
+                            lastActiveOrderId = null
+                            _checkoutUiState.value = RazorpayCheckoutUiState.Verified(
+                                orderId = res.orderId,
+                                paymentId = res.paymentId,
+                                message = res.message
+                            )
+                            _statusMessage.value = res.message
+                            if (res.entitlement == null) {
+                                refreshEntitlementsFromServer(silent = true)
+                            }
+                        }
+                        res.pending -> {
+                            _checkoutUiState.value = RazorpayCheckoutUiState.PendingConfirmation(
+                                orderId = res.orderId,
+                                paymentId = res.paymentId,
+                                message = res.message,
+                                retryPayload = pendingVerificationPayload ?: RazorpayCheckoutPayload(
+                                    razorpayOrderId = targetOrderId,
+                                    razorpayPaymentId = res.paymentId,
+                                    razorpaySignature = ""
+                                )
+                            )
+                            _statusMessage.value = res.message
+                        }
+                        else -> {
+                            _checkoutUiState.value = RazorpayCheckoutUiState.Error(
+                                message = res.message.ifBlank { "Payment is not completed yet." },
+                                retryPayload = pendingVerificationPayload
+                            )
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    _checkoutUiState.value = RazorpayCheckoutUiState.Error(
+                        message = err.message ?: "Could not check payment status. Please retry.",
+                        retryPayload = pendingVerificationPayload
+                    )
+                }
+        }
     }
 
     fun resetCheckoutState() {
@@ -957,6 +1170,11 @@ class BizQuoteViewModel(
             current is RazorpayCheckoutUiState.Cancelled ||
             current is RazorpayCheckoutUiState.Error
         ) {
+            if (current is RazorpayCheckoutUiState.Verified) {
+                activeCheckoutRef = null
+                activeCheckoutPlanKey = null
+                lastActiveOrderId = null
+            }
             if (current !is RazorpayCheckoutUiState.Error || current.retryPayload == null) {
                 pendingVerificationPayload = null
             }
@@ -969,6 +1187,10 @@ class BizQuoteViewModel(
             payload.razorpayPaymentId.isBlank() ||
             payload.razorpaySignature.isBlank()
         ) {
+            if (payload.razorpayOrderId.isNotBlank()) {
+                reconcilePendingOrder(payload.razorpayOrderId)
+                return
+            }
             _checkoutUiState.value = RazorpayCheckoutUiState.Error(
                 message = "Payment callback was incomplete and could not be verified.",
                 retryPayload = null
@@ -997,9 +1219,26 @@ class BizQuoteViewModel(
             )
 
             verifyResult.onSuccess { res ->
+                _lastPaymentTimings.value = (_lastPaymentTimings.value ?: PaymentFlowTimings()).copy(
+                    verifyClientMs = res.clientDurationMs,
+                    verifyServerMs = res.serverTimingMs,
+                    lastUpdatedAtMs = System.currentTimeMillis()
+                )
+                Log.d(
+                    TAG,
+                    "Razorpay verify complete (verified=${res.verified}, client=${res.clientDurationMs}ms, server=${res.serverTimingMs}ms, inlineEntitlement=${res.entitlement != null})"
+                )
                 when {
                     res.verified -> {
+                        if (res.paymentId.isNotBlank()) verifiedPaymentIds.add(res.paymentId)
                         pendingVerificationPayload = null
+                        activeCheckoutRef = null
+                        activeCheckoutPlanKey = null
+                        lastActiveOrderId = null
+                        // Apply server-returned entitlement immediately without waiting for a second round-trip!
+                        if (res.entitlement != null) {
+                            _serverEntitlementState.value = res.entitlement
+                        }
                         ProductAnalytics.track(
                             name = ProductAnalytics.Event.PAYMENT_VERIFIED,
                             stage = ProductAnalytics.Stage.CONVERSION,
@@ -1014,7 +1253,9 @@ class BizQuoteViewModel(
                             message = res.message
                         )
                         _statusMessage.value = res.message
-                        refreshEntitlementsFromServer(silent = true)
+                        if (res.entitlement == null) {
+                            refreshEntitlementsFromServer(silent = true)
+                        }
                     }
                     res.pending -> {
                         _checkoutUiState.value = RazorpayCheckoutUiState.PendingConfirmation(

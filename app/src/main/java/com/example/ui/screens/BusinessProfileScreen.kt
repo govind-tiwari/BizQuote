@@ -230,6 +230,9 @@ fun BusinessProfileScreen(
     var profileErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var brandingUploadError by remember { mutableStateOf<String?>(null) }
 
+    var hasSyncedInitialProfile by remember { mutableStateOf(false) }
+    var lastSyncedProfileSnapshot by remember { mutableStateOf<BusinessProfile?>(null) }
+
     fun syncFieldsFromProfile(profile: BusinessProfile?) {
         if (profile != null) {
             businessName = profile.businessName
@@ -246,11 +249,35 @@ fun BusinessProfileScreen(
             headerBase64 = profile.headerBase64
             footerBase64 = profile.footerBase64
             onlyShowHeaderFooter = profile.onlyShowHeaderFooter
+            lastSyncedProfileSnapshot = profile
+            hasSyncedInitialProfile = true
         }
     }
 
     LaunchedEffect(currentProfile) {
-        syncFieldsFromProfile(currentProfile)
+        if (currentProfile == null) return@LaunchedEffect
+        val prev = lastSyncedProfileSnapshot
+        val userCurrentlyEditingText = hasSyncedInitialProfile && prev != null && (
+            businessName != prev.businessName ||
+                tagline != prev.tagline ||
+                email != prev.email ||
+                phone != prev.phone ||
+                address != prev.address ||
+                taxId != prev.taxId ||
+                website != prev.website ||
+                bankDetails != prev.bankDetails ||
+                quotePrefix != prev.quotePrefix.ifBlank { "BQ-" }
+            )
+        if (!userCurrentlyEditingText) {
+            syncFieldsFromProfile(currentProfile)
+        } else {
+            // Preserve unsaved text edits while still syncing branding & snapshot reference
+            logoBase64 = currentProfile.logoBase64
+            signatureBase64 = currentProfile.signatureBase64
+            headerBase64 = currentProfile.headerBase64
+            footerBase64 = currentProfile.footerBase64
+            onlyShowHeaderFooter = currentProfile.onlyShowHeaderFooter
+        }
     }
 
     val hasUnsavedInfoChanges = remember(

@@ -10,6 +10,7 @@ const {
 const RAZORPAY_API_BASE = "https://api.razorpay.com/v1";
 const MIN_AMOUNT_PAISE = 100;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const ORDER_REUSE_WINDOW_MS = 10 * 60 * 1000;
 
 const PLAN_MONTHLY_PREMIUM = "MONTHLY_PREMIUM";
 const PLAN_PER_QUOTATION = "PER_QUOTATION";
@@ -203,6 +204,47 @@ function createRazorpayRestClient({ keyId, keySecret, fetchImpl = globalThis.fet
 
       return payload;
     },
+
+    async fetchOrderPayments(orderId) {
+      let response;
+      try {
+        response = await fetchImpl(
+          `${RAZORPAY_API_BASE}/orders/${encodeURIComponent(orderId)}/payments`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: authHeader,
+              Accept: "application/json, */*",
+              "User-Agent": "BizQuote-CloudFunctions/1.0",
+            },
+            signal: AbortSignal.timeout(8000),
+          }
+        );
+      } catch (err) {
+        throw new PaymentHttpError(
+          502,
+          "RAZORPAY_NETWORK_ERROR",
+          "Could not reach Razorpay Orders API to check payment status. Please retry."
+        );
+      }
+
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch (_) {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || !Array.isArray(payload.items)) {
+        const providerMsg =
+          payload && payload.error && typeof payload.error.description === "string"
+            ? payload.error.description
+            : "Could not inspect order payment status with Razorpay.";
+        throw new PaymentHttpError(502, "RAZORPAY_STATUS_FETCH_FAILED", providerMsg);
+      }
+
+      return payload.items;
+    },
   };
 }
 
@@ -248,6 +290,39 @@ function createPaymentService({
     const spec = resolveServerOrderSpec({ planType, quantity, clientAmountPaise });
     const { keyId, client } = getClient();
     const mode = detectMode(keyId);
+    const cleanCheckoutRef =
+      typeof checkoutRef === "string"
+        ? checkoutRef.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
+        : "";
+    const nowMillis = nowMs();
+
+    // Idempotent order reuse: if the same checkout attempt retries within 10 minutes while still CREATED,
+    // reuse the existing Razorpay order instead of creating duplicate unpaid orders and waiting on Razorpay API.
+    if (cleanCheckoutRef && typeof store.findReusableOrderByCheckoutRef === "function") {
+      const reusable = await store.findReusableOrderByCheckoutRef(uid, cleanCheckoutRef, {
+        planType: spec.planType,
+        quantity: spec.quantity,
+        amountPaise: spec.amountPaise,
+        minCreatedAtMillis: nowMillis - ORDER_REUSE_WINDOW_MS,
+      });
+      if (reusable && reusable.razorpayOrderId && reusable.status === "CREATED") {
+        return {
+          orderId: reusable.razorpayOrderId,
+          amountPaise: spec.amountPaise,
+          amountInr: spec.amountInr,
+          currency: spec.currency,
+          receipt: reusable.receipt || "",
+          planType: spec.planType,
+          planTitle: spec.planTitle,
+          quantity: spec.quantity,
+          creditsAdded: spec.creditsAdded,
+          keyId,
+          mode,
+          reusedExistingOrder: true,
+        };
+      }
+    }
+
     const receipt = generateUniqueReceipt(uid);
 
     const rzpOrder = await client.createOrder({
@@ -258,7 +333,7 @@ function createPaymentService({
         userId: uid,
         planType: spec.planType,
         quantity: String(spec.quantity),
-        checkoutRef: typeof checkoutRef === "string" ? checkoutRef.slice(0, 64) : "",
+        checkoutRef: cleanCheckoutRef,
       },
     });
 
@@ -275,6 +350,8 @@ function createPaymentService({
       razorpayOrderId: rzpOrder.id,
       razorpayPaymentId: "",
       receipt,
+      checkoutRef: cleanCheckoutRef,
+      createdAtMillis: nowMillis,
       planType: spec.planType,
       planTitle: spec.planTitle,
       quantity: spec.quantity,
@@ -301,6 +378,7 @@ function createPaymentService({
       creditsAdded: spec.creditsAdded,
       keyId,
       mode,
+      reusedExistingOrder: false,
     };
   }
 
@@ -562,10 +640,148 @@ function createPaymentService({
     return { received: true, ignored: true, event: eventName };
   }
 
+  /**
+   * GET /api/payment-status/:orderId
+   * Safely reconciles interrupted or delayed Razorpay payments using server-to-server Razorpay Order Payments lookup.
+   */
+  async function getPaymentStatus({ uid, orderId }) {
+    if (!uid || typeof uid !== "string") {
+      throw new PaymentHttpError(401, "UNAUTHENTICATED", "Valid user authentication is required.");
+    }
+    const cleanOrderId = typeof orderId === "string" ? orderId.trim() : "";
+    if (!cleanOrderId) {
+      throw new PaymentHttpError(400, "MISSING_ORDER_ID", "Razorpay order ID is required.");
+    }
+
+    const trustedOrder = await store.getOrderRecord(uid, cleanOrderId);
+    if (!trustedOrder) {
+      throw new PaymentHttpError(404, "ORDER_NOT_FOUND", "Order not found for the authenticated user.");
+    }
+    if (trustedOrder.userId !== uid) {
+      throw new PaymentHttpError(403, "ORDER_OWNERSHIP_MISMATCH", "Order does not belong to the authenticated user.");
+    }
+
+    if (trustedOrder.status === "VERIFIED") {
+      return {
+        verified: true,
+        alreadyProcessed: true,
+        pending: false,
+        status: "VERIFIED",
+        orderId: trustedOrder.razorpayOrderId,
+        paymentId: trustedOrder.razorpayPaymentId || "",
+        planType: trustedOrder.planType,
+        amountInr: trustedOrder.amountInr,
+        creditsAdded: trustedOrder.creditsAdded,
+        message: "Payment verified and plan is active.",
+      };
+    }
+
+    if (trustedOrder.status === "FAILED") {
+      return {
+        verified: false,
+        pending: false,
+        status: "FAILED",
+        orderId: trustedOrder.razorpayOrderId,
+        paymentId: trustedOrder.razorpayPaymentId || "",
+        planType: trustedOrder.planType,
+        amountInr: trustedOrder.amountInr,
+        creditsAdded: trustedOrder.creditsAdded,
+        message: trustedOrder.lastVerificationError || "Payment failed or was cancelled.",
+      };
+    }
+
+    // Reconcile CREATED / PENDING order directly with Razorpay server-to-server API
+    const { client } = getClient();
+    if (typeof client.fetchOrderPayments === "function") {
+      const payments = await client.fetchOrderPayments(trustedOrder.razorpayOrderId);
+      const capturedPayment = payments.find(
+        (p) =>
+          p &&
+          p.order_id === trustedOrder.razorpayOrderId &&
+          p.amount === trustedOrder.amountPaise &&
+          String(p.currency || "").toUpperCase() === trustedOrder.currency &&
+          String(p.status || "").toLowerCase() === "captured"
+      );
+      if (capturedPayment && capturedPayment.id) {
+        const activation = await store.markOrderVerifiedAndActivate({
+          uid,
+          orderId: trustedOrder.razorpayOrderId,
+          paymentId: capturedPayment.id,
+          providerStatus: "captured",
+          nowMillis: nowMs(),
+          thirtyDaysMs: THIRTY_DAYS_MS,
+        });
+        return {
+          verified: true,
+          alreadyProcessed: activation.alreadyProcessed,
+          pending: false,
+          status: "VERIFIED",
+          entitlementGrantStatus: activation.entitlementGrantStatus || "GRANTED",
+          orderId: trustedOrder.razorpayOrderId,
+          paymentId: capturedPayment.id,
+          planType: trustedOrder.planType,
+          amountInr: trustedOrder.amountInr,
+          creditsAdded: trustedOrder.creditsAdded,
+          subscriptionPlan: activation.subscriptionPlan,
+          subscriptionStartedAtMillis: activation.subscriptionStartedAtMillis || 0,
+          subscriptionExpiresAtMillis: activation.subscriptionExpiresAtMillis,
+          paidQuotationCredits: activation.paidQuotationCredits,
+          purchasedCreditsTotal:
+            activation.purchasedCreditsTotal !== undefined
+              ? activation.purchasedCreditsTotal
+              : activation.paidQuotationCredits,
+          purchasedCreditsConsumed: activation.purchasedCreditsConsumed || 0,
+          message:
+            trustedOrder.planType === PLAN_MONTHLY_PREMIUM
+              ? "Monthly Premium Subscription confirmed and activated for 30 days."
+              : `+${trustedOrder.creditsAdded} Quotation credit(s) confirmed and added to your account.`,
+        };
+      }
+
+      const authorizedPayment = payments.find(
+        (p) =>
+          p &&
+          p.order_id === trustedOrder.razorpayOrderId &&
+          (String(p.status || "").toLowerCase() === "authorized" ||
+            String(p.status || "").toLowerCase() === "created")
+      );
+      if (authorizedPayment && authorizedPayment.id) {
+        await store.markOrderPending(uid, trustedOrder.razorpayOrderId, {
+          razorpayPaymentId: authorizedPayment.id,
+          providerStatus: String(authorizedPayment.status || "authorized").toLowerCase(),
+        });
+        return {
+          verified: false,
+          pending: true,
+          status: "PENDING",
+          orderId: trustedOrder.razorpayOrderId,
+          paymentId: authorizedPayment.id,
+          planType: trustedOrder.planType,
+          amountInr: trustedOrder.amountInr,
+          creditsAdded: trustedOrder.creditsAdded,
+          message: "Payment is authorized and awaiting capture confirmation. Check again shortly.",
+        };
+      }
+    }
+
+    return {
+      verified: false,
+      pending: true,
+      status: trustedOrder.status || "PENDING",
+      orderId: trustedOrder.razorpayOrderId,
+      paymentId: trustedOrder.razorpayPaymentId || "",
+      planType: trustedOrder.planType,
+      amountInr: trustedOrder.amountInr,
+      creditsAdded: trustedOrder.creditsAdded,
+      message: "No captured payment found for this order yet.",
+    };
+  }
+
   return {
     createOrder,
     verifyPayment,
     handleWebhook,
+    getPaymentStatus,
   };
 }
 

@@ -3,6 +3,7 @@ package com.example.util
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -100,6 +101,63 @@ object PdfAndWhatsAppHelper {
     }
 
     /**
+     * Computes an aspect-ratio-preserving destination rectangle inside [bounds] so branding images
+     * (logo, header, footer, signature) are never stretched or distorted in exported PDFs.
+     */
+    fun computeAspectFitRect(
+        srcWidth: Int,
+        srcHeight: Int,
+        bounds: RectF,
+        alignLeft: Boolean = false
+    ): RectF {
+        if (srcWidth <= 0 || srcHeight <= 0 || bounds.width() <= 0f || bounds.height() <= 0f) {
+            return RectF(bounds)
+        }
+        val scale = minOf(bounds.width() / srcWidth.toFloat(), bounds.height() / srcHeight.toFloat())
+        val drawW = srcWidth * scale
+        val drawH = srcHeight * scale
+        val left = if (alignLeft) bounds.left else bounds.left + (bounds.width() - drawW) / 2f
+        val top = bounds.top + (bounds.height() - drawH) / 2f
+        return RectF(left, top, left + drawW, top + drawH)
+    }
+
+    private fun drawBitmapAspectFit(
+        canvas: Canvas,
+        bitmap: Bitmap,
+        bounds: RectF,
+        alignLeft: Boolean = false
+    ) {
+        val fitted = computeAspectFitRect(bitmap.width, bitmap.height, bounds, alignLeft)
+        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(bitmap, null, fitted, bmpPaint)
+    }
+
+    /**
+     * Draws single-line text while smoothly reducing font size down to [minTextSize] if needed
+     * so large INR totals or long units never overlap adjacent table columns.
+     */
+    private fun drawAutoFitText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        maxWidth: Float,
+        basePaint: Paint,
+        minTextSize: Float = 6.5f
+    ) {
+        val safeMax = maxWidth.coerceAtLeast(16f)
+        val measured = basePaint.measureText(text)
+        if (measured <= safeMax) {
+            canvas.drawText(text, x, y, basePaint)
+            return
+        }
+        val fittedPaint = Paint(basePaint).apply {
+            textSize = (basePaint.textSize * (safeMax / measured)).coerceAtLeast(minTextSize)
+        }
+        canvas.drawText(text, x, y, fittedPaint)
+    }
+
+    /**
      * Generates a complete A4 PDF quotation or tax invoice:
      * - Header Banner is rendered ONLY on the 1st page of the document.
      * - Business Details (automatically hidden when Header/Footer is present and onlyShowHeaderFooter is enabled).
@@ -135,8 +193,8 @@ object PdfAndWhatsAppHelper {
         isInvoice: Boolean = false,
         onlyShowHeaderFooterOverride: Boolean? = null
     ): Result<PdfExportResult> {
+        val pdfDoc = PdfDocument()
         return try {
-            val pdfDoc = PdfDocument()
             val pageWidth = 595
             val pageHeight = 842
             val margin = 32f
@@ -179,8 +237,8 @@ object PdfAndWhatsAppHelper {
             )
 
             // Reserve space at the bottom so content never collides with the bottom margin or last-page footer
-            val lastPageFooterReservedHeight = if (footerBmp != null) 74f else 38f
-            val regularPageBottomLimit = pageHeight - 32f
+            val lastPageFooterReservedHeight = if (footerBmp != null) 78f else 40f
+            val regularPageBottomLimit = pageHeight - 40f
 
             var currentPageNumber = 1
             var currentPage = pdfDoc.startPage(
@@ -189,18 +247,33 @@ object PdfAndWhatsAppHelper {
             var canvas: Canvas = currentPage.canvas
             var currentY = 24f
 
+            fun drawIntermediatePageNumber(targetCanvas: Canvas, pageNum: Int) {
+                val pageNumPaint = Paint(regularPaint).apply {
+                    textSize = 8f
+                    color = slateColor
+                    textAlign = Paint.Align.RIGHT
+                }
+                targetCanvas.drawText("Page $pageNum", rightEdge, pageHeight - 18f, pageNumPaint)
+            }
+
             /**
              * Draws the Footer ONLY on the last page of the document.
              */
             fun drawLastPageFooter(targetCanvas: Canvas, totalPages: Int) {
+                val footerPaint = Paint(regularPaint).apply {
+                    textSize = 8f
+                    color = slateColor
+                }
                 if (footerBmp != null) {
                     val footerRect = RectF(margin, pageHeight - 66f, rightEdge, pageHeight - 20f)
-                    targetCanvas.drawBitmap(footerBmp, null, footerRect, null)
-                } else {
-                    val footerPaint = Paint(regularPaint).apply {
-                        textSize = 8f
-                        color = slateColor
+                    drawBitmapAspectFit(targetCanvas, footerBmp, footerRect)
+                    if (totalPages > 1) {
+                        val pageNumPaint = Paint(footerPaint).apply {
+                            textAlign = Paint.Align.RIGHT
+                        }
+                        targetCanvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 8f, pageNumPaint)
                     }
+                } else {
                     val genText = if (hideCompanyIdentity) {
                         "Generated via BizQuote"
                     } else {
@@ -223,6 +296,7 @@ object PdfAndWhatsAppHelper {
              */
             fun startNewPageIfNeeded(requiredHeight: Float, bottomLimit: Float = regularPageBottomLimit) {
                 if (currentY + requiredHeight > bottomLimit) {
+                    drawIntermediatePageNumber(canvas, currentPageNumber)
                     pdfDoc.finishPage(currentPage)
                     currentPageNumber++
                     currentPage = pdfDoc.startPage(
@@ -233,10 +307,10 @@ object PdfAndWhatsAppHelper {
                 }
             }
 
-            // 1. Header Image Banner — Drawn ONLY on the 1st Page of the Document
+            // 1. Header Image Banner — Drawn ONLY on the 1st Page of the Document (aspect-ratio preserved)
             if (headerBmp != null) {
                 val destRect = RectF(margin, currentY, rightEdge, currentY + 66f)
-                canvas.drawBitmap(headerBmp, null, destRect, null)
+                drawBitmapAspectFit(canvas, headerBmp, destRect)
                 currentY += 76f
             } else {
                 fillPaint.color = navyColor
@@ -282,7 +356,7 @@ object PdfAndWhatsAppHelper {
                 val logoBmp = businessProfile?.logoBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
                 if (logoBmp != null) {
                     val logoRect = RectF(leftX, topBlockY, leftX + 54f, topBlockY + 54f)
-                    canvas.drawBitmap(logoBmp, null, logoRect, null)
+                    drawBitmapAspectFit(canvas, logoBmp, logoRect, alignLeft = true)
                     leftX += 64f
                 }
 
@@ -434,31 +508,36 @@ object PdfAndWhatsAppHelper {
 
             currentY += customerBoxHeight + 14f
 
-            // 4. Products Line Items Table Header & Multi-Line Wrapped Rows
-            val colNoX = margin + 10f
-            val colItemX = margin + 34f
-            val colQtyX = margin + 275f
-            val colRateX = margin + 350f
-            val colTaxX = margin + 425f
-            val colTotalRightX = rightEdge - 10f
-            val itemColMaxWidth = (colQtyX - colItemX - 10f).coerceAtLeast(120f)
+            // 4. Products Line Items Table Header & Multi-Line Wrapped Rows (right-aligned numeric columns)
+            val colNoX = margin + 8f
+            val colItemX = margin + 30f
+            val colQtyRightX = margin + 306f
+            val colRateRightX = margin + 382f
+            val colTaxRightX = margin + 428f
+            val colTotalRightX = rightEdge - 8f
+            val itemColMaxWidth = (colQtyRightX - 60f - colItemX - 8f).coerceAtLeast(140f)
 
             fun drawTableHeader() {
                 fillPaint.color = navyColor
                 val tableHeaderRect = RectF(margin, currentY, rightEdge, currentY + 24f)
                 canvas.drawRoundRect(tableHeaderRect, 4f, 4f, fillPaint)
 
-                val headerTextPaint = Paint(boldPaint).apply {
+                val headerLeftPaint = Paint(boldPaint).apply {
                     color = Color.WHITE
-                    textSize = 9.2f
+                    textSize = 9f
+                    textAlign = Paint.Align.LEFT
                 }
-                canvas.drawText("#", colNoX, currentY + 15f, headerTextPaint)
-                canvas.drawText("ITEM / DESCRIPTION", colItemX, currentY + 15f, headerTextPaint)
-                canvas.drawText("QTY", colQtyX, currentY + 15f, headerTextPaint)
-                canvas.drawText("RATE", colRateX, currentY + 15f, headerTextPaint)
-                canvas.drawText("TAX %", colTaxX, currentY + 15f, headerTextPaint)
-                headerTextPaint.textAlign = Paint.Align.RIGHT
-                canvas.drawText("AMOUNT", colTotalRightX, currentY + 15f, headerTextPaint)
+                val headerRightPaint = Paint(boldPaint).apply {
+                    color = Color.WHITE
+                    textSize = 9f
+                    textAlign = Paint.Align.RIGHT
+                }
+                canvas.drawText("#", colNoX, currentY + 15f, headerLeftPaint)
+                canvas.drawText("ITEM / DESCRIPTION", colItemX, currentY + 15f, headerLeftPaint)
+                canvas.drawText("QTY", colQtyRightX, currentY + 15f, headerRightPaint)
+                canvas.drawText("RATE", colRateRightX, currentY + 15f, headerRightPaint)
+                canvas.drawText("TAX %", colTaxRightX, currentY + 15f, headerRightPaint)
+                canvas.drawText("AMOUNT", colTotalRightX, currentY + 15f, headerRightPaint)
                 currentY += 26f
             }
 
@@ -473,6 +552,16 @@ object PdfAndWhatsAppHelper {
             val itemDescPaint = Paint(regularPaint).apply {
                 color = slateColor
                 textSize = 8.4f
+            }
+            val cellNumericPaint = Paint(regularPaint).apply {
+                color = navyColor
+                textSize = 9.2f
+                textAlign = Paint.Align.RIGHT
+            }
+            val amountPaint = Paint(boldPaint).apply {
+                textAlign = Paint.Align.RIGHT
+                textSize = 9.2f
+                color = navyColor
             }
 
             quotation.items.forEachIndexed { index, item ->
@@ -502,7 +591,7 @@ object PdfAndWhatsAppHelper {
                 }
 
                 regularPaint.color = navyColor
-                regularPaint.textSize = 9.5f
+                regularPaint.textSize = 9.2f
                 canvas.drawText("${index + 1}", colNoX, currentY + 14f, regularPaint)
 
                 var itemTextY = currentY + 13.5f
@@ -518,18 +607,11 @@ object PdfAndWhatsAppHelper {
                     }
                 }
 
-                regularPaint.color = navyColor
-                regularPaint.textSize = 9.5f
-                canvas.drawText("${formatNumber(item.quantity)} ${item.unit}", colQtyX, currentY + 14f, regularPaint)
-                canvas.drawText(formatCurrency(item.rate, currency), colRateX, currentY + 14f, regularPaint)
-                canvas.drawText("${formatNumber(item.taxPercent)}%", colTaxX, currentY + 14f, regularPaint)
-
-                val amountPaint = Paint(boldPaint).apply {
-                    textAlign = Paint.Align.RIGHT
-                    textSize = 9.5f
-                    color = navyColor
-                }
-                canvas.drawText(formatCurrency(item.amount, currency), colTotalRightX, currentY + 14f, amountPaint)
+                val qtyLabel = "${formatNumber(item.quantity)} ${item.unit}".trim()
+                drawAutoFitText(canvas, qtyLabel, colQtyRightX, currentY + 14f, 58f, cellNumericPaint)
+                drawAutoFitText(canvas, formatCurrency(item.rate, currency), colRateRightX, currentY + 14f, 70f, cellNumericPaint)
+                drawAutoFitText(canvas, "${formatNumber(item.taxPercent)}%", colTaxRightX, currentY + 14f, 40f, cellNumericPaint)
+                drawAutoFitText(canvas, formatCurrency(item.amount, currency), colTotalRightX, currentY + 14f, 88f, amountPaint)
 
                 currentY += rowHeight
                 canvas.drawLine(margin, currentY, rightEdge, currentY, strokePaint)
@@ -537,8 +619,8 @@ object PdfAndWhatsAppHelper {
 
             currentY += 12f
 
-            // 5. Financial Totals Summary (Right) & Multi-Line Wrapped Notes/Bank Info (Left)
-            val labelX = rightEdge - 175f
+            // 5. Financial Totals Summary (Right, widened to 210f) & Paginated Multi-Line Notes/Bank Info (Left)
+            val labelX = rightEdge - 210f
             val notesMaxWidth = (labelX - margin - 20f).coerceAtLeast(140f)
             val noteBodyPaint = Paint(regularPaint).apply {
                 textSize = 8.8f
@@ -555,41 +637,16 @@ object PdfAndWhatsAppHelper {
                 emptyList()
             }
 
+            val totalsBlockHeight = if (quotation.discountAmount > 0.0) 96f else 82f
             val estimatedNotesHeight =
                 (if (noteLines.isNotEmpty()) 16f + noteLines.size * 11.5f + 8f else 0f) +
                 (if (bankLines.isNotEmpty()) 16f + bankLines.size * 11.5f + 8f else 0f)
-            val estimatedSummaryHeight = maxOf(estimatedNotesHeight, 90f)
 
-            startNewPageIfNeeded(estimatedSummaryHeight)
-
+            // Ensure the Totals block never splits across pages
+            startNewPageIfNeeded(totalsBlockHeight + 12f)
             val summaryStartY = currentY
 
-            // Left: Multi-line Notes & Bank Details
-            var notesY = summaryStartY + 10f
-            if (noteLines.isNotEmpty()) {
-                boldPaint.textSize = 9.5f
-                boldPaint.color = navyColor
-                canvas.drawText("Notes:", margin, notesY, boldPaint)
-                notesY += 13f
-                for (line in noteLines) {
-                    canvas.drawText(line, margin, notesY, noteBodyPaint)
-                    notesY += 11.5f
-                }
-                notesY += 6f
-            }
-            if (bankLines.isNotEmpty()) {
-                boldPaint.textSize = 9.5f
-                boldPaint.color = navyColor
-                canvas.drawText("Bank / Payment Info:", margin, notesY, boldPaint)
-                notesY += 13f
-                for (line in bankLines) {
-                    canvas.drawText(line, margin, notesY, noteBodyPaint)
-                    notesY += 11.5f
-                }
-                notesY += 6f
-            }
-
-            // Right: Subtotal, Tax, Discount, Grand Total
+            // Right: Subtotal, Tax, Discount, Grand Total (always on summaryStartY page)
             var totalsY = summaryStartY + 12f
             regularPaint.textSize = 9.5f
             regularPaint.color = slateColor
@@ -601,31 +658,98 @@ object PdfAndWhatsAppHelper {
             }
 
             canvas.drawText("Subtotal:", labelX, totalsY, regularPaint)
-            canvas.drawText(formatCurrency(quotation.subtotal, currency), rightEdge, totalsY, rightValPaint)
+            drawAutoFitText(canvas, formatCurrency(quotation.subtotal, currency), rightEdge, totalsY, 120f, rightValPaint)
             totalsY += 15f
 
             canvas.drawText("Total Tax:", labelX, totalsY, regularPaint)
-            canvas.drawText(formatCurrency(quotation.taxAmount, currency), rightEdge, totalsY, rightValPaint)
+            drawAutoFitText(canvas, formatCurrency(quotation.taxAmount, currency), rightEdge, totalsY, 120f, rightValPaint)
             totalsY += 15f
 
             if (quotation.discountAmount > 0.0) {
                 canvas.drawText("Discount:", labelX, totalsY, regularPaint)
-                canvas.drawText("- ${formatCurrency(quotation.discountAmount, currency)}", rightEdge, totalsY, rightValPaint)
+                drawAutoFitText(canvas, "- ${formatCurrency(quotation.discountAmount, currency)}", rightEdge, totalsY, 120f, rightValPaint)
                 totalsY += 15f
             }
 
             fillPaint.color = navyColor
-            val totalBox = RectF(labelX - 10f, totalsY - 4f, rightEdge, totalsY + 22f)
+            val totalBox = RectF(labelX - 10f, totalsY - 4f, rightEdge, totalsY + 24f)
             canvas.drawRoundRect(totalBox, 6f, 6f, fillPaint)
 
             boldPaint.color = Color.WHITE
-            boldPaint.textSize = 10.5f
-            canvas.drawText("GRAND TOTAL", labelX, totalsY + 13f, boldPaint)
+            boldPaint.textSize = 10f
+            canvas.drawText("GRAND TOTAL", labelX, totalsY + 14f, boldPaint)
             rightValPaint.color = Color.WHITE
-            rightValPaint.textSize = 11.5f
-            canvas.drawText(formatCurrency(quotation.grandTotal, currency), rightEdge - 8f, totalsY + 13f, rightValPaint)
+            rightValPaint.textSize = 11.2f
+            drawAutoFitText(
+                canvas,
+                formatCurrency(quotation.grandTotal, currency),
+                rightEdge - 8f,
+                totalsY + 14f,
+                114f,
+                rightValPaint,
+                minTextSize = 7.5f
+            )
+            val totalsEndY = totalsY + 34f
 
-            currentY = maxOf(notesY, totalsY + 34f) + 10f
+            // Left: Multi-line Notes & Bank Details — side-by-side when compact, paginated cleanly if long
+            val notesCanFitSideBySide = (summaryStartY + estimatedNotesHeight) <= regularPageBottomLimit
+            if (notesCanFitSideBySide) {
+                var notesY = summaryStartY + 10f
+                if (noteLines.isNotEmpty()) {
+                    boldPaint.textSize = 9.5f
+                    boldPaint.color = navyColor
+                    canvas.drawText("Notes:", margin, notesY, boldPaint)
+                    notesY += 13f
+                    for (line in noteLines) {
+                        canvas.drawText(line, margin, notesY, noteBodyPaint)
+                        notesY += 11.5f
+                    }
+                    notesY += 6f
+                }
+                if (bankLines.isNotEmpty()) {
+                    boldPaint.textSize = 9.5f
+                    boldPaint.color = navyColor
+                    canvas.drawText("Bank / Payment Info:", margin, notesY, boldPaint)
+                    notesY += 13f
+                    for (line in bankLines) {
+                        canvas.drawText(line, margin, notesY, noteBodyPaint)
+                        notesY += 11.5f
+                    }
+                    notesY += 6f
+                }
+                currentY = maxOf(notesY, totalsEndY) + 10f
+            } else {
+                // Render long Notes & Bank Details full-width below Totals with clean page-break pagination
+                currentY = totalsEndY + 8f
+                val fullNotesWidth = (rightEdge - margin).coerceAtLeast(200f)
+                if (quotation.notes.isNotBlank()) {
+                    startNewPageIfNeeded(28f)
+                    boldPaint.textSize = 9.5f
+                    boldPaint.color = navyColor
+                    canvas.drawText("Notes:", margin, currentY, boldPaint)
+                    currentY += 13f
+                    for (line in wrapTextToLines(quotation.notes, noteBodyPaint, fullNotesWidth)) {
+                        startNewPageIfNeeded(14f)
+                        canvas.drawText(line, margin, currentY, noteBodyPaint)
+                        currentY += 11.5f
+                    }
+                    currentY += 8f
+                }
+                if (!businessProfile?.bankDetails.isNullOrBlank()) {
+                    startNewPageIfNeeded(28f)
+                    boldPaint.textSize = 9.5f
+                    boldPaint.color = navyColor
+                    canvas.drawText("Bank / Payment Info:", margin, currentY, boldPaint)
+                    currentY += 13f
+                    for (line in wrapTextToLines(businessProfile!!.bankDetails, noteBodyPaint, fullNotesWidth)) {
+                        startNewPageIfNeeded(14f)
+                        canvas.drawText(line, margin, currentY, noteBodyPaint)
+                        currentY += 11.5f
+                    }
+                    currentY += 8f
+                }
+            }
+
             canvas.drawLine(margin, currentY, rightEdge, currentY, strokePaint)
             currentY += 14f
 
@@ -740,7 +864,7 @@ object PdfAndWhatsAppHelper {
 
             if (sigBmp != null) {
                 val sigRect = RectF(sigBoxLeft + 6f, salutationTopY + 22f, rightEdge - 6f, salutationTopY + 66f)
-                canvas.drawBitmap(sigBmp, null, sigRect, null)
+                drawBitmapAspectFit(canvas, sigBmp, sigRect)
             }
             canvas.drawLine(sigBoxLeft, salutationTopY + 70f, rightEdge, salutationTopY + 70f, strokePaint)
 
@@ -769,8 +893,11 @@ object PdfAndWhatsAppHelper {
             val pdfFile = File(quotesDir, safeFileName)
             FileOutputStream(pdfFile).use { out ->
                 pdfDoc.writeTo(out)
+                out.flush()
             }
-            pdfDoc.close()
+            check(pdfFile.exists() && pdfFile.length() > 0L) {
+                "Generated PDF file is empty."
+            }
 
             // Also save a copy to public Downloads on Android 10+ via MediaStore (zero permission!)
             val savedPath = savePdfToPublicDownloads(context, pdfFile, safeFileName)
@@ -790,6 +917,8 @@ object PdfAndWhatsAppHelper {
             )
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            runCatching { pdfDoc.close() }
         }
     }
 
@@ -801,13 +930,26 @@ object PdfAndWhatsAppHelper {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
                     put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
                     put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/BizQuote")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        sourceFile.inputStream().use { input -> input.copyTo(out) }
+                    try {
+                        val outStream = resolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Could not open MediaStore output stream.")
+                        outStream.use { out ->
+                            sourceFile.inputStream().use { input -> input.copyTo(out) }
+                            out.flush()
+                        }
+                        val publishValues = ContentValues().apply {
+                            put(MediaStore.MediaColumns.IS_PENDING, 0)
+                        }
+                        resolver.update(uri, publishValues, null, null)
+                        "Downloads/BizQuote/$fileName"
+                    } catch (writeErr: Exception) {
+                        runCatching { resolver.delete(uri, null, null) }
+                        sourceFile.absolutePath
                     }
-                    "Downloads/BizQuote/$fileName"
                 } else {
                     sourceFile.absolutePath
                 }
@@ -989,8 +1131,8 @@ object PdfAndWhatsAppHelper {
             val expiryDisplay = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)
             val statusLabel = warranty.effectiveStatus()
 
-            val lastPageFooterReservedHeight = if (footerBmp != null) 74f else 38f
-            val regularPageBottomLimit = pageHeight - 32f
+            val lastPageFooterReservedHeight = if (footerBmp != null) 78f else 40f
+            val regularPageBottomLimit = pageHeight - 40f
 
             var currentPageNumber = 1
             var currentPage = pdfDoc.startPage(
@@ -999,15 +1141,28 @@ object PdfAndWhatsAppHelper {
             var canvas: Canvas = currentPage.canvas
             var currentY = 24f
 
+            fun drawIntermediatePageNumber(targetCanvas: Canvas, pageNum: Int) {
+                val pageNumPaint = Paint(regularPaint).apply {
+                    textSize = 8f
+                    color = slateColor
+                    textAlign = Paint.Align.RIGHT
+                }
+                targetCanvas.drawText("Page $pageNum", rightEdge, pageHeight - 18f, pageNumPaint)
+            }
+
             fun drawLastPageFooter(targetCanvas: Canvas, totalPages: Int) {
+                val footerPaint = Paint(regularPaint).apply {
+                    textSize = 8f
+                    color = slateColor
+                }
                 if (footerBmp != null) {
                     val footerRect = RectF(margin, pageHeight - 66f, rightEdge, pageHeight - 20f)
-                    targetCanvas.drawBitmap(footerBmp, null, footerRect, null)
-                } else {
-                    val footerPaint = Paint(regularPaint).apply {
-                        textSize = 8f
-                        color = slateColor
+                    drawBitmapAspectFit(targetCanvas, footerBmp, footerRect)
+                    if (totalPages > 1) {
+                        val pageNumPaint = Paint(footerPaint).apply { textAlign = Paint.Align.RIGHT }
+                        targetCanvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 8f, pageNumPaint)
                     }
+                } else {
                     val genText = if (hideCompanyIdentity) {
                         "Warranty Certificate • Generated via BizQuote"
                     } else {
@@ -1023,6 +1178,7 @@ object PdfAndWhatsAppHelper {
 
             fun startNewPageIfNeeded(requiredHeight: Float, bottomLimit: Float = regularPageBottomLimit) {
                 if (currentY + requiredHeight > bottomLimit) {
+                    drawIntermediatePageNumber(canvas, currentPageNumber)
                     pdfDoc.finishPage(currentPage)
                     currentPageNumber++
                     currentPage = pdfDoc.startPage(
@@ -1033,10 +1189,10 @@ object PdfAndWhatsAppHelper {
                 }
             }
 
-            // 1. Header Banner or Accent Bar
+            // 1. Header Banner or Accent Bar (aspect-ratio preserved)
             if (headerBmp != null) {
                 val destRect = RectF(margin, currentY, rightEdge, currentY + 66f)
-                canvas.drawBitmap(headerBmp, null, destRect, null)
+                drawBitmapAspectFit(canvas, headerBmp, destRect)
                 currentY += 76f
             } else {
                 fillPaint.color = navyColor
@@ -1070,7 +1226,7 @@ object PdfAndWhatsAppHelper {
                 val logoBmp = businessProfile?.logoBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
                 if (logoBmp != null) {
                     val logoRect = RectF(leftX, topBlockY, leftX + 54f, topBlockY + 54f)
-                    canvas.drawBitmap(logoBmp, null, logoRect, null)
+                    drawBitmapAspectFit(canvas, logoBmp, logoRect, alignLeft = true)
                     leftX += 64f
                 }
 
@@ -1346,7 +1502,7 @@ object PdfAndWhatsAppHelper {
             }
             if (sigBmp != null) {
                 val sigRect = RectF(sigBoxLeft + 6f, sigTopY + 22f, rightEdge - 6f, sigTopY + 66f)
-                canvas.drawBitmap(sigBmp, null, sigRect, null)
+                drawBitmapAspectFit(canvas, sigBmp, sigRect)
             }
             canvas.drawLine(sigBoxLeft, sigTopY + 70f, rightEdge, sigTopY + 70f, strokePaint)
             val sigLabelPaint = Paint(boldPaint).apply {
@@ -1367,6 +1523,10 @@ object PdfAndWhatsAppHelper {
             val pdfFile = File(warrantiesDir, safeFileName)
             FileOutputStream(pdfFile).use { out ->
                 pdfDoc.writeTo(out)
+                out.flush()
+            }
+            check(pdfFile.exists() && pdfFile.length() > 0L) {
+                "Generated Warranty Certificate PDF file is empty."
             }
 
             val savedPath = savePdfToPublicDownloads(context, pdfFile, safeFileName)
