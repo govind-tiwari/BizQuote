@@ -1722,6 +1722,52 @@ fun WarrantyBuilderScreen(
                         }
                     }
 
+                    var showWarrantyTermsPicker by remember { mutableStateOf(false) }
+
+                    OutlinedButton(
+                        onClick = { showWarrantyTermsPicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("warranty_select_terms_button")
+                    ) {
+                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (selectedTermIds.isNotEmpty()) {
+                                "Select Warranty Terms & Conditions (${selectedTermIds.size} selected)"
+                            } else {
+                                "Select Warranty Terms & Conditions"
+                            },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (showWarrantyTermsPicker) {
+                        WarrantyTermsPickerDialog(
+                            title = "Select Warranty Terms & Conditions",
+                            dialogTestTag = "warranty_terms_picker_dialog",
+                            terms = activeWarrantyTerms,
+                            selectedCount = selectedTermIds.size,
+                            isTermChecked = { term -> selectedTermIds.contains(term.id) },
+                            onToggleTerm = { term, checked ->
+                                if (checked && !selectedTermIds.contains(term.id)) {
+                                    selectedTermIds.add(term.id)
+                                } else if (!checked) {
+                                    selectedTermIds.remove(term.id)
+                                }
+                            },
+                            onAddNewTermClick = {
+                                showWarrantyTermsPicker = false
+                                showAddTermDialog = true
+                            },
+                            onDismiss = { showWarrantyTermsPicker = false }
+                        )
+                    }
+
                     if (activeWarrantyTerms.isEmpty()) {
                         Text(
                             text = "No active warranty terms configured yet. Tap \"Add Term\" to create warranty-specific terms (separate from quotation terms).",
@@ -2331,6 +2377,178 @@ fun WarrantyBuilderScreen(
             },
             onDismiss = { showAddTermDialog = false }
         )
+    }
+}
+
+/**
+ * Product-picker-style Popup Dialog for selecting Warranty Terms & Conditions with checkboxes,
+ * search bar, and "View More" full-details popup for lengthy warranty clauses.
+ */
+@Composable
+fun WarrantyTermsPickerDialog(
+    title: String,
+    dialogTestTag: String,
+    terms: List<WarrantyTerm>,
+    selectedCount: Int,
+    isTermChecked: (WarrantyTerm) -> Boolean,
+    onToggleTerm: (WarrantyTerm, Boolean) -> Unit,
+    onAddNewTermClick: (() -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val matchingTerms = remember(terms, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) terms
+        else terms.filter {
+            it.title.lowercase().contains(q) || it.content.lowercase().contains(q)
+        }
+    }
+
+    KeyboardSafeFormDialog(
+        title = title,
+        onDismissRequest = onDismiss,
+        testTagValue = dialogTestTag,
+        dismissButton = {
+            if (onAddNewTermClick != null) {
+                TextButton(
+                    onClick = onAddNewTermClick,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("${dialogTestTag}_add_term_button")
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add Term")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("${dialogTestTag}_done_button")
+            ) {
+                Text(
+                    text = if (selectedCount > 0) "Done ($selectedCount Selected)" else "Done",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search warranty terms & conditions...") },
+            singleLine = true,
+            colors = bizQuoteOutlinedTextFieldColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${dialogTestTag}_search_input")
+        )
+
+        if (matchingTerms.isEmpty()) {
+            Text(
+                text = if (terms.isEmpty()) {
+                    "No active warranty terms configured yet. Tap \"Add Term\" to create a warranty clause."
+                } else {
+                    "No matching warranty terms found."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            matchingTerms.forEach { term ->
+                val checked = isTermChecked(term)
+                var hasVisualOverflow by remember(term.content) { mutableStateOf(false) }
+                var showDetailDialog by remember { mutableStateOf(false) }
+                val showViewMore = isTermContentLengthy(term.content, hasVisualOverflow)
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (checked) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    border = BorderStroke(
+                        width = if (checked) 1.5.dp else 1.dp,
+                        color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onToggleTerm(term, !checked) }
+                        .testTag("warranty_pick_term_${term.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isNowChecked ->
+                                onToggleTerm(term, isNowChecked)
+                            },
+                            modifier = Modifier.testTag("warranty_pick_term_checkbox_${term.id}")
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 6.dp)
+                        ) {
+                            Text(
+                                text = term.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = term.content,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { result ->
+                                    if (result.hasVisualOverflow != hasVisualOverflow) {
+                                        hasVisualOverflow = result.hasVisualOverflow
+                                    }
+                                }
+                            )
+                            if (showViewMore) {
+                                Text(
+                                    text = "View More",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { showDetailDialog = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("warranty_pick_term_view_more_${term.id}")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (showDetailDialog) {
+                    TermConditionDetailDialog(
+                        title = term.title.ifBlank { "Warranty Term Details" },
+                        content = term.content,
+                        badgeLabel = "Warranty Term",
+                        isDefault = term.defaultSelected,
+                        onDismiss = { showDetailDialog = false }
+                    )
+                }
+            }
+        }
     }
 }
 

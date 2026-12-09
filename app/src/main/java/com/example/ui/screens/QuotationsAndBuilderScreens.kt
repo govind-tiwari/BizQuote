@@ -1986,6 +1986,59 @@ fun ConvertToInvoiceWorkspaceScreen(
                         }
                     }
 
+                    var showInvoiceTermsPicker by remember { mutableStateOf(false) }
+
+                    OutlinedButton(
+                        onClick = { showInvoiceTermsPicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("invoice_conversion_select_terms_button")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (selectedInvoiceTerms.isNotEmpty()) {
+                                "Select Invoice Terms & Conditions (${selectedInvoiceTerms.size} selected)"
+                            } else {
+                                "Select Invoice Terms & Conditions"
+                            },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (showInvoiceTermsPicker) {
+                        TermsAndConditionsPickerDialog(
+                            title = "Select Invoice Terms & Conditions",
+                            dialogTestTag = "invoice_conversion_terms_picker_dialog",
+                            terms = invoiceTermsCatalog,
+                            selectedCount = selectedInvoiceTerms.size,
+                            isTermChecked = { term ->
+                                val plain = TermStyleHelper.plainClauseText(term)
+                                selectedInvoiceTerms.any {
+                                    TermStyleHelper.parseStyledTerm(it).text == plain
+                                }
+                            },
+                            onToggleTerm = { term, checked ->
+                                val serialized = TermStyleHelper.serializeTerm(term)
+                                val plain = TermStyleHelper.plainClauseText(term)
+                                selectedInvoiceTerms.removeAll {
+                                    TermStyleHelper.parseStyledTerm(it).text == plain
+                                }
+                                if (checked) {
+                                    selectedInvoiceTerms.add(serialized)
+                                }
+                            },
+                            onEditTermInline = { term ->
+                                inlineEditingInvoiceTerm = term
+                            },
+                            onDismiss = { showInvoiceTermsPicker = false }
+                        )
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3417,6 +3470,62 @@ fun QuotationBuilderScreen(
 
                     val activeTermsList = if (builderTermTab == "INVOICE") invoiceTerms else quotationTerms
                     val activeSelectedList = if (builderTermTab == "INVOICE") selectedInvoiceTermContents else selectedTermContents
+                    var showBuilderTermsPicker by remember { mutableStateOf(false) }
+
+                    OutlinedButton(
+                        onClick = { showBuilderTermsPicker = true },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("builder_select_terms_button")
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (builderTermTab == "INVOICE") {
+                                "Select Invoice Terms & Conditions (${activeSelectedList.size} selected)"
+                            } else {
+                                "Select Quotation Terms & Conditions (${activeSelectedList.size} selected)"
+                            },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (showBuilderTermsPicker) {
+                        TermsAndConditionsPickerDialog(
+                            title = if (builderTermTab == "INVOICE") {
+                                "Select Invoice Terms & Conditions"
+                            } else {
+                                "Select Quotation Terms & Conditions"
+                            },
+                            dialogTestTag = "builder_terms_picker_dialog",
+                            terms = activeTermsList,
+                            selectedCount = activeSelectedList.size,
+                            isTermChecked = { term ->
+                                val plainClause = TermStyleHelper.plainClauseText(term)
+                                activeSelectedList.any {
+                                    TermStyleHelper.parseStyledTerm(it).text == plainClause
+                                }
+                            },
+                            onToggleTerm = { term, checked ->
+                                val serializedClause = TermStyleHelper.serializeTerm(term)
+                                val plainClause = TermStyleHelper.plainClauseText(term)
+                                activeSelectedList.removeAll {
+                                    TermStyleHelper.parseStyledTerm(it).text == plainClause
+                                }
+                                if (checked) {
+                                    activeSelectedList.add(serializedClause)
+                                }
+                            },
+                            onEditTermInline = { term ->
+                                inlineEditingTerm = term
+                            },
+                            onDismiss = { showBuilderTermsPicker = false }
+                        )
+                    }
 
                     Column(
                         modifier = Modifier

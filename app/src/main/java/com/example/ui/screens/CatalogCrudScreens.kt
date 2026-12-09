@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -2469,4 +2470,176 @@ fun TermConditionDetailDialog(
         }
     }
 }
+
+/**
+ * Product-picker-style Popup Dialog for selecting Terms & Conditions with checkboxes,
+ * search filtering, and "View More" full details popup for lengthy clauses.
+ */
+@Composable
+fun TermsAndConditionsPickerDialog(
+    title: String,
+    dialogTestTag: String,
+    terms: List<TermCondition>,
+    selectedCount: Int,
+    isTermChecked: (TermCondition) -> Boolean,
+    onToggleTerm: (TermCondition, Boolean) -> Unit,
+    onEditTermInline: ((TermCondition) -> Unit)? = null,
+    onDismiss: () -> Unit
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    val matchingTerms = remember(terms, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isBlank()) terms
+        else terms.filter {
+            it.title.lowercase().contains(q) || it.content.lowercase().contains(q)
+        }
+    }
+
+    KeyboardSafeFormDialog(
+        title = title,
+        onDismissRequest = onDismiss,
+        testTagValue = dialogTestTag,
+        dismissButton = {},
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("${dialogTestTag}_done_button")
+            ) {
+                Text(
+                    text = if (selectedCount > 0) "Done ($selectedCount Selected)" else "Done",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    ) {
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search terms & conditions...") },
+            singleLine = true,
+            colors = bizQuoteOutlinedTextFieldColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${dialogTestTag}_search_input")
+        )
+
+        if (matchingTerms.isEmpty()) {
+            Text(
+                text = "No matching terms & conditions found.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            matchingTerms.forEach { term ->
+                val checked = isTermChecked(term)
+                var hasVisualOverflow by remember(term.content) { mutableStateOf(false) }
+                var showDetailDialog by remember { mutableStateOf(false) }
+                val combinedText = if (term.title.isNotBlank()) "${term.title}: ${term.content}" else term.content
+                val showViewMore = isTermContentLengthy(combinedText, hasVisualOverflow)
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (checked) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    border = BorderStroke(
+                        width = if (checked) 1.5.dp else 1.dp,
+                        color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onToggleTerm(term, !checked) }
+                        .testTag("picker_select_term_${term.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isNowChecked ->
+                                onToggleTerm(term, isNowChecked)
+                            },
+                            modifier = Modifier.testTag("picker_checkbox_term_${term.id}")
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(top = 6.dp)
+                        ) {
+                            if (term.title.isNotBlank()) {
+                                Text(
+                                    text = term.title,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(Modifier.height(2.dp))
+                            }
+                            Text(
+                                text = term.content,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { result ->
+                                    if (result.hasVisualOverflow != hasVisualOverflow) {
+                                        hasVisualOverflow = result.hasVisualOverflow
+                                    }
+                                }
+                            )
+                            if (showViewMore) {
+                                Text(
+                                    text = "View More",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(top = 4.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { showDetailDialog = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                        .testTag("picker_term_view_more_${term.id}")
+                                )
+                            }
+                        }
+
+                        if (onEditTermInline != null) {
+                            Spacer(Modifier.width(6.dp))
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onEditTermInline(term)
+                                },
+                                modifier = Modifier.heightIn(min = 40.dp)
+                            ) {
+                                Text("Edit", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+
+                if (showDetailDialog) {
+                    TermConditionDetailDialog(
+                        title = term.title.ifBlank { "Term & Condition Details" },
+                        content = term.content,
+                        badgeLabel = if (term.isInvoiceTerm()) "Invoice Term" else "Quotation Term",
+                        isDefault = term.defaultSelected,
+                        onDismiss = { showDetailDialog = false }
+                    )
+                }
+            }
+        }
+    }
+}
+
 

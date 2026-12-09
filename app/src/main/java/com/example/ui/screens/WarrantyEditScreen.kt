@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -1136,6 +1137,64 @@ fun WarrantyEditScreen(
                             Spacer(Modifier.width(4.dp))
                             Text("New Template")
                         }
+                    }
+
+                    var showEditTermsPicker by remember { mutableStateOf(false) }
+
+                    OutlinedButton(
+                        onClick = { showEditTermsPicker = true },
+                        enabled = inputsEnabled,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("warranty_edit_select_terms_button")
+                    ) {
+                        Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (editableClauses.isNotEmpty()) {
+                                "Select Warranty Terms & Conditions (${editableClauses.size} selected)"
+                            } else {
+                                "Select Warranty Terms & Conditions"
+                            },
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (showEditTermsPicker) {
+                        WarrantyTermsPickerDialog(
+                            title = "Select Warranty Terms & Conditions",
+                            dialogTestTag = "warranty_edit_terms_picker_dialog",
+                            terms = activeWarrantyTerms,
+                            selectedCount = editableClauses.size,
+                            isTermChecked = { term ->
+                                val formatted = term.formattedClause().trim()
+                                editableClauses.any { it.trim() == formatted }
+                            },
+                            onToggleTerm = { term, checked ->
+                                val formatted = term.formattedClause()
+                                if (checked) {
+                                    if (editableClauses.none { it.trim() == formatted.trim() }) {
+                                        if (editableClauses.size < 30) {
+                                            editableClauses.add(formatted)
+                                            termsError = null
+                                        } else {
+                                            termsError = "A maximum of 30 warranty conditions is allowed."
+                                        }
+                                    }
+                                } else {
+                                    editableClauses.removeAll { it.trim() == formatted.trim() }
+                                }
+                            },
+                            onAddNewTermClick = {
+                                showEditTermsPicker = false
+                                showAddTermDialog = true
+                            },
+                            onDismiss = { showEditTermsPicker = false }
+                        )
                     }
 
                     if (editableClauses.isEmpty()) {

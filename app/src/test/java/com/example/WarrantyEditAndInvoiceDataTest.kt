@@ -959,11 +959,15 @@ class WarrantyEditAndInvoiceDataTest {
         composeRule.onNodeWithTag("warranty_product_quantity_input")
             .performTextReplacement("250")
 
-        // 4. Verify Warranty Builder terms list is scrollable and shows "View More" for lengthy term
-        composeRule.onNodeWithTag("warranty_builder_terms_scroll_list")
+        // 4. Verify "Select Warranty Terms & Conditions" button opens the Product-picker-style popup with checkboxes and "View More"
+        composeRule.onNodeWithTag("warranty_select_terms_button")
             .performScrollTo()
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("warranty_builder_term_view_more_wt_long_1", useUnmergedTree = true)
+            .performClick()
+
+        composeRule.onNodeWithTag("warranty_terms_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("warranty_pick_term_checkbox_wt_long_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("warranty_pick_term_view_more_wt_long_1", useUnmergedTree = true)
             .performClick()
 
         // Verify popup displays full details and closes cleanly
@@ -971,6 +975,10 @@ class WarrantyEditAndInvoiceDataTest {
         composeRule.onNodeWithTag("term_detail_popup_content")
             .assertTextContains("laminate delamination, hinge hardware failure, and structural warping", substring = true)
         composeRule.onNodeWithTag("term_detail_popup_close").performClick()
+
+        // Close the terms selection picker dialog
+        composeRule.onNodeWithTag("warranty_terms_picker_dialog_done_button").performClick()
+        composeRule.onNodeWithTag("warranty_terms_picker_dialog").assertDoesNotExist()
 
         // 5. Submit warranty certificate and verify quantity, unit, rate, and calculated amount
         composeRule.onNodeWithTag("warranty_create_submit_button")
