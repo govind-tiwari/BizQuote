@@ -12,11 +12,13 @@ const {
 const {
   FREE_MONTHLY_QUOTA,
   FREE_MONTHLY_WARRANTY_QUOTA,
+  SEVEN_DAYS_MS,
   ENTITLEMENT_TYPE_PREMIUM,
   ENTITLEMENT_TYPE_FREE,
   ENTITLEMENT_TYPE_CREDIT,
   QUOTA_EXCEEDED_MESSAGE,
   WARRANTY_QUOTA_EXCEEDED_MESSAGE,
+  WARRANTY_EDIT_WINDOW_EXPIRED_MESSAGE,
   getIstMonthlyPeriod,
   calculateWarrantyExpiryIso,
   createEntitlementService,
@@ -497,6 +499,81 @@ function createFullInMemoryStore() {
           monthlyUsage: quoteUsage,
           warrantyMonthlyUsage: nextWarrantyUsage,
         };
+      });
+    },
+
+    async getWarranty(uid, warrantyId) {
+      return warranties.get(`${uid}/${warrantyId}`) || null;
+    },
+
+    async updateWarranty({
+      uid,
+      warrantyId,
+      updates,
+      calculateExpiryIso,
+      extractTimestampMillis,
+      sevenDaysMs = SEVEN_DAYS_MS,
+      todayIso,
+      nowMillis,
+    }) {
+      return runSerialized(async () => {
+        const key = `${uid}/${warrantyId}`;
+        const existing = warranties.get(key);
+        if (!existing) {
+          return { found: false };
+        }
+        const createdAtMillis = extractTimestampMillis(existing.createdAtMillis ?? existing.createdAt, existing.issueDate);
+        const editDeadlineMillis = createdAtMillis !== null ? createdAtMillis + sevenDaysMs : null;
+        if (editDeadlineMillis !== null && nowMillis > editDeadlineMillis) {
+          return {
+            found: true,
+            expired: true,
+            createdAtMillis,
+            editDeadlineMillis,
+          };
+        }
+
+        const merged = { ...existing };
+        const optionalDeleteKeys = [
+          "sourceInvoiceLineIndex",
+          "coveredQuantity",
+          "originalUnitRate",
+          "originalInvoiceAmount",
+          "invoiceTaxPercent",
+        ];
+        for (const [k, v] of Object.entries(updates || {})) {
+          if (v === undefined) continue;
+          if (optionalDeleteKeys.includes(k) && v === null) {
+            delete merged[k];
+          } else {
+            merged[k] = v;
+          }
+        }
+
+        const effectiveIssueDate = String(merged.issueDate || todayIso).trim();
+        const effectiveStartDate = String(merged.startDate || effectiveIssueDate || todayIso).trim();
+        const effectiveDuration = Number(merged.durationYears || 1);
+        const expiryDate = calculateExpiryIso(effectiveStartDate, effectiveDuration);
+        const status = todayIso > expiryDate ? "EXPIRED" : "ACTIVE";
+
+        const updated = {
+          ...merged,
+          id: existing.id,
+          userId: existing.userId,
+          entitlementType: existing.entitlementType,
+          entitlementPeriodId: existing.entitlementPeriodId,
+          idempotencyKey: existing.idempotencyKey,
+          createdAtMillis: existing.createdAtMillis,
+          ...(editDeadlineMillis !== null ? { editDeadlineMillis } : {}),
+          issueDate: effectiveIssueDate,
+          startDate: effectiveStartDate,
+          durationYears: effectiveDuration,
+          expiryDate,
+          status,
+          updatedAtMillis: nowMillis,
+        };
+        warranties.set(key, updated);
+        return { found: true, expired: false, warranty: updated };
       });
     },
 
@@ -1365,5 +1442,243 @@ test("HTTP POST /api/warranties enforces Bearer auth, supports idempotent replay
   assert.equal(res403.body.error.code, "WARRANTY_QUOTA_EXCEEDED");
   assert.equal(res403.body.error.details.entitlement.warranty.monthlyFree.remaining, 0);
 });
+
+test("HTTP GET & PATCH /api/warranties/:id loads and updates ALL warranty fields (including quantity, rate, invoice amount), preserves untouched fields, and enforces 7-day restriction", async () => {
+  const store = createFullInMemoryStore();
+  const createdAtMillis = Date.UTC(2026, 11, 10, 10, 0, 0);
+  let currentNow = createdAtMillis;
+  const paymentService = createPaymentService({
+    config: {
+      razorpayKeyId: TEST_KEY_ID,
+      razorpayKeySecret: TEST_KEY_SECRET,
+      razorpayWebhookSecret: TEST_WEBHOOK_SECRET,
+    },
+    store,
+    razorpayClient: {},
+    nowMs: () => currentNow,
+  });
+  const entitlementService = createEntitlementService({ store, nowMs: () => currentNow });
+  const handler = createHttpHandler({
+    paymentService,
+    entitlementService,
+    verifyIdToken: async (token) => {
+      if (token === "edit_warranty_token") return { uid: "uid_edit_warranty" };
+      throw new Error("Invalid");
+    },
+  });
+
+  // Seed an original quotation/invoice so we can verify it is untouched after warranty creation & edits
+  const origQuoteRes = await entitlementService.createAuthorizedQuotation({
+    uid: "uid_edit_warranty",
+    quotation: createSampleQuotation(1),
+  });
+  const quotationBefore = JSON.stringify(store.listUserQuotations("uid_edit_warranty"));
+
+  // Create warranty with historical invoice quantity, unit, rate, and original invoice amount
+  const createRes = createMockRes();
+  await handler(
+    {
+      method: "POST",
+      path: "/api/warranties",
+      headers: {
+        Authorization: "Bearer edit_warranty_token",
+        "X-Idempotency-Key": "wc_edit_case_1",
+      },
+      body: {
+        warranty: createSampleWarranty(1, {
+          startDate: "2026-12-10",
+          durationYears: 2,
+          productUnit: "Sq. Ft.",
+          sourceQuotationId: origQuoteRes.quotation.id,
+          sourceInvoiceNumber: "INV-2026-001",
+          sourceInvoiceLineIndex: 0,
+          coveredQuantity: 500,
+          originalUnitRate: 6,
+          originalInvoiceAmount: 3000,
+          invoiceTaxPercent: 0,
+        }),
+      },
+    },
+    createRes
+  );
+  assert.equal(createRes.statusCode, 201);
+  const createdId = createRes.body.warranty.id;
+  assert.equal(createRes.body.warranty.coveredQuantity, 500);
+  assert.equal(createRes.body.warranty.originalUnitRate, 6);
+  assert.equal(createRes.body.warranty.originalInvoiceAmount, 3000);
+  assert.equal(createRes.body.warranty.expiryDate, "2028-12-10");
+  assert.equal(store.listUserWarranties("uid_edit_warranty").length, 1);
+
+  // Test A: GET /api/warranties/:id returns all saved fields and 7-day edit window metadata
+  const getRes = createMockRes();
+  await handler(
+    {
+      method: "GET",
+      path: `/api/warranties/${createdId}`,
+      headers: { Authorization: "Bearer edit_warranty_token" },
+    },
+    getRes
+  );
+  assert.equal(getRes.statusCode, 200);
+  assert.equal(getRes.body.warranty.id, createdId);
+  assert.equal(getRes.body.warranty.coveredQuantity, 500);
+  assert.equal(getRes.body.warranty.originalUnitRate, 6);
+  assert.equal(getRes.body.warranty.originalInvoiceAmount, 3000);
+  assert.equal(getRes.body.warranty.productUnit, "Sq. Ft.");
+  assert.equal(getRes.body.isEditable, true);
+  assert.equal(getRes.body.editDeadlineMillis, createdAtMillis + SEVEN_DAYS_MS);
+
+  // Test B: Full-field PATCH within 7 days updates quantity, rate, invoice amount, customer, product, dates, duration, terms, and notes
+  currentNow = createdAtMillis + 3 * 24 * 60 * 60 * 1000; // Day 3 (< 7 days)
+  const patchRes = createMockRes();
+  await handler(
+    {
+      method: "PATCH",
+      path: `/api/warranties/${createdId}`,
+      headers: { Authorization: "Bearer edit_warranty_token" },
+      body: {
+        certificateNumber: "WC-2026-001-REV",
+        customerName: "Aarav Mehta Updated",
+        customerCompanyName: "Vertex Architecture",
+        customerPhone: "+919900112233",
+        customerEmail: "updated@vertex.in",
+        customerAddress: "900 BKC Tower, Mumbai",
+        productName: "Epoxy Floor Coating Pro",
+        productSku: "EPX-900",
+        productUnit: "Sq. M.",
+        issueDate: "2026-12-11",
+        startDate: "2026-12-12",
+        durationYears: 5,
+        sourceInvoiceNumber: "INV-2026-001-A",
+        coveredQuantity: 750,
+        originalUnitRate: 12.5,
+        originalInvoiceAmount: 11062.5,
+        invoiceTaxPercent: 18,
+        selectedWarrantyTerms: ["Updated Clause: 5-year waterproofing warranty."],
+        notes: "Revised serial #SN-99",
+      },
+    },
+    patchRes
+  );
+  assert.equal(patchRes.statusCode, 200);
+  assert.equal(patchRes.body.updated, true);
+  assert.equal(patchRes.body.warranty.id, createdId);
+  assert.equal(patchRes.body.warranty.certificateNumber, "WC-2026-001-REV");
+  assert.equal(patchRes.body.warranty.customerName, "Aarav Mehta Updated");
+  assert.equal(patchRes.body.warranty.customerCompanyName, "Vertex Architecture");
+  assert.equal(patchRes.body.warranty.customerAddress, "900 BKC Tower, Mumbai");
+  assert.equal(patchRes.body.warranty.productName, "Epoxy Floor Coating Pro");
+  assert.equal(patchRes.body.warranty.productSku, "EPX-900");
+  assert.equal(patchRes.body.warranty.productUnit, "Sq. M.");
+  assert.equal(patchRes.body.warranty.issueDate, "2026-12-11");
+  assert.equal(patchRes.body.warranty.startDate, "2026-12-12");
+  assert.equal(patchRes.body.warranty.durationYears, 5);
+  assert.equal(patchRes.body.warranty.expiryDate, "2031-12-12");
+  assert.equal(patchRes.body.warranty.sourceInvoiceNumber, "INV-2026-001-A");
+  assert.equal(patchRes.body.warranty.coveredQuantity, 750);
+  assert.equal(patchRes.body.warranty.originalUnitRate, 12.5);
+  assert.equal(patchRes.body.warranty.originalInvoiceAmount, 11062.5);
+  assert.equal(patchRes.body.warranty.invoiceTaxPercent, 18);
+  assert.deepEqual(patchRes.body.warranty.selectedWarrantyTerms, [
+    "Updated Clause: 5-year waterproofing warranty.",
+  ]);
+  assert.equal(patchRes.body.warranty.notes, "Revised serial #SN-99");
+  // Immutable audit fields preserved, no duplicate created, quota unchanged, original quotation untouched
+  assert.equal(patchRes.body.warranty.entitlementType, ENTITLEMENT_TYPE_FREE);
+  assert.equal(store.listUserWarranties("uid_edit_warranty").length, 1);
+  const entAfterEdit = await entitlementService.getEntitlements({ uid: "uid_edit_warranty" });
+  assert.equal(entAfterEdit.warranty.monthlyFree.used, 1);
+  assert.equal(JSON.stringify(store.listUserQuotations("uid_edit_warranty")), quotationBefore);
+
+  // Test C: Single-field PATCH preserves all other fields AND explicit null clears optional numeric field without coercing to 0
+  currentNow = createdAtMillis + SEVEN_DAYS_MS; // Exact 7-day boundary (inclusive)
+  const singleFieldRes = createMockRes();
+  await handler(
+    {
+      method: "PATCH",
+      path: `/api/warranties/${createdId}`,
+      headers: { Authorization: "Bearer edit_warranty_token" },
+      body: {
+        notes: "Single-field update on exact day 7",
+        invoiceTaxPercent: null,
+      },
+    },
+    singleFieldRes
+  );
+  assert.equal(singleFieldRes.statusCode, 200);
+  assert.equal(singleFieldRes.body.warranty.notes, "Single-field update on exact day 7");
+  assert.equal(singleFieldRes.body.warranty.coveredQuantity, 750);
+  assert.equal(singleFieldRes.body.warranty.originalUnitRate, 12.5);
+  assert.equal(singleFieldRes.body.warranty.originalInvoiceAmount, 11062.5);
+  assert.equal(singleFieldRes.body.warranty.customerName, "Aarav Mehta Updated");
+  assert.equal(singleFieldRes.body.warranty.durationYears, 5);
+  assert.equal(singleFieldRes.body.warranty.invoiceTaxPercent, undefined);
+
+  // Test D & E: 1 millisecond past 7 days -> GET reports isEditable=false and direct PATCH is REJECTED with 403 WARRANTY_EDIT_WINDOW_EXPIRED
+  currentNow = createdAtMillis + SEVEN_DAYS_MS + 1;
+  const expiredGetRes = createMockRes();
+  await handler(
+    {
+      method: "GET",
+      path: `/api/warranties/${createdId}`,
+      headers: { Authorization: "Bearer edit_warranty_token" },
+    },
+    expiredGetRes
+  );
+  assert.equal(expiredGetRes.statusCode, 200);
+  assert.equal(expiredGetRes.body.isEditable, false);
+
+  const expiredPatchRes = createMockRes();
+  await handler(
+    {
+      method: "PATCH",
+      path: `/api/warranties/${createdId}`,
+      headers: { Authorization: "Bearer edit_warranty_token" },
+      body: {
+        coveredQuantity: 999,
+        notes: "Attempted edit after 7 days",
+      },
+    },
+    expiredPatchRes
+  );
+  assert.equal(expiredPatchRes.statusCode, 403);
+  assert.equal(expiredPatchRes.body.error.code, "WARRANTY_EDIT_WINDOW_EXPIRED");
+  assert.equal(expiredPatchRes.body.error.message, WARRANTY_EDIT_WINDOW_EXPIRED_MESSAGE);
+
+  // Verify database record was NOT mutated by rejected request
+  const afterRejected = await store.getWarranty("uid_edit_warranty", createdId);
+  assert.equal(afterRejected.coveredQuantity, 750);
+  assert.equal(afterRejected.notes, "Single-field update on exact day 7");
+
+  // Validation rejects invalid duration (0) and unknown warranty ID (404)
+  currentNow = createdAtMillis + 1000;
+  const badDurRes = createMockRes();
+  await handler(
+    {
+      method: "PATCH",
+      path: `/api/warranties/${createdId}`,
+      headers: { Authorization: "Bearer edit_warranty_token" },
+      body: { durationYears: 0 },
+    },
+    badDurRes
+  );
+  assert.equal(badDurRes.statusCode, 400);
+  assert.equal(badDurRes.body.error.code, "INVALID_WARRANTY_UPDATE");
+
+  const notFoundRes = createMockRes();
+  await handler(
+    {
+      method: "PATCH",
+      path: "/api/warranties/does_not_exist",
+      headers: { Authorization: "Bearer edit_warranty_token" },
+      body: { durationYears: 3 },
+    },
+    notFoundRes
+  );
+  assert.equal(notFoundRes.statusCode, 404);
+  assert.equal(notFoundRes.body.error.code, "WARRANTY_NOT_FOUND");
+});
+
+
 
 

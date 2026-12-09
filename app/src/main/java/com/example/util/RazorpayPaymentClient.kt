@@ -11,6 +11,7 @@ import com.example.data.Quotation
 import com.example.data.QuotaPolicyHelper
 import com.example.data.QuoteLineItem
 import com.example.data.WarrantyCertificate
+import com.example.data.WarrantyEditDraft
 import com.google.firebase.Timestamp
 import com.razorpay.Checkout
 import kotlinx.coroutines.Dispatchers
@@ -83,7 +84,8 @@ data class CreateWarrantyApiResponse(
     val warranty: WarrantyCertificate,
     val entitlementTypeUsed: String,
     val entitlement: EntitlementSummary,
-    val alreadyExisted: Boolean = false
+    val alreadyExisted: Boolean = false,
+    val serverPersistedInvoiceSnapshot: Boolean = false
 )
 
 class RazorpayApiException(
@@ -360,6 +362,27 @@ class RazorpayPaymentClient(
                 put("expiryDate", warranty.expiryDate.trim().take(20))
                 put("selectedWarrantyTerms", termsArray)
                 put("notes", warranty.notes.trim().take(500))
+                if (warranty.sourceQuotationId.isNotBlank()) {
+                    put("sourceQuotationId", warranty.sourceQuotationId.trim().take(128))
+                }
+                if (warranty.sourceInvoiceNumber.isNotBlank()) {
+                    put("sourceInvoiceNumber", warranty.sourceInvoiceNumber.trim().take(50))
+                }
+                warranty.sourceInvoiceLineIndex?.takeIf { it >= 0 }?.let {
+                    put("sourceInvoiceLineIndex", it)
+                }
+                warranty.coveredQuantity?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                    put("coveredQuantity", CurrencyConfig.roundQuantity(it))
+                }
+                warranty.originalUnitRate?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+                    put("originalUnitRate", CurrencyConfig.roundAmount(it))
+                }
+                warranty.originalInvoiceAmount?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+                    put("originalInvoiceAmount", CurrencyConfig.roundAmount(it))
+                }
+                warranty.invoiceTaxPercent?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+                    put("invoiceTaxPercent", CurrencyConfig.roundAmount(it))
+                }
                 if (cleanKey.isNotBlank()) {
                     put("idempotencyKey", cleanKey)
                 }
@@ -403,6 +426,9 @@ class RazorpayPaymentClient(
 
                 val createdMs = savedObj.optLong("createdAtMillis", System.currentTimeMillis())
                 val createdTs = Timestamp(Date(createdMs))
+                val serverHasInvoiceFields = savedObj.has("sourceQuotationId") ||
+                    savedObj.has("coveredQuantity") ||
+                    savedObj.has("originalInvoiceAmount")
                 val savedWarranty = warranty.copy(
                     id = savedId,
                     userId = savedObj.optString("userId", warranty.userId),
@@ -428,6 +454,41 @@ class RazorpayPaymentClient(
                     entitlementType = savedObj.optString("entitlementType", json.optString("entitlementTypeUsed")),
                     entitlementPeriodId = savedObj.optString("entitlementPeriodId"),
                     idempotencyKey = savedObj.optString("idempotencyKey", cleanKey),
+                    sourceQuotationId = if (serverHasInvoiceFields) {
+                        savedObj.optString("sourceQuotationId", warranty.sourceQuotationId)
+                    } else {
+                        warranty.sourceQuotationId
+                    },
+                    sourceInvoiceNumber = if (serverHasInvoiceFields) {
+                        savedObj.optString("sourceInvoiceNumber", warranty.sourceInvoiceNumber)
+                    } else {
+                        warranty.sourceInvoiceNumber
+                    },
+                    sourceInvoiceLineIndex = if (savedObj.has("sourceInvoiceLineIndex") && !savedObj.isNull("sourceInvoiceLineIndex")) {
+                        savedObj.optInt("sourceInvoiceLineIndex")
+                    } else {
+                        warranty.sourceInvoiceLineIndex
+                    },
+                    coveredQuantity = if (savedObj.has("coveredQuantity") && !savedObj.isNull("coveredQuantity")) {
+                        savedObj.optDouble("coveredQuantity").takeIf { it.isFinite() && it > 0.0 }
+                    } else {
+                        warranty.coveredQuantity
+                    },
+                    originalUnitRate = if (savedObj.has("originalUnitRate") && !savedObj.isNull("originalUnitRate")) {
+                        savedObj.optDouble("originalUnitRate").takeIf { it.isFinite() && it >= 0.0 }
+                    } else {
+                        warranty.originalUnitRate
+                    },
+                    originalInvoiceAmount = if (savedObj.has("originalInvoiceAmount") && !savedObj.isNull("originalInvoiceAmount")) {
+                        savedObj.optDouble("originalInvoiceAmount").takeIf { it.isFinite() && it >= 0.0 }
+                    } else {
+                        warranty.originalInvoiceAmount
+                    },
+                    invoiceTaxPercent = if (savedObj.has("invoiceTaxPercent") && !savedObj.isNull("invoiceTaxPercent")) {
+                        savedObj.optDouble("invoiceTaxPercent").takeIf { it.isFinite() && it >= 0.0 }
+                    } else {
+                        warranty.invoiceTaxPercent
+                    },
                     createdAt = createdTs,
                     updatedAt = createdTs
                 )
@@ -443,10 +504,210 @@ class RazorpayPaymentClient(
                     warranty = savedWarranty,
                     entitlementTypeUsed = json.optString("entitlementTypeUsed"),
                     entitlement = entitlement,
-                    alreadyExisted = json.optBoolean("alreadyExisted", false)
+                    alreadyExisted = json.optBoolean("alreadyExisted", false),
+                    serverPersistedInvoiceSnapshot = serverHasInvoiceFields
                 )
             }
         }
+    }
+
+    suspend fun getAuthorizedWarranty(
+        firebaseIdToken: String,
+        warrantyId: String
+    ): Result<WarrantyCertificate> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            if (firebaseIdToken.isBlank()) {
+                throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again before loading a warranty certificate.")
+            }
+            val cleanId = warrantyId.trim()
+            if (cleanId.isBlank()) {
+                throw RazorpayApiException(400, "INVALID_WARRANTY_ID", "Warranty certificate ID is required.")
+            }
+
+            val request = Request.Builder()
+                .url("$baseUrl/api/warranties/$cleanId")
+                .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+                .get()
+                .build()
+
+            executeJsonRequest(request) { json ->
+                val savedObj = json.optJSONObject("warranty")
+                    ?: throw RazorpayApiException(502, "INVALID_WARRANTY_RESPONSE", "Server returned an invalid warranty response.")
+                parseWarrantyFromServerJson(savedObj, fallback = null)
+            }
+        }
+    }
+
+    suspend fun updateAuthorizedWarranty(
+        firebaseIdToken: String,
+        existingWarranty: WarrantyCertificate,
+        draft: WarrantyEditDraft
+    ): Result<WarrantyCertificate> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            if (firebaseIdToken.isBlank()) {
+                throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again before updating a warranty certificate.")
+            }
+            val warrantyId = existingWarranty.id.trim()
+            if (warrantyId.isBlank()) {
+                throw RazorpayApiException(400, "INVALID_WARRANTY_ID", "Warranty certificate ID is required.")
+            }
+
+            val termsArray = JSONArray()
+            draft.selectedWarrantyTerms.take(30).forEach { term ->
+                if (term.isNotBlank()) termsArray.put(term.trim().take(1000))
+            }
+
+            val reqJson = JSONObject().apply {
+                put("certificateNumber", draft.certificateNumber.trim().take(50))
+                put("customerId", draft.customerId.trim().ifBlank { existingWarranty.customerId.ifBlank { "custom_client" } }.take(128))
+                put("customerName", draft.customerName.trim().take(120))
+                put("customerCompanyName", draft.customerCompanyName.trim().take(120))
+                put("customerPhone", draft.customerPhone.trim().take(40))
+                put("customerEmail", draft.customerEmail.trim().take(120))
+                put("customerAddress", draft.customerAddress.trim().take(300))
+                put("productId", draft.productId.trim().ifBlank { existingWarranty.productId.ifBlank { "custom_product" } }.take(128))
+                put("productName", draft.productName.trim().take(120))
+                put("productDescription", draft.productDescription.trim().take(400))
+                put("productSku", draft.productSku.trim().take(60))
+                put("productUnit", draft.productUnit.trim().ifBlank { "pcs" }.take(30))
+                put("durationYears", draft.durationYears.coerceIn(1, 99))
+                put("issueDate", draft.issueDate.trim().take(20))
+                put("startDate", draft.startDate.trim().take(20))
+                put("selectedWarrantyTerms", termsArray)
+                put("notes", draft.notes.trim().take(500))
+                put("sourceQuotationId", draft.sourceQuotationId.trim().take(128))
+                put("sourceInvoiceNumber", draft.sourceInvoiceNumber.trim().take(50))
+
+                if (draft.sourceInvoiceLineIndex != null) {
+                    put("sourceInvoiceLineIndex", draft.sourceInvoiceLineIndex)
+                } else {
+                    put("sourceInvoiceLineIndex", JSONObject.NULL)
+                }
+                if (draft.coveredQuantity != null && draft.coveredQuantity.isFinite() && draft.coveredQuantity > 0.0) {
+                    put("coveredQuantity", CurrencyConfig.roundQuantity(draft.coveredQuantity))
+                } else {
+                    put("coveredQuantity", JSONObject.NULL)
+                }
+                if (draft.originalUnitRate != null && draft.originalUnitRate.isFinite() && draft.originalUnitRate >= 0.0) {
+                    put("originalUnitRate", CurrencyConfig.roundAmount(draft.originalUnitRate))
+                } else {
+                    put("originalUnitRate", JSONObject.NULL)
+                }
+                if (draft.originalInvoiceAmount != null && draft.originalInvoiceAmount.isFinite() && draft.originalInvoiceAmount >= 0.0) {
+                    put("originalInvoiceAmount", CurrencyConfig.roundAmount(draft.originalInvoiceAmount))
+                } else {
+                    put("originalInvoiceAmount", JSONObject.NULL)
+                }
+                if (draft.invoiceTaxPercent != null && draft.invoiceTaxPercent.isFinite() && draft.invoiceTaxPercent in 0.0..100.0) {
+                    put("invoiceTaxPercent", CurrencyConfig.roundAmount(draft.invoiceTaxPercent))
+                } else {
+                    put("invoiceTaxPercent", JSONObject.NULL)
+                }
+            }
+
+            val request = Request.Builder()
+                .url("$baseUrl/api/warranties/$warrantyId")
+                .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+                .patch(reqJson.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            executeJsonRequest(request) { json ->
+                val savedObj = json.optJSONObject("warranty")
+                    ?: throw RazorpayApiException(502, "INVALID_WARRANTY_RESPONSE", "Server returned an invalid warranty update response.")
+                parseWarrantyFromServerJson(savedObj, fallback = existingWarranty)
+            }
+        }
+    }
+
+    private fun parseWarrantyFromServerJson(
+        savedObj: JSONObject,
+        fallback: WarrantyCertificate?
+    ): WarrantyCertificate {
+        val savedTerms = buildList {
+            val arr = savedObj.optJSONArray("selectedWarrantyTerms")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }
+        val createdMs = savedObj.optLong("createdAtMillis", 0L)
+        val createdTs = when {
+            createdMs > 0L -> Timestamp(Date(createdMs))
+            fallback?.createdAt != null -> fallback.createdAt
+            else -> null
+        }
+        val updatedMs = savedObj.optLong("updatedAtMillis", System.currentTimeMillis())
+        val updatedTs = Timestamp(Date(updatedMs))
+
+        val parsedLineIndex = if (savedObj.has("sourceInvoiceLineIndex") && !savedObj.isNull("sourceInvoiceLineIndex")) {
+            savedObj.optInt("sourceInvoiceLineIndex", -1).takeIf { it in 0..500 }
+        } else {
+            null
+        }
+        val parsedQty = if (savedObj.has("coveredQuantity") && !savedObj.isNull("coveredQuantity")) {
+            savedObj.optDouble("coveredQuantity", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+        } else {
+            null
+        }
+        val parsedRate = if (savedObj.has("originalUnitRate") && !savedObj.isNull("originalUnitRate")) {
+            savedObj.optDouble("originalUnitRate", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+        } else {
+            null
+        }
+        val parsedAmount = if (savedObj.has("originalInvoiceAmount") && !savedObj.isNull("originalInvoiceAmount")) {
+            savedObj.optDouble("originalInvoiceAmount", Double.NaN).takeIf { it.isFinite() && it >= 0.0 }
+        } else {
+            null
+        }
+        val parsedTax = if (savedObj.has("invoiceTaxPercent") && !savedObj.isNull("invoiceTaxPercent")) {
+            savedObj.optDouble("invoiceTaxPercent", Double.NaN).takeIf { it.isFinite() && it in 0.0..100.0 }
+        } else {
+            null
+        }
+
+        val base = fallback ?: WarrantyCertificate()
+        return base.copy(
+            id = savedObj.optString("id", base.id).ifBlank { base.id },
+            userId = savedObj.optString("userId", base.userId),
+            certificateNumber = savedObj.optString("certificateNumber", base.certificateNumber),
+            customerId = savedObj.optString("customerId", base.customerId),
+            customerName = savedObj.optString("customerName", base.customerName),
+            customerCompanyName = savedObj.optString("customerCompanyName", base.customerCompanyName),
+            customerPhone = savedObj.optString("customerPhone", base.customerPhone),
+            customerEmail = savedObj.optString("customerEmail", base.customerEmail),
+            customerAddress = savedObj.optString("customerAddress", base.customerAddress),
+            productId = savedObj.optString("productId", base.productId),
+            productName = savedObj.optString("productName", base.productName),
+            productDescription = savedObj.optString("productDescription", base.productDescription),
+            productSku = savedObj.optString("productSku", base.productSku),
+            productUnit = savedObj.optString("productUnit", base.productUnit).ifBlank { "pcs" },
+            durationYears = savedObj.optInt("durationYears", base.durationYears).coerceIn(1, 99),
+            issueDate = savedObj.optString("issueDate", base.issueDate),
+            startDate = savedObj.optString("startDate", base.startDate),
+            expiryDate = savedObj.optString("expiryDate", base.expiryDate),
+            selectedWarrantyTerms = if (savedObj.has("selectedWarrantyTerms")) savedTerms else base.selectedWarrantyTerms,
+            notes = if (savedObj.has("notes")) savedObj.optString("notes", "") else base.notes,
+            status = savedObj.optString("status", base.status).ifBlank { "ACTIVE" },
+            entitlementType = savedObj.optString("entitlementType", base.entitlementType),
+            entitlementPeriodId = savedObj.optString("entitlementPeriodId", base.entitlementPeriodId),
+            idempotencyKey = savedObj.optString("idempotencyKey", base.idempotencyKey),
+            sourceQuotationId = if (savedObj.has("sourceQuotationId")) savedObj.optString("sourceQuotationId", "") else base.sourceQuotationId,
+            sourceInvoiceNumber = if (savedObj.has("sourceInvoiceNumber")) savedObj.optString("sourceInvoiceNumber", "") else base.sourceInvoiceNumber,
+            sourceInvoiceLineIndex = parsedLineIndex,
+            coveredQuantity = parsedQty,
+            originalUnitRate = parsedRate,
+            originalInvoiceAmount = parsedAmount,
+            invoiceTaxPercent = parsedTax,
+            createdAt = createdTs,
+            updatedAt = updatedTs
+        )
     }
 
     suspend fun createOrder(

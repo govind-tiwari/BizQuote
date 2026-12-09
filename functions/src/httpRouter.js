@@ -167,6 +167,44 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         return sendJson(res, result.alreadyExisted ? 200 : 201, result);
       }
 
+      const warrantyItemMatch = normalizedPath.match(/^\/(?:api\/)?warranties\/([^/]+)$/);
+      if (method === "GET" && warrantyItemMatch) {
+        if (!entitlementService || typeof entitlementService.getAuthorizedWarranty !== "function") {
+          throw new PaymentHttpError(
+            503,
+            "WARRANTY_READ_UNAVAILABLE",
+            "Warranty read service is not configured on this endpoint."
+          );
+        }
+        const user = await authenticateRequest(req, verifyIdToken);
+        const warrantyId = decodeURIComponent(warrantyItemMatch[1]);
+        const result = await entitlementService.getAuthorizedWarranty({
+          uid: user.uid,
+          warrantyId,
+        });
+        return sendJson(res, 200, result, startedAtMs);
+      }
+
+      if ((method === "PATCH" || method === "PUT") && warrantyItemMatch) {
+        if (!entitlementService || typeof entitlementService.updateAuthorizedWarranty !== "function") {
+          throw new PaymentHttpError(
+            503,
+            "WARRANTY_UPDATE_UNAVAILABLE",
+            "Warranty update service is not configured on this endpoint."
+          );
+        }
+        const user = await authenticateRequest(req, verifyIdToken);
+        const body = parseJsonBody(req);
+        const payload = body && typeof body.warranty === "object" ? body.warranty : body;
+        const warrantyId = decodeURIComponent(warrantyItemMatch[1]);
+        const result = await entitlementService.updateAuthorizedWarranty({
+          uid: user.uid,
+          warrantyId,
+          updates: payload,
+        });
+        return sendJson(res, 200, result, startedAtMs);
+      }
+
       if (
         method === "POST" &&
         (normalizedPath === "/api/create-order" || normalizedPath === "/create-order")

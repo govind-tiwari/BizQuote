@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -44,8 +45,10 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -104,14 +107,19 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import com.example.data.BusinessProfile
+import com.example.data.CurrencyConfig
 import com.example.data.Customer
 import com.example.data.EntitlementSummary
 import com.example.data.Product
 import com.example.data.QuotaPolicyHelper
+import com.example.data.Quotation
 import com.example.data.UiState
 import com.example.data.WarrantyCertificate
 import com.example.data.WarrantyDateHelper
+import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
+import java.text.NumberFormat
+import java.util.Locale
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
@@ -597,7 +605,10 @@ fun WarrantyCertificatesSection(
     onDownloadPdf: (WarrantyCertificate) -> Unit,
     onSendWhatsApp: (WarrantyCertificate) -> Unit,
     onDeleteWarranty: (String, onDone: (Result<Unit>) -> Unit) -> Unit,
-    onRetry: () -> Unit = {}
+    onRetry: () -> Unit = {},
+    quotations: List<Quotation> = emptyList(),
+    onEditWarranty: ((WarrantyCertificate) -> Unit)? = null,
+    nowMillis: Long = System.currentTimeMillis()
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var warrantyToDelete by remember { mutableStateOf<WarrantyCertificate?>(null) }
@@ -869,6 +880,37 @@ fun WarrantyCertificatesSection(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
+                                val cardInvoiceDetails = remember(warranty, quotations) {
+                                    WarrantyInvoiceResolver.resolve(warranty, quotations)
+                                }
+                                if (cardInvoiceDetails.hasAnyInvoiceFinancials) {
+                                    val nf = remember {
+                                        NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
+                                            minimumFractionDigits = 2
+                                            maximumFractionDigits = 2
+                                        }
+                                    }
+                                    val summaryParts = buildList {
+                                        if (cardInvoiceDetails.hasQuantity) {
+                                            add("Qty: ${WarrantyInvoiceResolver.formatQuantity(cardInvoiceDetails.coveredQuantity!!)} ${cardInvoiceDetails.unit}")
+                                        }
+                                        if (cardInvoiceDetails.hasOriginalRate) {
+                                            add("Rate: ${CurrencyConfig.SYMBOL_INR}${nf.format(cardInvoiceDetails.originalUnitRate!!)}")
+                                        }
+                                        if (cardInvoiceDetails.hasOriginalAmount) {
+                                            add("Inv Amt: ${CurrencyConfig.SYMBOL_INR}${nf.format(cardInvoiceDetails.originalInvoiceAmount!!)}")
+                                        }
+                                    }
+                                    if (summaryParts.isNotEmpty()) {
+                                        Text(
+                                            text = summaryParts.joinToString(" • "),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+
                                 if (warranty.customerAddress.isNotBlank()) {
                                     Text(
                                         text = warranty.customerAddress,
@@ -918,6 +960,20 @@ fun WarrantyCertificatesSection(
                                         Text("WhatsApp", fontSize = 13.sp, maxLines = 1, softWrap = false)
                                     }
 
+                                    val canEditCard = warranty.isEditableWithin7Days(nowMillis)
+                                    if (onEditWarranty != null && canEditCard) {
+                                        IconButton(
+                                            onClick = { onEditWarranty(warranty) },
+                                            modifier = Modifier.testTag("warranty_card_edit_${warranty.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "Edit warranty certificate",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+
                                     IconButton(
                                         onClick = {
                                             deleteError = null
@@ -929,6 +985,26 @@ fun WarrantyCertificatesSection(
                                             imageVector = Icons.Rounded.Delete,
                                             contentDescription = "Delete warranty certificate",
                                             tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+
+                                if (onEditWarranty != null && !warranty.isEditableWithin7Days(nowMillis)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        modifier = Modifier.testTag("warranty_card_edit_locked_${warranty.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Editing locked",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Editing locked (7-day edit window ended)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -990,13 +1066,23 @@ fun WarrantyBuilderScreen(
         idempotencyKey: String,
         alsoUpdateCustomerMasterAddress: Boolean,
         selectedCustomer: Customer?
-    ) -> Unit
+    ) -> Unit,
+    quotations: List<Quotation> = emptyList()
 ) {
     BackHandler(enabled = !isSubmitting) { onBack() }
 
     val keyboardController = LocalSoftwareKeyboardController.current
     val todayIso = remember { WarrantyDateHelper.todayIsoIst() }
     val idempotencyKey = remember { "wc_${UUID.randomUUID().toString().replace("-", "").take(24)}" }
+
+    val convertedInvoices = remember(quotations) {
+        quotations.filter { it.isConvertedToInvoice() && it.items.isNotEmpty() }
+    }
+    var linkedInvoice by remember { mutableStateOf<Quotation?>(null) }
+    var linkedLineIndex by remember { mutableStateOf<Int?>(null) }
+    var coveredQuantityText by remember { mutableStateOf("") }
+    var coveredQuantityError by remember { mutableStateOf<String?>(null) }
+    var showInvoicePicker by remember { mutableStateOf(false) }
 
     var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
     var customerAddressInput by remember { mutableStateOf("") }
@@ -1035,6 +1121,21 @@ fun WarrantyBuilderScreen(
     var productError by remember { mutableStateOf<String?>(null) }
     var durationError by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
+
+    val activeInvoiceSnapshot = remember(linkedInvoice, linkedLineIndex, coveredQuantityText) {
+        val inv = linkedInvoice
+        val idx = linkedLineIndex
+        if (inv == null || idx == null || idx !in inv.items.indices) {
+            null
+        } else {
+            val parsedQty = coveredQuantityText.trim().toDoubleOrNull()
+            WarrantyInvoiceResolver.buildCoverageSnapshotFromLineItem(
+                invoice = inv,
+                lineIndex = idx,
+                coveredQuantityOverride = parsedQty?.takeIf { it.isFinite() && it > 0.0 }
+            )
+        }
+    }
 
     val effectiveDurationYears = if (isCustomDuration) {
         customYearsText.trim().toIntOrNull() ?: 0
@@ -1097,6 +1198,101 @@ fun WarrantyBuilderScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             ValidationErrorBanner(message = formError ?: submitError)
+
+            // Optional Original Invoice Link (Captures historical quantity, unit, rate & invoice amount)
+            if (convertedInvoices.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Original Invoice Reference (Optional)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (linkedInvoice != null) {
+                                TextButton(
+                                    onClick = {
+                                        linkedInvoice = null
+                                        linkedLineIndex = null
+                                        coveredQuantityText = ""
+                                        coveredQuantityError = null
+                                    },
+                                    modifier = Modifier.testTag("warranty_clear_invoice_link_button")
+                                ) {
+                                    Text("Clear")
+                                }
+                            }
+                        }
+                        Text(
+                            text = "Link an original invoice line item to show exact warranty quantity, unit, original rate per unit, and original invoice amount.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { showInvoicePicker = true },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("warranty_select_invoice_button")
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = activeInvoiceSnapshot?.let { snap ->
+                                    val lineName = linkedInvoice?.items?.getOrNull(linkedLineIndex ?: -1)?.productName.orEmpty()
+                                    "${snap.invoiceNumber} • $lineName"
+                                } ?: "Select Original Invoice Line Item",
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        if (linkedInvoice != null && linkedLineIndex != null && activeInvoiceSnapshot != null) {
+                            val sourceLine = linkedInvoice!!.items[linkedLineIndex!!]
+                            OutlinedTextField(
+                                value = coveredQuantityText,
+                                onValueChange = { raw ->
+                                    val filtered = raw.filter { it.isDigit() || it == '.' }.take(12)
+                                    coveredQuantityText = filtered
+                                    val parsed = filtered.toDoubleOrNull()
+                                    coveredQuantityError = when {
+                                        parsed == null || parsed <= 0.0 -> "Enter a quantity greater than 0."
+                                        parsed > sourceLine.quantity + 0.00005 ->
+                                            "Covered quantity cannot exceed invoiced quantity (${WarrantyInvoiceResolver.formatQuantity(sourceLine.quantity)} ${sourceLine.unit})."
+                                        else -> null
+                                    }
+                                },
+                                label = { Text("Warranty Covered Quantity (${sourceLine.unit}) *") },
+                                supportingText = {
+                                    Text("Invoiced quantity: ${WarrantyInvoiceResolver.formatQuantity(sourceLine.quantity)} ${sourceLine.unit}. Edit for partial warranty coverage.")
+                                },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                isError = coveredQuantityError != null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("warranty_covered_qty_input")
+                            )
+                            FieldErrorText(coveredQuantityError)
+                            WarrantyInvoiceDetailsGrid(details = activeInvoiceSnapshot)
+                        }
+                    }
+                }
+            }
 
             // 1. Customer & Certificate-Specific Address
             Surface(
@@ -1541,6 +1737,14 @@ fun WarrantyBuilderScreen(
                         durationError = "Enter a valid warranty duration between 1 and 99 years."
                         hasError = true
                     }
+                    if (linkedInvoice != null && linkedLineIndex != null) {
+                        val line = linkedInvoice!!.items[linkedLineIndex!!]
+                        val parsedCoveredQty = coveredQuantityText.trim().toDoubleOrNull()
+                        if (parsedCoveredQty == null || parsedCoveredQty <= 0.0 || parsedCoveredQty > line.quantity + 0.00005) {
+                            coveredQuantityError = "Covered quantity must be between 0 and ${WarrantyInvoiceResolver.formatQuantity(line.quantity)} ${line.unit}."
+                            hasError = true
+                        }
+                    }
                     if (hasError || cust == null || prod == null) {
                         formError = "Please complete all required fields above."
                         return@Button
@@ -1565,7 +1769,8 @@ fun WarrantyBuilderScreen(
                         productName = prod.name.trim(),
                         productDescription = prod.description.trim(),
                         productSku = prod.sku.trim(),
-                        productUnit = prod.unit.ifBlank { "pcs" },
+                        productUnit = activeInvoiceSnapshot?.unit?.ifBlank { prod.unit }?.ifBlank { "pcs" }
+                            ?: prod.unit.ifBlank { "pcs" },
                         durationYears = effectiveDurationYears,
                         issueDate = todayIso,
                         startDate = startDateIso,
@@ -1573,7 +1778,14 @@ fun WarrantyBuilderScreen(
                         selectedWarrantyTerms = chosenClauses,
                         notes = notes.trim(),
                         status = "ACTIVE",
-                        idempotencyKey = idempotencyKey
+                        idempotencyKey = idempotencyKey,
+                        sourceQuotationId = activeInvoiceSnapshot?.sourceQuotationId.orEmpty(),
+                        sourceInvoiceNumber = activeInvoiceSnapshot?.invoiceNumber.orEmpty(),
+                        sourceInvoiceLineIndex = activeInvoiceSnapshot?.sourceInvoiceLineIndex,
+                        coveredQuantity = activeInvoiceSnapshot?.coveredQuantity,
+                        originalUnitRate = activeInvoiceSnapshot?.originalUnitRate,
+                        originalInvoiceAmount = activeInvoiceSnapshot?.originalInvoiceAmount,
+                        invoiceTaxPercent = activeInvoiceSnapshot?.invoiceTaxPercent
                     )
                     onSubmitWarranty(cert, idempotencyKey, alsoUpdateMasterAddress, cust)
                 },
@@ -1742,6 +1954,10 @@ fun WarrantyBuilderScreen(
                             .fillMaxWidth()
                             .clickable {
                                 selectedProduct = prod
+                                linkedInvoice = null
+                                linkedLineIndex = null
+                                coveredQuantityText = ""
+                                coveredQuantityError = null
                                 productError = null
                                 showProductPicker = false
                             }
@@ -1802,6 +2018,131 @@ fun WarrantyBuilderScreen(
         }
     }
 
+    // Original Invoice Line Item Picker Dialog
+    if (showInvoicePicker) {
+        var invoiceSearch by remember { mutableStateOf("") }
+        val matchingInvoices = remember(convertedInvoices, invoiceSearch) {
+            val q = invoiceSearch.trim().lowercase()
+            if (q.isBlank()) convertedInvoices
+            else convertedInvoices.filter { inv ->
+                inv.invoiceNumber.lowercase().contains(q) ||
+                    inv.quoteNumber.lowercase().contains(q) ||
+                    inv.customerName.lowercase().contains(q) ||
+                    inv.items.any { it.productName.lowercase().contains(q) }
+            }
+        }
+        val nf = remember {
+            NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
+                minimumFractionDigits = 2
+                maximumFractionDigits = 2
+            }
+        }
+        KeyboardSafeFormDialog(
+            title = "Select Original Invoice Item",
+            onDismissRequest = { showInvoicePicker = false },
+            testTagValue = "warranty_invoice_picker_dialog",
+            dismissButton = {},
+            confirmButton = {
+                TextButton(
+                    onClick = { showInvoicePicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Close") }
+            }
+        ) {
+            OutlinedTextField(
+                value = invoiceSearch,
+                onValueChange = { invoiceSearch = it },
+                placeholder = { Text("Search invoice #, customer, or item...") },
+                singleLine = true,
+                colors = bizQuoteOutlinedTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (matchingInvoices.isEmpty()) {
+                Text(
+                    text = "No matching converted invoices found.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                matchingInvoices.forEach { inv ->
+                    val invLabel = inv.invoiceNumber.ifBlank { inv.quoteNumber }
+                    inv.items.forEachIndexed { lineIdx, line ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (linkedInvoice?.id == inv.id && linkedLineIndex == lineIdx) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    linkedInvoice = inv
+                                    linkedLineIndex = lineIdx
+                                    coveredQuantityText = WarrantyInvoiceResolver.formatQuantity(line.quantity)
+                                    coveredQuantityError = null
+                                    // Pre-fill customer & product snapshots from original invoice
+                                    val matchedCust = customers.firstOrNull {
+                                        (inv.customerId.isNotBlank() && it.id == inv.customerId) ||
+                                            it.name.equals(inv.customerName, ignoreCase = true)
+                                    } ?: Customer(
+                                        id = inv.customerId.ifBlank { "custom_client" },
+                                        name = inv.customerName,
+                                        phone = inv.customerPhone,
+                                        email = inv.customerEmail,
+                                        address = inv.customerAddress
+                                    )
+                                    selectedCustomer = matchedCust
+                                    customerAddressInput = inv.customerAddress.ifBlank { matchedCust.address }.trim()
+                                    alsoUpdateMasterAddress = false
+                                    customerError = null
+                                    addressError = null
+
+                                    val matchedProd = products.firstOrNull {
+                                        (line.productId.isNotBlank() && line.productId != "custom" && it.id == line.productId) ||
+                                            it.name.equals(line.productName, ignoreCase = true)
+                                    }
+                                    selectedProduct = Product(
+                                        id = line.productId.ifBlank { matchedProd?.id.orEmpty() }.ifBlank { "custom_product" },
+                                        name = line.productName,
+                                        description = line.description.ifBlank { matchedProd?.description.orEmpty() },
+                                        unit = line.unit.ifBlank { matchedProd?.unit.orEmpty() }.ifBlank { "pcs" },
+                                        sku = matchedProd?.sku.orEmpty()
+                                    )
+                                    productError = null
+                                    showInvoicePicker = false
+                                }
+                                .testTag("warranty_pick_invoice_${inv.id}_$lineIdx")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "$invLabel • ${inv.customerName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = line.productName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Qty: ${WarrantyInvoiceResolver.formatQuantity(line.quantity)} ${line.unit} • Rate: ${CurrencyConfig.SYMBOL_INR}${nf.format(line.rate)} • Amount: ${CurrencyConfig.SYMBOL_INR}${nf.format(line.amount)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Inline Quick-Add Warranty Term Dialog
     if (showAddTermDialog) {
         WarrantyTermEditorDialog(
@@ -1827,9 +2168,18 @@ fun WarrantyCertificatePreviewDialog(
     onDownloadPdf: () -> Unit,
     onSendWhatsApp: () -> Unit,
     onDismiss: () -> Unit,
-    useDialogWindow: Boolean = false
+    useDialogWindow: Boolean = false,
+    quotations: List<Quotation> = emptyList(),
+    onEditWarranty: (() -> Unit)? = null,
+    nowMillis: Long = System.currentTimeMillis()
 ) {
     val semantic = LocalSemanticStatusColors.current
+    val canEditWarranty = remember(warranty, nowMillis) {
+        warranty.isEditableWithin7Days(nowMillis)
+    }
+    val resolvedInvoiceDetails = remember(warranty, quotations) {
+        WarrantyInvoiceResolver.resolve(warranty, quotations)
+    }
     val logoBitmap = remember(businessProfile?.logoBase64) {
         businessProfile?.logoBase64?.takeIf { it.isNotBlank() }?.let {
             ImageBrandingHelper.base64ToBitmap(it)?.asImageBitmap()
@@ -1906,21 +2256,44 @@ fun WarrantyCertificatePreviewDialog(
                                 )
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (expired) semantic.dangerContainer else semantic.successContainer,
-                            border = BorderStroke(
-                                1.dp,
-                                if (expired) semantic.dangerBorder else semantic.successBorder
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = if (expired) "EXPIRED" else "ACTIVE",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (expired) semantic.onDangerContainer else semantic.onSuccessContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
+                            if (onEditWarranty != null && canEditWarranty) {
+                                OutlinedButton(
+                                    onClick = onEditWarranty,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 40.dp)
+                                        .testTag("warranty_preview_edit_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Edit", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (expired) semantic.dangerContainer else semantic.successContainer,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (expired) semantic.dangerBorder else semantic.successBorder
+                                )
+                            ) {
+                                Text(
+                                    text = if (expired) "EXPIRED" else "ACTIVE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (expired) semantic.onDangerContainer else semantic.onSuccessContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -2046,6 +2419,48 @@ fun WarrantyCertificatePreviewDialog(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // 7-Day Edit Window Status / Locked Notice
+                if (onEditWarranty != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (canEditWarranty) semantic.infoContainer else semantic.neutralContainer,
+                        border = BorderStroke(
+                            1.dp,
+                            if (canEditWarranty) semantic.infoBorder else semantic.neutralBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag(
+                                if (canEditWarranty) "warranty_preview_edit_window_banner"
+                                else "warranty_preview_edit_locked_banner"
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (canEditWarranty) Icons.Rounded.Schedule else Icons.Rounded.Lock,
+                                contentDescription = if (canEditWarranty) "Edit window open" else "Editing locked",
+                                tint = if (canEditWarranty) semantic.onInfoContainer else semantic.onNeutralContainer,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = if (canEditWarranty) {
+                                    warranty.editWindowStatusLabel(nowMillis)
+                                } else {
+                                    "Editing unavailable — warranty certificates can only be edited within 7 days of creation."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (canEditWarranty) semantic.onInfoContainer else semantic.onNeutralContainer
+                            )
+                        }
+                    }
+                }
+
                 // Formal Document Card
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -2053,24 +2468,28 @@ fun WarrantyCertificatePreviewDialog(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        // Optional Custom Header Banner (matches generated PDF)
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Optional Custom Header Banner — full-width edge-to-edge at top matching exported PDF
                         if (headerBitmap != null) {
+                            val bannerAspect = (
+                                headerBitmap.width.toFloat() / headerBitmap.height.toFloat().coerceAtLeast(1f)
+                                ).coerceAtLeast(3f)
                             Image(
                                 bitmap = headerBitmap,
                                 contentDescription = "Warranty header banner",
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 72.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .aspectRatio(bannerAspect)
                             )
                         }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
 
                         // Issuer Company Header
                         Row(
@@ -2257,6 +2676,8 @@ fun WarrantyCertificatePreviewDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                Spacer(Modifier.height(6.dp))
+                                WarrantyInvoiceDetailsGrid(details = resolvedInvoiceDetails)
                             }
                         }
 
@@ -2303,16 +2724,20 @@ fun WarrantyCertificatePreviewDialog(
                             }
                         }
 
-                        // Optional Custom Footer Banner (matches generated PDF)
+                        }
+
+                        // Optional Custom Footer Banner — full-width edge-to-edge at bottom matching exported PDF
                         if (footerBitmap != null) {
+                            val footerAspect = (
+                                footerBitmap.width.toFloat() / footerBitmap.height.toFloat().coerceAtLeast(1f)
+                                ).coerceAtLeast(4f)
                             Image(
                                 bitmap = footerBitmap,
                                 contentDescription = "Warranty footer banner",
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 56.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .aspectRatio(footerAspect)
                             )
                         }
                     }

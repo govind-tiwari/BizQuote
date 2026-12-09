@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -140,6 +141,7 @@ import com.example.data.TermCondition
 import com.example.data.TermStyleHelper
 import com.example.data.UiState
 import com.example.data.WarrantyCertificate
+import com.example.data.WarrantyInvoiceResolver
 import com.example.ui.theme.Ink100
 import com.example.ui.theme.Ink200
 import com.example.ui.theme.Ink400
@@ -207,6 +209,7 @@ fun QuotationsDashboardScreen(
     homeDocumentMode: String = "QUOTATIONS",
     onChangeHomeDocumentMode: (String) -> Unit = {},
     onCreateNewWarranty: () -> Unit = {},
+    onEditWarranty: (WarrantyCertificate) -> Unit = {},
     onDeleteWarranty: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.success(Unit)) },
     onOpenQuotationPreview: ((Quotation, Boolean, (Quotation) -> Unit) -> Unit)? = null,
     onOpenWarrantyPreview: ((WarrantyCertificate) -> Unit)? = null
@@ -230,11 +233,14 @@ fun QuotationsDashboardScreen(
     ) {
         if (exportingPdfLabel != null) return
         exportingPdfLabel = "Preparing Warranty Certificate PDF..."
+        val latestQuotations = (quotationsState as? UiState.Success)?.data ?: emptyList()
+        val resolvedInvoiceDetails = WarrantyInvoiceResolver.resolve(warranty, latestQuotations)
         scope.launch {
             val res = PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
                 context = context,
                 warranty = warranty,
-                businessProfile = businessProfile
+                businessProfile = businessProfile,
+                resolvedInvoiceDetails = resolvedInvoiceDetails
             )
             exportingPdfLabel = null
             res.onSuccess { export ->
@@ -582,7 +588,9 @@ fun QuotationsDashboardScreen(
                     onDownloadPdf = { exportWarrantyAsync(it, shareToWhatsApp = false) },
                     onSendWhatsApp = { exportWarrantyAsync(it, shareToWhatsApp = true) },
                     onDeleteWarranty = onDeleteWarranty,
-                    onRetry = onRetrySync
+                    onRetry = onRetrySync,
+                    quotations = allQuotations,
+                    onEditWarranty = onEditWarranty
                 )
             }
         } else {
@@ -1028,7 +1036,12 @@ fun QuotationsDashboardScreen(
             businessProfile = businessProfile,
             onDownloadPdf = { exportWarrantyAsync(targetWarranty, shareToWhatsApp = false) },
             onSendWhatsApp = { exportWarrantyAsync(targetWarranty, shareToWhatsApp = true) },
-            onDismiss = { previewWarranty = null }
+            onDismiss = { previewWarranty = null },
+            quotations = allQuotations,
+            onEditWarranty = {
+                previewWarranty = null
+                onEditWarranty(targetWarranty)
+            }
         )
     }
 
@@ -4198,15 +4211,18 @@ fun QuotationDetailPreviewDialog(
                         .widthIn(max = 680.dp)
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        // Custom Header Banner Image Strip (aspect-fit to match exported PDF)
+                        // Custom Header Banner Image Strip — full-width edge-to-edge matching exported PDF
                         if (headerImg != null) {
+                            val bannerAspect = (
+                                headerImg.width.toFloat() / headerImg.height.toFloat().coerceAtLeast(1f)
+                                ).coerceAtLeast(3f)
                             Image(
                                 bitmap = headerImg,
                                 contentDescription = "Custom Header Banner Image",
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 68.dp)
+                                    .aspectRatio(bannerAspect)
                             )
                         } else {
                             Row(
@@ -4678,15 +4694,18 @@ fun QuotationDetailPreviewDialog(
                             }
                         }
 
-                        // Custom Footer Banner Image Strip
+                        // Custom Footer Banner Image Strip — full-width edge-to-edge matching exported PDF
                         if (footerImg != null) {
+                            val footerAspect = (
+                                footerImg.width.toFloat() / footerImg.height.toFloat().coerceAtLeast(1f)
+                                ).coerceAtLeast(4f)
                             Image(
                                 bitmap = footerImg,
                                 contentDescription = "Custom Footer Banner Image",
-                                contentScale = ContentScale.Fit,
+                                contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 48.dp)
+                                    .aspectRatio(footerAspect)
                             )
                         } else {
                             Row(

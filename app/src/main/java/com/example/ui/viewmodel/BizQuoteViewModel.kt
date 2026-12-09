@@ -16,6 +16,8 @@ import com.example.data.RazorpayPayment
 import com.example.data.TermCondition
 import com.example.data.UiState
 import com.example.data.WarrantyCertificate
+import com.example.data.WarrantyEditDraft
+import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyMonthlyUsageRecord
 import com.example.data.WarrantyTerm
 import com.example.ui.screens.RazorpayCheckoutUiState
@@ -765,6 +767,16 @@ class BizQuoteViewModel(
             _isSubmittingWarranty.value = false
             result.onSuccess { response ->
                 _serverEntitlementState.value = response.entitlement
+                if (!response.serverPersistedInvoiceSnapshot &&
+                    warranty.hasStoredInvoiceSnapshot() &&
+                    response.warranty.id.isNotBlank()
+                ) {
+                    repository.attachInitialWarrantyInvoiceSnapshot(
+                        userId = currentUserId,
+                        warrantyId = response.warranty.id,
+                        warranty = response.warranty
+                    )
+                }
                 if (alsoUpdateCustomerMasterAddress &&
                     selectedCustomer != null &&
                     selectedCustomer.id.isNotBlank() &&
@@ -801,6 +813,110 @@ class BizQuoteViewModel(
                     _warrantySubmitError.value = msg
                     _statusMessage.value = msg
                 }
+            }
+        }
+    }
+
+    /**
+     * Updates all user-editable fields of an existing warranty certificate in place within the
+     * 7-day editing window anchored on `createdAt`.
+     * - Enforces the 7-day rule on client, backend API (`PATCH /api/warranties/:warrantyId`), and
+     *   Firestore Security Rules (`request.time <= existing().createdAt + duration.value(7, 'd')`).
+     * - Calls backend API first when configured; falls back to rules-enforced Firestore update ONLY
+     *   if the backend route is not yet deployed (`ROUTE_NOT_FOUND` / `BACKEND_URL_NOT_CONFIGURED` / `503`),
+     *   NEVER bypassing `403 WARRANTY_EDIT_WINDOW_EXPIRED` or validation errors.
+     * - Never creates a duplicate certificate, never consumes warranty quota, and never modifies
+     *   original invoice, customer/product catalog, or payment records.
+     */
+    fun updateWarrantyCertificate(
+        existingWarranty: WarrantyCertificate,
+        draft: WarrantyEditDraft,
+        onUpdated: (WarrantyCertificate) -> Unit = {}
+    ) {
+        if (_isSubmittingWarranty.value) return
+        if (existingWarranty.id.isBlank()) {
+            val msg = "Cannot edit this warranty certificate because its record ID is missing."
+            _warrantySubmitError.value = msg
+            _statusMessage.value = msg
+            return
+        }
+        val nowMillis = System.currentTimeMillis()
+        if (!existingWarranty.isEditableWithin7Days(nowMillis)) {
+            val msg = WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE
+            _warrantySubmitError.value = msg
+            _statusMessage.value = msg
+            return
+        }
+        val validationError = WarrantyInvoiceResolver.validateFullEdit(draft)
+        if (validationError != null) {
+            _warrantySubmitError.value = validationError
+            _statusMessage.value = validationError
+            return
+        }
+
+        viewModelScope.launch {
+            _isSubmittingWarranty.value = true
+            _warrantySubmitError.value = null
+
+            val idToken = runCatching { idTokenProvider() }.getOrDefault("")
+            val backendResult: Result<WarrantyCertificate>? = if (idToken.isNotBlank()) {
+                paymentClient.updateAuthorizedWarranty(
+                    firebaseIdToken = idToken,
+                    existingWarranty = existingWarranty,
+                    draft = draft
+                )
+            } else {
+                null
+            }
+
+            if (backendResult != null && backendResult.isSuccess) {
+                val savedWarranty = backendResult.getOrThrow()
+                _isSubmittingWarranty.value = false
+                _statusMessage.value = "Warranty Certificate ${savedWarranty.certificateNumber} updated!"
+                onUpdated(savedWarranty)
+                return@launch
+            }
+
+            val backendError = backendResult?.exceptionOrNull()
+            val apiErr = backendError as? RazorpayApiException
+            val canFallbackToFirestore = backendResult == null || (
+                apiErr != null && (
+                    apiErr.errorCode.equals("ROUTE_NOT_FOUND", ignoreCase = true) ||
+                        apiErr.errorCode.equals("BACKEND_URL_NOT_CONFIGURED", ignoreCase = true) ||
+                        apiErr.errorCode.equals("WARRANTY_UPDATE_UNAVAILABLE", ignoreCase = true) ||
+                        apiErr.httpStatus == 503
+                    )
+                )
+
+            if (!canFallbackToFirestore) {
+                _isSubmittingWarranty.value = false
+                val msg = apiErr?.message
+                    ?: AppErrorHandler.mapException(backendError ?: IllegalStateException("Update failed"), "update warranty certificate").userSummary
+                _warrantySubmitError.value = msg
+                _statusMessage.value = msg
+                return@launch
+            }
+
+            // Fallback to direct Firestore update ONLY when the backend route is not yet deployed.
+            // Firestore Security Rules enforce the identical 7-day server-time window and field validation.
+            val result = repository.updateWarranty(
+                userId = currentUserId,
+                existingWarranty = existingWarranty,
+                draft = draft,
+                nowMillis = nowMillis
+            )
+            _isSubmittingWarranty.value = false
+            result.onSuccess { savedWarranty ->
+                _statusMessage.value = "Warranty Certificate ${savedWarranty.certificateNumber} updated!"
+                onUpdated(savedWarranty)
+            }.onFailure { err ->
+                val msg = if (err.message == WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE) {
+                    WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE
+                } else {
+                    AppErrorHandler.mapException(err, "update warranty certificate").userSummary
+                }
+                _warrantySubmitError.value = msg
+                _statusMessage.value = msg
             }
         }
     }

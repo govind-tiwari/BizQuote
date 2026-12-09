@@ -339,6 +339,32 @@ object WarrantyDateHelper {
         return fmt.format(Date(utcMillis))
     }
 
+    fun isoStartOfDayIstMillis(isoDate: String): Long? {
+        val trimmed = isoDate.trim()
+        if (!isValidIsoDate(trimmed)) return null
+        return runCatching {
+            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone(QuotaPolicyHelper.IST_TIMEZONE)
+            }
+            parser.parse(trimmed)?.time
+        }.getOrNull()
+    }
+
+    fun formatDateTimeIst(epochMillis: Long): String {
+        val fmt = SimpleDateFormat("dd MMM yyyy, hh:mm a 'IST'", Locale.getDefault()).apply {
+            timeZone = TimeZone.getTimeZone(QuotaPolicyHelper.IST_TIMEZONE)
+        }
+        return fmt.format(Date(epochMillis))
+    }
+
+    fun formatDateIst(epochMillis: Long): String {
+        val fmt = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).apply {
+            timeZone = TimeZone.getTimeZone(QuotaPolicyHelper.IST_TIMEZONE)
+        }
+        return fmt.format(Date(epochMillis))
+    }
+
     fun defaultCertificateNumber(nowMillis: Long = System.currentTimeMillis()): String {
         val year = todayIsoIst(nowMillis).take(4)
         val suffix = ((nowMillis / 1000L) % 100000L).toString().padStart(5, '0')
@@ -373,6 +399,13 @@ data class WarrantyCertificate(
     val entitlementType: String = "",
     val entitlementPeriodId: String = "",
     val idempotencyKey: String = "",
+    val sourceQuotationId: String = "",
+    val sourceInvoiceNumber: String = "",
+    val sourceInvoiceLineIndex: Int? = null,
+    val coveredQuantity: Double? = null,
+    val originalUnitRate: Double? = null,
+    val originalInvoiceAmount: Double? = null,
+    val invoiceTaxPercent: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -388,6 +421,484 @@ data class WarrantyCertificate(
     fun durationLabel(): String {
         val years = durationYears.coerceAtLeast(1)
         return if (years == 1) "1 Year" else "$years Years"
+    }
+
+    fun hasStoredInvoiceSnapshot(): Boolean {
+        return sourceQuotationId.isNotBlank() ||
+            sourceInvoiceNumber.isNotBlank() ||
+            coveredQuantity != null ||
+            originalUnitRate != null ||
+            originalInvoiceAmount != null
+    }
+
+    companion object {
+        const val SEVEN_DAYS_EDIT_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L
+        const val EDIT_WINDOW_EXPIRED_MESSAGE =
+            "Warranty certificates can only be edited within 7 days of creation. Editing is no longer permitted for this certificate."
+    }
+
+    fun createdAtMillisOrFallback(): Long? {
+        createdAt?.toDate()?.time?.let { if (it > 0L) return it }
+        return WarrantyDateHelper.isoStartOfDayIstMillis(issueDate)
+    }
+
+    fun editDeadlineMillis(): Long? {
+        return createdAtMillisOrFallback()?.plus(SEVEN_DAYS_EDIT_WINDOW_MS)
+    }
+
+    /**
+     * Enforces the 7-day editing window anchored on the creation timestamp (`createdAt`).
+     * The 7th day boundary is inclusive (`nowMillis <= createdAtMillis + 7 days`).
+     */
+    fun isEditableWithin7Days(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        val deadline = editDeadlineMillis() ?: return true
+        return nowMillis <= deadline
+    }
+
+    fun remainingEditDays(nowMillis: Long = System.currentTimeMillis()): Int {
+        val deadline = editDeadlineMillis() ?: return 7
+        val remainingMs = deadline - nowMillis
+        if (remainingMs < 0L) return 0
+        if (remainingMs == 0L) return 0
+        return ceil(remainingMs.toDouble() / Quotation.ONE_DAY_MS.toDouble()).toInt().coerceIn(1, 7)
+    }
+
+    fun editWindowStatusLabel(nowMillis: Long = System.currentTimeMillis()): String {
+        val deadline = editDeadlineMillis() ?: return "Editable for 7 days after creation"
+        return if (nowMillis <= deadline) {
+            val remainingMs = (deadline - nowMillis).coerceAtLeast(0L)
+            val deadlineLabel = WarrantyDateHelper.formatDateTimeIst(deadline)
+            if (remainingMs == 0L) {
+                "Editable until $deadlineLabel (final moment of 7-day window)"
+            } else {
+                val days = remainingEditDays(nowMillis)
+                val unit = if (days == 1) "day" else "days"
+                "Editable until $deadlineLabel ($days $unit left)"
+            }
+        } else {
+            "Editing locked — 7-day editing window ended on ${WarrantyDateHelper.formatDateTimeIst(deadline)}."
+        }
+    }
+
+    /**
+     * Produces an updated copy of this existing warranty certificate by updating duration,
+     * terms, and notes while preserving all other fields.
+     */
+    fun withEditedFields(
+        newDurationYears: Int,
+        newSelectedWarrantyTerms: List<String>,
+        newNotes: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): WarrantyCertificate {
+        val safeYears = newDurationYears.coerceIn(1, 99)
+        val anchorStartDate = startDate.ifBlank { issueDate }.ifBlank { WarrantyDateHelper.todayIsoIst(nowMillis) }
+        val recalculatedExpiry = WarrantyDateHelper.calculateExpiryIso(anchorStartDate, safeYears)
+        val cleanedTerms = newSelectedWarrantyTerms
+            .map { it.trim().take(1000) }
+            .filter { it.isNotBlank() }
+            .take(30)
+        val cleanedNotes = newNotes.trim().take(500)
+        val recalculatedStatus = if (WarrantyDateHelper.isExpired(recalculatedExpiry, nowMillis)) {
+            "EXPIRED"
+        } else {
+            "ACTIVE"
+        }
+        return copy(
+            durationYears = safeYears,
+            expiryDate = recalculatedExpiry,
+            selectedWarrantyTerms = cleanedTerms,
+            notes = cleanedNotes,
+            status = recalculatedStatus
+        )
+    }
+
+    /**
+     * Produces an updated copy of this existing warranty certificate applying all user-editable
+     * fields from [draft] while strictly preserving `id`, `userId`, `createdAt`, `entitlementType`,
+     * `entitlementPeriodId`, and `idempotencyKey`.
+     */
+    fun withFullEdit(
+        draft: WarrantyEditDraft,
+        nowMillis: Long = System.currentTimeMillis()
+    ): WarrantyCertificate {
+        val safeYears = draft.durationYears.coerceIn(1, 99)
+        val cleanIssueDate = draft.issueDate.trim().takeIf { WarrantyDateHelper.isValidIsoDate(it) }
+            ?: issueDate.ifBlank { WarrantyDateHelper.todayIsoIst(nowMillis) }
+        val cleanStartDate = draft.startDate.trim().takeIf { WarrantyDateHelper.isValidIsoDate(it) }
+            ?: startDate.ifBlank { cleanIssueDate }
+        val recalculatedExpiry = WarrantyDateHelper.calculateExpiryIso(cleanStartDate, safeYears)
+        val cleanedTerms = draft.selectedWarrantyTerms
+            .map { it.trim().take(1000) }
+            .filter { it.isNotBlank() }
+            .take(30)
+        val cleanedNotes = draft.notes.trim().take(500)
+        val recalculatedStatus = if (WarrantyDateHelper.isExpired(recalculatedExpiry, nowMillis)) {
+            "EXPIRED"
+        } else {
+            "ACTIVE"
+        }
+        return copy(
+            certificateNumber = draft.certificateNumber.trim().ifBlank { certificateNumber }.take(50),
+            customerId = draft.customerId.trim().ifBlank { customerId.ifBlank { "custom_client" } }.take(128),
+            customerName = draft.customerName.trim().take(120),
+            customerCompanyName = draft.customerCompanyName.trim().take(120),
+            customerPhone = draft.customerPhone.trim().take(40),
+            customerEmail = draft.customerEmail.trim().take(120),
+            customerAddress = draft.customerAddress.trim().take(300),
+            productId = draft.productId.trim().ifBlank { productId.ifBlank { "custom_product" } }.take(128),
+            productName = draft.productName.trim().take(120),
+            productDescription = draft.productDescription.trim().take(400),
+            productSku = draft.productSku.trim().take(60),
+            productUnit = draft.productUnit.trim().ifBlank { "pcs" }.take(30),
+            durationYears = safeYears,
+            issueDate = cleanIssueDate,
+            startDate = cleanStartDate,
+            expiryDate = recalculatedExpiry,
+            selectedWarrantyTerms = cleanedTerms,
+            notes = cleanedNotes,
+            status = recalculatedStatus,
+            sourceQuotationId = draft.sourceQuotationId.trim().take(128),
+            sourceInvoiceNumber = draft.sourceInvoiceNumber.trim().take(50),
+            sourceInvoiceLineIndex = draft.sourceInvoiceLineIndex?.takeIf { it in 0..500 },
+            coveredQuantity = draft.coveredQuantity?.takeIf { it.isFinite() && it > 0.0 }
+                ?.let { CurrencyConfig.roundQuantity(it) },
+            originalUnitRate = draft.originalUnitRate?.takeIf { it.isFinite() && it >= 0.0 }
+                ?.let { CurrencyConfig.roundAmount(it) },
+            originalInvoiceAmount = draft.originalInvoiceAmount?.takeIf { it.isFinite() && it >= 0.0 }
+                ?.let { CurrencyConfig.roundAmount(it) },
+            invoiceTaxPercent = draft.invoiceTaxPercent?.takeIf { it.isFinite() && it in 0.0..100.0 }
+                ?.let { CurrencyConfig.roundAmount(it) }
+        )
+    }
+}
+
+/**
+ * Typed edit payload covering every user-editable field of an existing WarrantyCertificate.
+ */
+data class WarrantyEditDraft(
+    val certificateNumber: String,
+    val customerId: String,
+    val customerName: String,
+    val customerCompanyName: String,
+    val customerPhone: String,
+    val customerEmail: String,
+    val customerAddress: String,
+    val productId: String,
+    val productName: String,
+    val productDescription: String,
+    val productSku: String,
+    val productUnit: String,
+    val durationYears: Int,
+    val issueDate: String,
+    val startDate: String,
+    val selectedWarrantyTerms: List<String>,
+    val notes: String,
+    val sourceQuotationId: String = "",
+    val sourceInvoiceNumber: String = "",
+    val sourceInvoiceLineIndex: Int? = null,
+    val coveredQuantity: Double? = null,
+    val originalUnitRate: Double? = null,
+    val originalInvoiceAmount: Double? = null,
+    val invoiceTaxPercent: Double? = null
+) {
+    companion object {
+        fun fromWarranty(
+            warranty: WarrantyCertificate,
+            resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
+        ): WarrantyEditDraft {
+            val details = resolvedInvoiceDetails
+            return WarrantyEditDraft(
+                certificateNumber = warranty.certificateNumber,
+                customerId = warranty.customerId,
+                customerName = warranty.customerName,
+                customerCompanyName = warranty.customerCompanyName,
+                customerPhone = warranty.customerPhone,
+                customerEmail = warranty.customerEmail,
+                customerAddress = warranty.customerAddress,
+                productId = warranty.productId,
+                productName = warranty.productName,
+                productDescription = warranty.productDescription,
+                productSku = warranty.productSku,
+                productUnit = warranty.productUnit.ifBlank { details?.unit.orEmpty() }.ifBlank { "pcs" },
+                durationYears = warranty.durationYears,
+                issueDate = warranty.issueDate,
+                startDate = warranty.startDate.ifBlank { warranty.issueDate },
+                selectedWarrantyTerms = warranty.selectedWarrantyTerms,
+                notes = warranty.notes,
+                sourceQuotationId = warranty.sourceQuotationId.ifBlank { details?.sourceQuotationId.orEmpty() },
+                sourceInvoiceNumber = warranty.sourceInvoiceNumber.ifBlank { details?.invoiceNumber.orEmpty() },
+                sourceInvoiceLineIndex = warranty.sourceInvoiceLineIndex ?: details?.sourceInvoiceLineIndex,
+                coveredQuantity = warranty.coveredQuantity ?: details?.coveredQuantity,
+                originalUnitRate = warranty.originalUnitRate ?: details?.originalUnitRate,
+                originalInvoiceAmount = warranty.originalInvoiceAmount ?: details?.originalInvoiceAmount,
+                invoiceTaxPercent = warranty.invoiceTaxPercent ?: details?.invoiceTaxPercent
+            )
+        }
+    }
+}
+
+/**
+ * Resolved historical invoice & warranty coverage snapshot for display in UI and PDF.
+ * Never fabricates values and never substitutes current catalog product rates.
+ */
+data class ResolvedWarrantyInvoiceDetails(
+    val sourceQuotationId: String = "",
+    val invoiceNumber: String = "",
+    val sourceInvoiceLineIndex: Int? = null,
+    val coveredQuantity: Double? = null,
+    val unit: String = "pcs",
+    val originalUnitRate: Double? = null,
+    val originalInvoiceAmount: Double? = null,
+    val invoiceTaxPercent: Double? = null,
+    val originalLineQuantity: Double? = null,
+    val isPartialCoverage: Boolean = false,
+    val resolvedFromHistoricalInvoice: Boolean = false
+) {
+    val hasQuantity: Boolean
+        get() = coveredQuantity != null && coveredQuantity.isFinite() && coveredQuantity > 0.0
+
+    val hasOriginalRate: Boolean
+        get() = originalUnitRate != null && originalUnitRate.isFinite() && originalUnitRate >= 0.0
+
+    val hasOriginalAmount: Boolean
+        get() = originalInvoiceAmount != null && originalInvoiceAmount.isFinite() && originalInvoiceAmount >= 0.0
+
+    val hasAnyInvoiceFinancials: Boolean
+        get() = hasQuantity || hasOriginalRate || hasOriginalAmount
+}
+
+object WarrantyInvoiceResolver {
+    fun formatQuantity(quantity: Double): String {
+        val rounded = CurrencyConfig.roundQuantity(quantity)
+        return BigDecimal.valueOf(rounded).stripTrailingZeros().toPlainString()
+    }
+
+    fun validateEditInput(
+        durationYears: Int?,
+        selectedWarrantyTerms: List<String>,
+        notes: String
+    ): String? {
+        if (durationYears == null || durationYears !in 1..99) {
+            return "Warranty duration must be between 1 and 99 years."
+        }
+        if (selectedWarrantyTerms.size > 30) {
+            return "A maximum of 30 warranty conditions is allowed."
+        }
+        if (selectedWarrantyTerms.any { it.trim().length > 1000 }) {
+            return "Each warranty condition must be 1000 characters or fewer."
+        }
+        if (notes.trim().length > 500) {
+            return "Notes must be 500 characters or fewer."
+        }
+        return null
+    }
+
+    fun validateFullEdit(draft: WarrantyEditDraft): String? {
+        if (draft.certificateNumber.trim().isEmpty()) {
+            return "Certificate number is required."
+        }
+        if (draft.certificateNumber.trim().length > 50) {
+            return "Certificate number must be 50 characters or fewer."
+        }
+        if (draft.customerName.trim().isEmpty()) {
+            return "Customer name is required."
+        }
+        if (draft.customerAddress.trim().isEmpty()) {
+            return "Customer address is required."
+        }
+        if (draft.productName.trim().isEmpty()) {
+            return "Covered product name is required."
+        }
+        if (draft.productUnit.trim().isEmpty()) {
+            return "Product unit is required."
+        }
+        if (!WarrantyDateHelper.isValidIsoDate(draft.issueDate)) {
+            return "Valid issue date (YYYY-MM-DD) is required."
+        }
+        if (!WarrantyDateHelper.isValidIsoDate(draft.startDate)) {
+            return "Valid warranty start date (YYYY-MM-DD) is required."
+        }
+        if (draft.coveredQuantity != null && (!draft.coveredQuantity.isFinite() || draft.coveredQuantity <= 0.0)) {
+            return "Warranty quantity must be greater than 0."
+        }
+        if (draft.originalUnitRate != null && (!draft.originalUnitRate.isFinite() || draft.originalUnitRate < 0.0)) {
+            return "Rate per unit cannot be negative."
+        }
+        if (draft.originalInvoiceAmount != null && (!draft.originalInvoiceAmount.isFinite() || draft.originalInvoiceAmount < 0.0)) {
+            return "Original invoice amount cannot be negative."
+        }
+        if (draft.invoiceTaxPercent != null && (!draft.invoiceTaxPercent.isFinite() || draft.invoiceTaxPercent !in 0.0..100.0)) {
+            return "Tax percent must be between 0 and 100."
+        }
+        if (draft.sourceInvoiceLineIndex != null && draft.sourceInvoiceLineIndex !in 0..500) {
+            return "Invalid source invoice line index."
+        }
+        return validateEditInput(
+            durationYears = draft.durationYears,
+            selectedWarrantyTerms = draft.selectedWarrantyTerms,
+            notes = draft.notes
+        )
+    }
+
+    /**
+     * Builds an exact historical warranty coverage snapshot from an original invoice line item.
+     * - Full coverage (`coveredQuantity == line.quantity`): uses the stored `line.amount` directly.
+     * - Partial coverage (`coveredQuantity < line.quantity`): computes the proportional share of
+     *   `line.amount` using HALF_UP 2-decimal precision while preserving the original `line.rate`.
+     */
+    fun buildCoverageSnapshotFromLineItem(
+        invoice: Quotation,
+        lineIndex: Int,
+        coveredQuantityOverride: Double? = null
+    ): ResolvedWarrantyInvoiceDetails? {
+        if (lineIndex !in invoice.items.indices) return null
+        val line = invoice.items[lineIndex]
+        val lineQty = CurrencyConfig.roundQuantity(line.quantity)
+        if (!lineQty.isFinite() || lineQty <= 0.0) return null
+
+        val requestedQty = coveredQuantityOverride?.let { CurrencyConfig.roundQuantity(it) } ?: lineQty
+        val safeCoveredQty = requestedQty.coerceIn(0.0001, lineQty)
+        val isFullCoverage = kotlin.math.abs(safeCoveredQty - lineQty) < 0.00005
+
+        val storedLineAmount = CurrencyConfig.roundAmount(line.amount)
+        val coveredAmount = if (isFullCoverage) {
+            storedLineAmount
+        } else {
+            BigDecimal.valueOf(storedLineAmount)
+                .multiply(BigDecimal.valueOf(safeCoveredQty))
+                .divide(BigDecimal.valueOf(lineQty), 2, RoundingMode.HALF_UP)
+                .toDouble()
+        }
+
+        return ResolvedWarrantyInvoiceDetails(
+            sourceQuotationId = invoice.id,
+            invoiceNumber = invoice.invoiceNumber.ifBlank { invoice.quoteNumber },
+            sourceInvoiceLineIndex = lineIndex,
+            coveredQuantity = safeCoveredQty,
+            unit = line.unit.ifBlank { "pcs" },
+            originalUnitRate = CurrencyConfig.roundAmount(line.rate),
+            originalInvoiceAmount = coveredAmount,
+            invoiceTaxPercent = CurrencyConfig.roundAmount(line.taxPercent),
+            originalLineQuantity = lineQty,
+            isPartialCoverage = !isFullCoverage,
+            resolvedFromHistoricalInvoice = true
+        )
+    }
+
+    /**
+     * Resolves warranty quantity, unit, original rate per unit, and original invoice amount.
+     * Priority:
+     * 1. Stored immutable snapshot fields on the warranty certificate (supplemented by the linked
+     *    invoice line if linked by `sourceQuotationId` and a field was missing).
+     * 2. Legacy unlinked certificates: ONLY when there is exactly ONE unambiguous converted invoice
+     *    line matching both customer and product. If 0 or >1 matches exist, returns unavailable
+     *    (`null` financials) without guessing or substituting current catalog `Product.rate`.
+     */
+    fun resolve(
+        warranty: WarrantyCertificate,
+        quotations: List<Quotation> = emptyList()
+    ): ResolvedWarrantyInvoiceDetails {
+        val fallbackUnit = warranty.productUnit.ifBlank { "pcs" }
+
+        val linkedInvoice = warranty.sourceQuotationId
+            .takeIf { it.isNotBlank() }
+            ?.let { id -> quotations.firstOrNull { it.id == id } }
+
+        val linkedLinePair: Pair<Int, QuoteLineItem>? = linkedInvoice?.let { inv ->
+            val idx = warranty.sourceInvoiceLineIndex
+            if (idx != null && idx in inv.items.indices) {
+                idx to inv.items[idx]
+            } else {
+                val matchingLines = inv.items.mapIndexedNotNull { i, item ->
+                    if (lineMatchesWarrantyProduct(item, warranty)) i to item else null
+                }
+                if (matchingLines.size == 1) matchingLines.first() else null
+            }
+        }
+
+        val storedQty = warranty.coveredQuantity?.takeIf { it.isFinite() && it > 0.0 }
+        val storedRate = warranty.originalUnitRate?.takeIf { it.isFinite() && it >= 0.0 }
+        val storedAmount = warranty.originalInvoiceAmount?.takeIf { it.isFinite() && it >= 0.0 }
+
+        if (storedQty != null || storedRate != null || storedAmount != null) {
+            val lineFallback = linkedInvoice?.let { inv ->
+                linkedLinePair?.let { (idx, _) ->
+                    buildCoverageSnapshotFromLineItem(inv, idx, storedQty)
+                }
+            }
+            val effectiveQty = storedQty ?: lineFallback?.coveredQuantity
+            val originalLineQty = linkedLinePair?.second?.quantity?.let { CurrencyConfig.roundQuantity(it) }
+            val isPartial = originalLineQty != null &&
+                effectiveQty != null &&
+                effectiveQty < (originalLineQty - 0.00005)
+            return ResolvedWarrantyInvoiceDetails(
+                sourceQuotationId = warranty.sourceQuotationId.ifBlank { linkedInvoice?.id.orEmpty() },
+                invoiceNumber = warranty.sourceInvoiceNumber
+                    .ifBlank { linkedInvoice?.invoiceNumber.orEmpty() }
+                    .ifBlank { linkedInvoice?.quoteNumber.orEmpty() },
+                sourceInvoiceLineIndex = warranty.sourceInvoiceLineIndex ?: linkedLinePair?.first,
+                coveredQuantity = effectiveQty,
+                unit = warranty.productUnit.ifBlank { linkedLinePair?.second?.unit.orEmpty() }.ifBlank { fallbackUnit },
+                originalUnitRate = storedRate ?: lineFallback?.originalUnitRate,
+                originalInvoiceAmount = storedAmount ?: lineFallback?.originalInvoiceAmount,
+                invoiceTaxPercent = warranty.invoiceTaxPercent ?: lineFallback?.invoiceTaxPercent,
+                originalLineQuantity = originalLineQty,
+                isPartialCoverage = isPartial,
+                resolvedFromHistoricalInvoice = true
+            )
+        }
+
+        if (linkedInvoice != null && linkedLinePair != null) {
+            buildCoverageSnapshotFromLineItem(linkedInvoice, linkedLinePair.first)?.let { return it }
+        }
+
+        // Legacy unlinked certificate fallback: only resolve if there is ONE unambiguous converted invoice line
+        if (warranty.sourceQuotationId.isBlank() && quotations.isNotEmpty()) {
+            val candidateMatches = mutableListOf<Pair<Quotation, Int>>()
+            quotations.filter { it.isConvertedToInvoice() }.forEach { inv ->
+                val customerMatches = (warranty.customerId.isNotBlank() &&
+                    warranty.customerId != "custom_client" &&
+                    inv.customerId == warranty.customerId) ||
+                    (warranty.customerName.isNotBlank() &&
+                        inv.customerName.trim().equals(warranty.customerName.trim(), ignoreCase = true))
+                if (customerMatches) {
+                    inv.items.forEachIndexed { idx, line ->
+                        if (lineMatchesWarrantyProduct(line, warranty)) {
+                            candidateMatches += inv to idx
+                        }
+                    }
+                }
+            }
+            if (candidateMatches.size == 1) {
+                val (matchedInvoice, matchedIdx) = candidateMatches.first()
+                buildCoverageSnapshotFromLineItem(matchedInvoice, matchedIdx)?.let { return it }
+            }
+        }
+
+        return ResolvedWarrantyInvoiceDetails(
+            sourceQuotationId = warranty.sourceQuotationId,
+            invoiceNumber = warranty.sourceInvoiceNumber,
+            sourceInvoiceLineIndex = warranty.sourceInvoiceLineIndex,
+            coveredQuantity = null,
+            unit = fallbackUnit,
+            originalUnitRate = null,
+            originalInvoiceAmount = null,
+            invoiceTaxPercent = null,
+            originalLineQuantity = null,
+            isPartialCoverage = false,
+            resolvedFromHistoricalInvoice = false
+        )
+    }
+
+    private fun lineMatchesWarrantyProduct(line: QuoteLineItem, warranty: WarrantyCertificate): Boolean {
+        val byId = warranty.productId.isNotBlank() &&
+            warranty.productId != "custom_product" &&
+            line.productId.isNotBlank() &&
+            line.productId != "custom" &&
+            line.productId == warranty.productId
+        val byName = warranty.productName.isNotBlank() &&
+            line.productName.trim().equals(warranty.productName.trim(), ignoreCase = true)
+        return byId || byName
     }
 }
 

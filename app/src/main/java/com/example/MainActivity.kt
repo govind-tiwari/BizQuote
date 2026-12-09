@@ -92,6 +92,7 @@ import com.example.data.Quotation
 import com.example.data.UiState
 import com.example.data.UserPreferencesStore
 import com.example.data.WarrantyCertificate
+import com.example.data.WarrantyInvoiceResolver
 import com.example.ui.components.QuotaLimitReachedDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BusinessProfileScreen
@@ -105,6 +106,7 @@ import com.example.ui.screens.RazorpayCheckoutUiState
 import com.example.ui.screens.RazorpayPlansAndCheckoutDialog
 import com.example.ui.screens.WarrantyBuilderScreen
 import com.example.ui.screens.WarrantyCertificatePreviewDialog
+import com.example.ui.screens.WarrantyEditScreen
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.AppThemeSpec
 import com.example.ui.theme.FontFamilyResolver
@@ -363,6 +365,7 @@ fun BizQuoteAuthenticatedWorkspace(
     var homeDocumentMode by rememberSaveable { mutableStateOf("QUOTATIONS") }
     var isBuildingQuotation by rememberSaveable { mutableStateOf(false) }
     var isBuildingWarranty by rememberSaveable { mutableStateOf(false) }
+    var editingWarranty by remember { mutableStateOf<WarrantyCertificate?>(null) }
     var newlyCreatedWarrantyPreview by remember { mutableStateOf<WarrantyCertificate?>(null) }
     var rootQuotationPreview by remember { mutableStateOf<RootQuotationPreviewState?>(null) }
     var editingQuotation by remember { mutableStateOf<Quotation?>(null) }
@@ -440,6 +443,7 @@ fun BizQuoteAuthenticatedWorkspace(
     fun closeBuilder() {
         isBuildingQuotation = false
         isBuildingWarranty = false
+        editingWarranty = null
         editingQuotation = null
         duplicatingQuotation = null
         preselectedCustomerId = null
@@ -474,7 +478,7 @@ fun BizQuoteAuthenticatedWorkspace(
         }
     }
 
-    BackHandler(enabled = !isBuildingQuotation && !isBuildingWarranty && currentTab != BizQuoteTab.QUOTATIONS) {
+    BackHandler(enabled = !isBuildingQuotation && !isBuildingWarranty && editingWarranty == null && currentTab != BizQuoteTab.QUOTATIONS) {
         openedSettingsFromHome = false
         requestedSettingsSection = null
         currentTab = BizQuoteTab.QUOTATIONS
@@ -485,9 +489,22 @@ fun BizQuoteAuthenticatedWorkspace(
     val productsList = (productsState as? UiState.Success)?.data ?: emptyList()
     val termsList = (termsState as? UiState.Success)?.data ?: emptyList()
     val warrantyTermsList = (warrantyTermsState as? UiState.Success)?.data ?: emptyList()
+    val warrantiesList = (warrantiesState as? UiState.Success)?.data ?: emptyList()
     val quotationsList = (quotationsState as? UiState.Success)?.data ?: emptyList()
     val paymentsList = (paymentsState as? UiState.Success)?.data ?: emptyList()
     val cloudBackupsList = (cloudBackupsState as? UiState.Success)?.data ?: emptyList()
+
+    // Keep open warranty preview synced with latest Firestore document after edits
+    LaunchedEffect(warrantiesList) {
+        val currentPreview = newlyCreatedWarrantyPreview
+        if (currentPreview != null && currentPreview.id.isNotBlank()) {
+            warrantiesList.firstOrNull { it.id == currentPreview.id }?.let { fresh ->
+                if (fresh != currentPreview) {
+                    newlyCreatedWarrantyPreview = fresh
+                }
+            }
+        }
+    }
 
     LaunchedEffect(checkoutUiState) {
         val ready = checkoutUiState as? RazorpayCheckoutUiState.ReadyToLaunch ?: return@LaunchedEffect
@@ -527,7 +544,7 @@ fun BizQuoteAuthenticatedWorkspace(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             floatingActionButton = {
-                val isInFullScreenBuilder = isBuildingQuotation || isBuildingWarranty
+                val isInFullScreenBuilder = isBuildingQuotation || isBuildingWarranty || editingWarranty != null
                 if (!isWideScreen && !isInFullScreenBuilder && currentTab == BizQuoteTab.QUOTATIONS) {
                     val isWarrantiesMode = homeDocumentMode == "WARRANTIES"
                     ExtendedFloatingActionButton(
@@ -559,7 +576,7 @@ fun BizQuoteAuthenticatedWorkspace(
                 }
             },
             bottomBar = {
-                if (!isWideScreen && !isBuildingQuotation && !isBuildingWarranty) {
+                if (!isWideScreen && !isBuildingQuotation && !isBuildingWarranty && editingWarranty == null) {
                     Column {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
                         NavigationBar(
@@ -609,7 +626,7 @@ fun BizQuoteAuthenticatedWorkspace(
                     .padding(innerPadding)
                     .consumeWindowInsets(innerPadding)
             ) {
-                if (isWideScreen && !isBuildingQuotation && !isBuildingWarranty) {
+                if (isWideScreen && !isBuildingQuotation && !isBuildingWarranty && editingWarranty == null) {
                     NavigationRail(
                         containerColor = MaterialTheme.colorScheme.surface,
                         header = {
@@ -704,6 +721,35 @@ fun BizQuoteAuthenticatedWorkspace(
                                 onBack = { closeBuilder() },
                                 onShowMessage = { viewModel.showMessage(it) }
                             )
+                        } else if (editingWarranty != null) {
+                            val targetToEdit = editingWarranty!!
+                            WarrantyEditScreen(
+                                warranty = targetToEdit,
+                                quotations = quotationsList,
+                                warrantyTerms = warrantyTermsList,
+                                isSubmitting = isSubmittingWarranty,
+                                submitError = warrantySubmitError,
+                                onBack = {
+                                    viewModel.clearWarrantySubmitError()
+                                    editingWarranty = null
+                                },
+                                onCreateInlineWarrantyTerm = { term, done ->
+                                    viewModel.saveWarrantyTerm(term, done)
+                                },
+                                onSaveChanges = { existing, draft ->
+                                    viewModel.updateWarrantyCertificate(
+                                        existingWarranty = existing,
+                                        draft = draft,
+                                        onUpdated = { updated ->
+                                            editingWarranty = null
+                                            homeDocumentMode = "WARRANTIES"
+                                            newlyCreatedWarrantyPreview = updated
+                                        }
+                                    )
+                                },
+                                customers = customersList,
+                                products = productsList
+                            )
                         } else if (isBuildingWarranty) {
                             WarrantyBuilderScreen(
                                 customers = customersList,
@@ -731,7 +777,8 @@ fun BizQuoteAuthenticatedWorkspace(
                                             newlyCreatedWarrantyPreview = created
                                         }
                                     )
-                                }
+                                },
+                                quotations = quotationsList
                             )
                         } else {
                             when (currentTab) {
@@ -784,6 +831,15 @@ fun BizQuoteAuthenticatedWorkspace(
                                         homeDocumentMode = homeDocumentMode,
                                         onChangeHomeDocumentMode = { homeDocumentMode = it },
                                         onCreateNewWarranty = { requestCreateWarranty() },
+                                        onEditWarranty = { target ->
+                                            if (!target.isEditableWithin7Days()) {
+                                                viewModel.showMessage(WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE)
+                                            } else {
+                                                viewModel.clearWarrantySubmitError()
+                                                newlyCreatedWarrantyPreview = null
+                                                editingWarranty = target
+                                            }
+                                        },
                                         onDeleteWarranty = { id, done -> viewModel.deleteWarrantyCertificate(id, done) },
                                         onOpenQuotationPreview = { quote, showAsInvoice, onConvert ->
                                             rootQuotationPreview = RootQuotationPreviewState(
@@ -1056,6 +1112,7 @@ fun BizQuoteAuthenticatedWorkspace(
 
         if (newlyCreatedWarrantyPreview != null) {
             val createdWarranty = newlyCreatedWarrantyPreview!!
+            val resolvedInvoiceDetails = WarrantyInvoiceResolver.resolve(createdWarranty, quotationsList)
             WarrantyCertificatePreviewDialog(
                 warranty = createdWarranty,
                 businessProfile = currentBusinessProfile,
@@ -1064,7 +1121,8 @@ fun BizQuoteAuthenticatedWorkspace(
                         PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
                             context = context,
                             warranty = createdWarranty,
-                            businessProfile = currentBusinessProfile
+                            businessProfile = currentBusinessProfile,
+                            resolvedInvoiceDetails = resolvedInvoiceDetails
                         ).onSuccess { export ->
                             viewModel.showMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
                             PdfAndWhatsAppHelper.openOrSharePdf(context, export)
@@ -1078,7 +1136,8 @@ fun BizQuoteAuthenticatedWorkspace(
                         PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
                             context = context,
                             warranty = createdWarranty,
-                            businessProfile = currentBusinessProfile
+                            businessProfile = currentBusinessProfile,
+                            resolvedInvoiceDetails = resolvedInvoiceDetails
                         ).onSuccess { export ->
                             PdfAndWhatsAppHelper.sendWarrantyToWhatsApp(
                                 context = context,
@@ -1092,7 +1151,17 @@ fun BizQuoteAuthenticatedWorkspace(
                     }
                 },
                 onDismiss = { newlyCreatedWarrantyPreview = null },
-                useDialogWindow = false
+                useDialogWindow = false,
+                quotations = quotationsList,
+                onEditWarranty = {
+                    if (!createdWarranty.isEditableWithin7Days()) {
+                        viewModel.showMessage(WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE)
+                    } else {
+                        viewModel.clearWarrantySubmitError()
+                        newlyCreatedWarrantyPreview = null
+                        editingWarranty = createdWarranty
+                    }
+                }
             )
         }
     }

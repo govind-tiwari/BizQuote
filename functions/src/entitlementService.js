@@ -8,6 +8,7 @@ const CURRENCY_INR = "INR";
 const IST_TIMEZONE = "Asia/Kolkata";
 const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000; // UTC+05:30 (India has no DST)
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 const ENTITLEMENT_TYPE_PREMIUM = "PREMIUM_MEMBERSHIP";
@@ -19,6 +20,9 @@ const QUOTA_EXCEEDED_MESSAGE =
 
 const WARRANTY_QUOTA_EXCEEDED_MESSAGE =
   "You have used all 5 free warranty certificates for this month. Upgrade to Monthly Premium for unlimited warranty certificates.";
+
+const WARRANTY_EDIT_WINDOW_EXPIRED_MESSAGE =
+  "Warranty certificates can only be edited within 7 days of creation. Editing is no longer permitted for this certificate.";
 
 const ALLOWED_QUOTATION_STATUSES = new Set([
   "DRAFT",
@@ -101,6 +105,64 @@ function calculateWarrantyExpiryIso(startDateIso, durationYears) {
   return `${String(targetYear).padStart(4, "0")}-${String(parts.month).padStart(2, "0")}-${String(
     clampedDay
   ).padStart(2, "0")}`;
+}
+
+/**
+ * Extracts authoritative creation epoch millis from a Firestore Timestamp, Date,
+ * serialized `{ _seconds, _nanoseconds }` / `{ seconds, nanoseconds }`, numeric millis,
+ * or (only for legacy docs missing `createdAt`) start-of-day IST of `fallbackIssueDateIso`.
+ */
+function extractTimestampMillis(rawTimestamp, fallbackIssueDateIso = "") {
+  if (rawTimestamp !== null && rawTimestamp !== undefined) {
+    if (typeof rawTimestamp === "number" && Number.isFinite(rawTimestamp) && rawTimestamp > 0) {
+      return Math.floor(rawTimestamp);
+    }
+    if (rawTimestamp instanceof Date && Number.isFinite(rawTimestamp.getTime())) {
+      return rawTimestamp.getTime();
+    }
+    if (typeof rawTimestamp === "object") {
+      if (typeof rawTimestamp.toMillis === "function") {
+        const ms = rawTimestamp.toMillis();
+        if (Number.isFinite(ms) && ms > 0) return Math.floor(ms);
+      }
+      const secs =
+        typeof rawTimestamp._seconds === "number"
+          ? rawTimestamp._seconds
+          : typeof rawTimestamp.seconds === "number"
+            ? rawTimestamp.seconds
+            : null;
+      const nanos =
+        typeof rawTimestamp._nanoseconds === "number"
+          ? rawTimestamp._nanoseconds
+          : typeof rawTimestamp.nanoseconds === "number"
+            ? rawTimestamp.nanoseconds
+            : 0;
+      if (secs !== null && Number.isFinite(secs)) {
+        return Math.floor(secs * 1000 + Math.floor(nanos / 1e6));
+      }
+    }
+    if (typeof rawTimestamp === "string" && rawTimestamp.trim()) {
+      const parsed = Date.parse(rawTimestamp.trim());
+      if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+    }
+  }
+  const parts = parseIsoDateParts(fallbackIssueDateIso);
+  if (parts) {
+    return Date.UTC(parts.year, parts.month - 1, parts.day, 0, 0, 0, 0) - IST_OFFSET_MS;
+  }
+  return null;
+}
+
+/**
+ * Evaluates the 7-day warranty edit window anchored on creation timestamp.
+ * The 7th day boundary is inclusive (`nowMillis <= createdAtMillis + 7 days`).
+ */
+function isWarrantyEditableAt(createdAtMillis, nowMillis = Date.now()) {
+  if (!Number.isFinite(createdAtMillis) || createdAtMillis <= 0) {
+    return true;
+  }
+  const safeNow = Number.isFinite(nowMillis) ? nowMillis : Date.now();
+  return safeNow <= createdAtMillis + SEVEN_DAYS_MS;
 }
 
 /**
@@ -478,6 +540,52 @@ function sanitizeWarrantyPayload(raw, nowMillis = Date.now()) {
     .replace(/[^a-zA-Z0-9_-]/g, "")
     .slice(0, 80);
 
+  const sourceQuotationId = String(raw.sourceQuotationId || "").trim().slice(0, 128);
+  const sourceInvoiceNumber = String(raw.sourceInvoiceNumber || "").trim().slice(0, 50);
+
+  const invoiceSnapshotFields = {};
+  if (sourceQuotationId) {
+    invoiceSnapshotFields.sourceQuotationId = sourceQuotationId;
+  }
+  if (sourceInvoiceNumber) {
+    invoiceSnapshotFields.sourceInvoiceNumber = sourceInvoiceNumber;
+  }
+  if (raw.sourceInvoiceLineIndex !== undefined && raw.sourceInvoiceLineIndex !== null && raw.sourceInvoiceLineIndex !== "") {
+    const parsedIndex = Number(raw.sourceInvoiceLineIndex);
+    if (!Number.isInteger(parsedIndex) || parsedIndex < 0 || parsedIndex > 500) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Invalid source invoice line index.");
+    }
+    invoiceSnapshotFields.sourceInvoiceLineIndex = parsedIndex;
+  }
+  if (raw.coveredQuantity !== undefined && raw.coveredQuantity !== null && raw.coveredQuantity !== "") {
+    const parsedQty = Number(raw.coveredQuantity);
+    if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Warranty covered quantity must be greater than zero.");
+    }
+    invoiceSnapshotFields.coveredQuantity = roundQuantity(parsedQty);
+  }
+  if (raw.originalUnitRate !== undefined && raw.originalUnitRate !== null && raw.originalUnitRate !== "") {
+    const parsedRate = Number(raw.originalUnitRate);
+    if (!Number.isFinite(parsedRate) || parsedRate < 0) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Original unit rate cannot be negative.");
+    }
+    invoiceSnapshotFields.originalUnitRate = roundInr(parsedRate);
+  }
+  if (raw.originalInvoiceAmount !== undefined && raw.originalInvoiceAmount !== null && raw.originalInvoiceAmount !== "") {
+    const parsedAmt = Number(raw.originalInvoiceAmount);
+    if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Original invoice amount cannot be negative.");
+    }
+    invoiceSnapshotFields.originalInvoiceAmount = roundInr(parsedAmt);
+  }
+  if (raw.invoiceTaxPercent !== undefined && raw.invoiceTaxPercent !== null && raw.invoiceTaxPercent !== "") {
+    const parsedTax = Number(raw.invoiceTaxPercent);
+    if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_PAYLOAD", "Invoice tax percent must be between 0 and 100.");
+    }
+    invoiceSnapshotFields.invoiceTaxPercent = roundInr(parsedTax);
+  }
+
   return {
     certificateNumber,
     customerId: String(raw.customerId || "custom_client").trim().slice(0, 128) || "custom_client",
@@ -499,11 +607,241 @@ function sanitizeWarrantyPayload(raw, nowMillis = Date.now()) {
     notes: String(raw.notes || "").trim().slice(0, 500),
     status: "ACTIVE",
     idempotencyKey,
+    ...invoiceSnapshotFields,
   };
 }
 
 /**
- * Core server-authoritative entitlement, quotation creation, and warranty creation service.
+ * Validates and sanitizes edits to an existing warranty certificate.
+ * Supports partial updates (omitted keys preserve existing database values) and full edits
+ * across all user-editable warranty certificate fields.
+ * System identity/audit fields (`userId`, `createdAt`, `entitlementType`, `entitlementPeriodId`,
+ * `idempotencyKey`) are never accepted from client payloads.
+ */
+function sanitizeWarrantyUpdatePayload(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Warranty update payload is required.");
+  }
+
+  const sanitized = {};
+
+  if (Object.prototype.hasOwnProperty.call(raw, "certificateNumber") && raw.certificateNumber !== undefined) {
+    const val = String(raw.certificateNumber || "").trim().slice(0, 50);
+    if (!val) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Certificate number is required.");
+    }
+    sanitized.certificateNumber = val;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "customerId") && raw.customerId !== undefined) {
+    sanitized.customerId = String(raw.customerId || "custom_client").trim().slice(0, 128) || "custom_client";
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "customerName") && raw.customerName !== undefined) {
+    const val = String(raw.customerName || "").trim().slice(0, 120);
+    if (!val) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Customer name is required.");
+    }
+    sanitized.customerName = val;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "customerCompanyName") && raw.customerCompanyName !== undefined) {
+    sanitized.customerCompanyName = String(raw.customerCompanyName || "").trim().slice(0, 120);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "customerPhone") && raw.customerPhone !== undefined) {
+    sanitized.customerPhone = String(raw.customerPhone || "").trim().slice(0, 40);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "customerEmail") && raw.customerEmail !== undefined) {
+    sanitized.customerEmail = String(raw.customerEmail || "").trim().slice(0, 120);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "customerAddress") && raw.customerAddress !== undefined) {
+    const val = String(raw.customerAddress || "").trim().slice(0, 300);
+    if (!val) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Customer address is required.");
+    }
+    sanitized.customerAddress = val;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "productId") && raw.productId !== undefined) {
+    sanitized.productId = String(raw.productId || "custom_product").trim().slice(0, 128) || "custom_product";
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "productName") && raw.productName !== undefined) {
+    const val = String(raw.productName || "").trim().slice(0, 120);
+    if (!val) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Product name is required.");
+    }
+    sanitized.productName = val;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "productDescription") && raw.productDescription !== undefined) {
+    sanitized.productDescription = String(raw.productDescription || "").trim().slice(0, 400);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "productSku") && raw.productSku !== undefined) {
+    sanitized.productSku = String(raw.productSku || "").trim().slice(0, 60);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "productUnit") && raw.productUnit !== undefined) {
+    const val = String(raw.productUnit || "").trim().slice(0, 30);
+    if (!val) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Product unit is required.");
+    }
+    sanitized.productUnit = val;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "durationYears") && raw.durationYears !== undefined) {
+    const rawDuration = Number(raw.durationYears);
+    if (!Number.isInteger(rawDuration) || rawDuration < 1 || rawDuration > 99) {
+      throw new PaymentHttpError(
+        400,
+        "INVALID_WARRANTY_UPDATE",
+        "Warranty duration must be a whole number between 1 and 99 years."
+      );
+    }
+    sanitized.durationYears = rawDuration;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "issueDate") && raw.issueDate !== undefined) {
+    const val = String(raw.issueDate || "").trim();
+    if (!parseIsoDateParts(val)) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Issue date must be in YYYY-MM-DD format.");
+    }
+    sanitized.issueDate = val;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "startDate") && raw.startDate !== undefined) {
+    const val = String(raw.startDate || "").trim();
+    if (!parseIsoDateParts(val)) {
+      throw new PaymentHttpError(
+        400,
+        "INVALID_WARRANTY_UPDATE",
+        "Warranty start date must be in YYYY-MM-DD format."
+      );
+    }
+    sanitized.startDate = val;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "selectedWarrantyTerms") && raw.selectedWarrantyTerms !== undefined) {
+    if (!Array.isArray(raw.selectedWarrantyTerms)) {
+      throw new PaymentHttpError(
+        400,
+        "INVALID_WARRANTY_UPDATE",
+        "Warranty conditions must be provided as a list."
+      );
+    }
+    if (raw.selectedWarrantyTerms.length > 30) {
+      throw new PaymentHttpError(
+        400,
+        "INVALID_WARRANTY_UPDATE",
+        "A maximum of 30 warranty conditions is allowed."
+      );
+    }
+    sanitized.selectedWarrantyTerms = raw.selectedWarrantyTerms
+      .map((t) => String(t || "").trim().slice(0, 1000))
+      .filter(Boolean);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "notes") && raw.notes !== undefined) {
+    const notes = String(raw.notes || "").trim();
+    if (notes.length > 500) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Notes must be 500 characters or fewer.");
+    }
+    sanitized.notes = notes;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "sourceQuotationId") && raw.sourceQuotationId !== undefined) {
+    sanitized.sourceQuotationId = String(raw.sourceQuotationId || "").trim().slice(0, 128);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "sourceInvoiceNumber") && raw.sourceInvoiceNumber !== undefined) {
+    sanitized.sourceInvoiceNumber = String(raw.sourceInvoiceNumber || "").trim().slice(0, 50);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "sourceInvoiceLineIndex") && raw.sourceInvoiceLineIndex !== undefined) {
+    if (raw.sourceInvoiceLineIndex === null || raw.sourceInvoiceLineIndex === "") {
+      sanitized.sourceInvoiceLineIndex = null;
+    } else {
+      const parsedIndex = Number(raw.sourceInvoiceLineIndex);
+      if (!Number.isInteger(parsedIndex) || parsedIndex < 0 || parsedIndex > 500) {
+        throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Invalid source invoice line index.");
+      }
+      sanitized.sourceInvoiceLineIndex = parsedIndex;
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "coveredQuantity") && raw.coveredQuantity !== undefined) {
+    if (raw.coveredQuantity === null || raw.coveredQuantity === "") {
+      sanitized.coveredQuantity = null;
+    } else {
+      const parsedQty = Number(raw.coveredQuantity);
+      if (!Number.isFinite(parsedQty) || parsedQty <= 0) {
+        throw new PaymentHttpError(
+          400,
+          "INVALID_WARRANTY_UPDATE",
+          "Warranty covered quantity must be greater than zero."
+        );
+      }
+      sanitized.coveredQuantity = roundQuantity(parsedQty);
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "originalUnitRate") && raw.originalUnitRate !== undefined) {
+    if (raw.originalUnitRate === null || raw.originalUnitRate === "") {
+      sanitized.originalUnitRate = null;
+    } else {
+      const parsedRate = Number(raw.originalUnitRate);
+      if (!Number.isFinite(parsedRate) || parsedRate < 0) {
+        throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Original unit rate cannot be negative.");
+      }
+      sanitized.originalUnitRate = roundInr(parsedRate);
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "originalInvoiceAmount") && raw.originalInvoiceAmount !== undefined) {
+    if (raw.originalInvoiceAmount === null || raw.originalInvoiceAmount === "") {
+      sanitized.originalInvoiceAmount = null;
+    } else {
+      const parsedAmt = Number(raw.originalInvoiceAmount);
+      if (!Number.isFinite(parsedAmt) || parsedAmt < 0) {
+        throw new PaymentHttpError(400, "INVALID_WARRANTY_UPDATE", "Original invoice amount cannot be negative.");
+      }
+      sanitized.originalInvoiceAmount = roundInr(parsedAmt);
+    }
+  }
+
+  if (Object.prototype.hasOwnProperty.call(raw, "invoiceTaxPercent") && raw.invoiceTaxPercent !== undefined) {
+    if (raw.invoiceTaxPercent === null || raw.invoiceTaxPercent === "") {
+      sanitized.invoiceTaxPercent = null;
+    } else {
+      const parsedTax = Number(raw.invoiceTaxPercent);
+      if (!Number.isFinite(parsedTax) || parsedTax < 0 || parsedTax > 100) {
+        throw new PaymentHttpError(
+          400,
+          "INVALID_WARRANTY_UPDATE",
+          "Invoice tax percent must be between 0 and 100."
+        );
+      }
+      sanitized.invoiceTaxPercent = roundInr(parsedTax);
+    }
+  }
+
+  if (Object.keys(sanitized).length === 0) {
+    throw new PaymentHttpError(
+      400,
+      "INVALID_WARRANTY_UPDATE",
+      "At least one editable warranty field must be provided."
+    );
+  }
+
+  return sanitized;
+}
+
+/**
+ * Core server-authoritative entitlement, quotation creation, and warranty creation/update service.
  */
 function createEntitlementService({ store, nowMs = () => Date.now() }) {
   async function getEntitlements({ uid }) {
@@ -610,10 +948,106 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
     };
   }
 
+  async function getAuthorizedWarranty({ uid, warrantyId }) {
+    if (!uid || typeof uid !== "string") {
+      throw new PaymentHttpError(401, "UNAUTHENTICATED", "Valid user authentication is required.");
+    }
+    const cleanWarrantyId = String(warrantyId || "").trim();
+    if (!cleanWarrantyId || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanWarrantyId)) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_ID", "A valid warranty certificate ID is required.");
+    }
+    if (typeof store.getWarranty !== "function") {
+      throw new PaymentHttpError(
+        503,
+        "WARRANTY_READ_UNAVAILABLE",
+        "Warranty read storage is not configured on this endpoint."
+      );
+    }
+    const nowMillis = nowMs();
+    const record = await store.getWarranty(uid, cleanWarrantyId);
+    if (!record) {
+      throw new PaymentHttpError(404, "WARRANTY_NOT_FOUND", "Warranty certificate not found.");
+    }
+    const createdAtMillis = extractTimestampMillis(
+      record.createdAt !== undefined ? record.createdAt : record.createdAtMillis,
+      record.issueDate
+    );
+    const editDeadlineMillis = createdAtMillis !== null ? createdAtMillis + SEVEN_DAYS_MS : null;
+    const isEditable = isWarrantyEditableAt(createdAtMillis, nowMillis);
+    return {
+      warranty: {
+        ...record,
+        createdAtMillis,
+        editDeadlineMillis,
+        isEditable,
+      },
+      isEditable,
+      editDeadlineMillis,
+      serverTimeMillis: nowMillis,
+    };
+  }
+
+  async function updateAuthorizedWarranty({ uid, warrantyId, updates }) {
+    if (!uid || typeof uid !== "string") {
+      throw new PaymentHttpError(401, "UNAUTHENTICATED", "Valid user authentication is required.");
+    }
+    const cleanWarrantyId = String(warrantyId || "").trim();
+    if (!cleanWarrantyId || !/^[a-zA-Z0-9_-]{1,128}$/.test(cleanWarrantyId)) {
+      throw new PaymentHttpError(400, "INVALID_WARRANTY_ID", "A valid warranty certificate ID is required.");
+    }
+    const sanitized = sanitizeWarrantyUpdatePayload(updates);
+    const nowMillis = nowMs();
+    const todayIso = formatIstDateIso(nowMillis);
+
+    if (typeof store.updateWarranty !== "function") {
+      throw new PaymentHttpError(
+        503,
+        "WARRANTY_UPDATE_UNAVAILABLE",
+        "Warranty update storage is not configured on this endpoint."
+      );
+    }
+
+    const outcome = await store.updateWarranty({
+      uid,
+      warrantyId: cleanWarrantyId,
+      updates: sanitized,
+      calculateExpiryIso: calculateWarrantyExpiryIso,
+      extractTimestampMillis,
+      todayIso,
+      nowMillis,
+      sevenDaysMs: SEVEN_DAYS_MS,
+    });
+
+    if (!outcome || outcome.found === false) {
+      throw new PaymentHttpError(404, "WARRANTY_NOT_FOUND", "Warranty certificate not found.");
+    }
+
+    if (outcome.expired) {
+      throw new PaymentHttpError(
+        403,
+        "WARRANTY_EDIT_WINDOW_EXPIRED",
+        WARRANTY_EDIT_WINDOW_EXPIRED_MESSAGE,
+        {
+          createdAtMillis: outcome.createdAtMillis,
+          editDeadlineMillis: outcome.editDeadlineMillis,
+          serverTimeMillis: nowMillis,
+        }
+      );
+    }
+
+    const savedWarranty = outcome.warranty || outcome;
+    return {
+      updated: true,
+      warranty: savedWarranty,
+    };
+  }
+
   return {
     getEntitlements,
     createAuthorizedQuotation,
     createAuthorizedWarranty,
+    getAuthorizedWarranty,
+    updateAuthorizedWarranty,
   };
 }
 
@@ -623,19 +1057,25 @@ module.exports = {
   CURRENCY_INR,
   IST_TIMEZONE,
   IST_OFFSET_MS,
+  ONE_DAY_MS,
+  SEVEN_DAYS_MS,
   ENTITLEMENT_TYPE_PREMIUM,
   ENTITLEMENT_TYPE_FREE,
   ENTITLEMENT_TYPE_CREDIT,
   QUOTA_EXCEEDED_MESSAGE,
   WARRANTY_QUOTA_EXCEEDED_MESSAGE,
+  WARRANTY_EDIT_WINDOW_EXPIRED_MESSAGE,
   roundInr,
   roundQuantity,
   formatIstDateIso,
   parseIsoDateParts,
   calculateWarrantyExpiryIso,
+  extractTimestampMillis,
+  isWarrantyEditableAt,
   getIstMonthlyPeriod,
   computeEntitlementSnapshot,
   sanitizeQuotationPayload,
   sanitizeWarrantyPayload,
+  sanitizeWarrantyUpdatePayload,
   createEntitlementService,
 };

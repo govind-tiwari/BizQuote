@@ -556,11 +556,13 @@ test("Currency standardization rules: INR currency succeeds on profile & product
   );
 });
 
-test("Warranty rules: warranty_terms owner CRUD allowed; warranties & warranty usage collections block direct client create/update", async () => {
+test("Warranty rules: warranty_terms owner CRUD allowed; warranties allow full-field edits within 7 days, reject edits after 7 days, and protect immutable audit & quota records", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const created = new Date(Date.now() - 5000);
   const updated = new Date(Date.now() - 1000);
+  const withinSevenDays = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000); // 6 days ago
+  const pastSevenDays = new Date(Date.now() - (7 * 24 * 60 * 60 * 1000 + 60 * 1000)); // 7 days + 1 min ago
 
   // 1. Separate warranty_terms: owner CRUD succeeds, cross-user fails
   const wTermRef = aliceDb.collection("users").doc(ALICE_UID).collection("warranty_terms").doc("wterm_1");
@@ -584,33 +586,43 @@ test("Warranty rules: warranty_terms owner CRUD allowed; warranties & warranty u
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("warranty_terms").get());
   await assertSucceeds(wTermRef.delete());
 
-  // 2. Direct client creation of warranties MUST FAIL (server-enforced quota)
+  // 2. Direct client creation of warranties MUST STILL FAIL (server-enforced quota)
   const warrantyRef = aliceDb.collection("users").doc(ALICE_UID).collection("warranties").doc("wc_1");
+  const expiredWarrantyRef = aliceDb.collection("users").doc(ALICE_UID).collection("warranties").doc("wc_expired_7d");
   const sampleWarranty = {
     userId: ALICE_UID,
     certificateNumber: "WC-2026-001",
     issueDate: "2026-12-10",
     customerId: "cust_1",
-    customerNameSnapshot: "Rahul Sharma",
-    customerAddressSnapshot: "MG Road, Bengaluru",
+    customerName: "Rahul Sharma",
+    customerAddress: "MG Road, Bengaluru",
     productId: "prod_1",
-    productNameSnapshot: "Solar Inverter 3kVA",
+    productName: "Italian Marble Flooring",
+    productUnit: "Sq. Ft.",
     durationYears: 3,
     startDate: "2026-12-10",
     expiryDate: "2029-12-10",
-    selectedWarrantyTerms: [{ title: "Standard", content: "3-year parts coverage." }],
+    selectedWarrantyTerms: ["Standard: 3-year coverage."],
+    notes: "Initial notes",
+    status: "ACTIVE",
     entitlementType: "FREE_MONTHLY",
     entitlementPeriodId: "2026-12",
-    createdAt: created,
-    updatedAt: created,
+    createdAt: withinSevenDays,
+    updatedAt: withinSevenDays,
   };
   await assertFails(warrantyRef.set(sampleWarranty));
 
-  // Seed server-written warranty + usage docs via Admin SDK
+  // Seed server-written warranties (one within 7 days, one > 7 days old) + usage docs via Admin SDK
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const adminDb = ctx.firestore();
     const userDoc = adminDb.collection("users").doc(ALICE_UID);
     await userDoc.collection("warranties").doc("wc_1").set(sampleWarranty);
+    await userDoc.collection("warranties").doc("wc_expired_7d").set({
+      ...sampleWarranty,
+      certificateNumber: "WC-2026-OLD",
+      createdAt: pastSevenDays,
+      updatedAt: pastSevenDays,
+    });
     await userDoc.collection("warranty_monthly_usage").doc("2026-12").set({
       userId: ALICE_UID,
       periodId: "2026-12",
@@ -633,10 +645,9 @@ test("Warranty rules: warranty_terms owner CRUD allowed; warranties & warranty u
     });
   });
 
-  // Owner can read/list own warranties and usage; cannot mutate issued warranty snapshot or reset usage
+  // Owner can read/list own warranties and usage
   await assertSucceeds(warrantyRef.get());
   await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("warranties").get());
-  await assertFails(warrantyRef.update({ durationYears: 10, updatedAt: updated }));
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("warranty_monthly_usage").doc("2026-12").get()
   );
@@ -644,14 +655,95 @@ test("Warranty rules: warranty_terms owner CRUD allowed; warranties & warranty u
     aliceDb.collection("users").doc(ALICE_UID).collection("warranty_usage_history").get()
   );
 
-  // Cross-user access denied across all warranty collections
+  // 3. Within 7 days: owner CAN edit ALL user-editable fields including quantity, rate, invoice amount, customer, product, dates, duration, terms, and notes
+  await assertSucceeds(
+    warrantyRef.update({
+      certificateNumber: "WC-2026-001-REV",
+      customerName: "Rahul Sharma Updated",
+      customerCompanyName: "Horizon Estates",
+      customerPhone: "+919876543210",
+      customerEmail: "rahul@horizon.in",
+      customerAddress: "Indiranagar, Bengaluru",
+      productName: "Italian Marble Premium",
+      productSku: "MAR-99",
+      productUnit: "Sq. M.",
+      issueDate: "2026-12-11",
+      startDate: "2026-12-12",
+      durationYears: 5,
+      expiryDate: "2031-12-12",
+      selectedWarrantyTerms: ["Updated Coverage: Covers structural finish defects for 5 years."],
+      notes: "Batch #42",
+      status: "ACTIVE",
+      sourceQuotationId: "inv_001",
+      sourceInvoiceNumber: "INV-2026-001",
+      sourceInvoiceLineIndex: 0,
+      coveredQuantity: 500,
+      originalUnitRate: 6,
+      originalInvoiceAmount: 3000,
+      invoiceTaxPercent: 18,
+      updatedAt: updated,
+    })
+  );
+
+  // 4. Within 7 days: editing quantity, rate, and originalInvoiceAmount again SUCCEEDS
+  await assertSucceeds(
+    warrantyRef.update({
+      coveredQuantity: 750,
+      originalUnitRate: 8.5,
+      originalInvoiceAmount: 6375,
+      updatedAt: updated,
+    })
+  );
+
+  // 5. After 7 days: ANY update to an expired warranty MUST FAIL (server-enforced 7-day lock)
+  await assertFails(
+    expiredWarrantyRef.update({
+      notes: "Attempted edit after 7 days",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    expiredWarrantyRef.update({
+      coveredQuantity: 250,
+      originalUnitRate: 10,
+      originalInvoiceAmount: 2500,
+      updatedAt: updated,
+    })
+  );
+
+  // 6. Mutating immutable system / audit / ownership fields MUST STILL FAIL even within 7 days
+  await assertFails(warrantyRef.update({ userId: BOB_UID, updatedAt: updated }));
+  await assertFails(warrantyRef.update({ createdAt: updated, updatedAt: updated }));
+  await assertFails(warrantyRef.update({ entitlementType: "PREMIUM_MEMBERSHIP", updatedAt: updated }));
+  await assertFails(warrantyRef.update({ entitlementPeriodId: "2027-01", updatedAt: updated }));
+  await assertFails(warrantyRef.update({ idempotencyKey: "tampered_key", updatedAt: updated }));
+
+  // 7. Invalid values (durationYears 0/100, non-positive quantity, negative rate/amount, invalid expiryDate) MUST FAIL
+  await assertFails(warrantyRef.update({ durationYears: 0, expiryDate: "2026-12-10", updatedAt: updated }));
+  await assertFails(warrantyRef.update({ durationYears: 100, expiryDate: "2126-12-10", updatedAt: updated }));
+  await assertFails(warrantyRef.update({ durationYears: 2, expiryDate: "invalid-date", updatedAt: updated }));
+  await assertFails(warrantyRef.update({ coveredQuantity: 0, updatedAt: updated }));
+  await assertFails(warrantyRef.update({ originalUnitRate: -1, updatedAt: updated }));
+  await assertFails(warrantyRef.update({ originalInvoiceAmount: -50, updatedAt: updated }));
+
+  // 8. Cross-user access & updates denied across all warranty collections
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("warranties").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("warranties").doc("wc_1").update({
+      durationYears: 2,
+      expiryDate: "2028-12-10",
+      selectedWarrantyTerms: ["Hacked"],
+      notes: "",
+      status: "ACTIVE",
+      updatedAt: updated,
+    })
+  );
   await assertFails(
     bobDb.collection("users").doc(ALICE_UID).collection("warranty_monthly_usage").doc("2026-12").get()
   );
   await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("warranty_usage_history").get());
 
-  // Client cannot reset/delete warranty usage or audit history
+  // 9. Client cannot reset/delete warranty usage or audit history
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).collection("warranty_monthly_usage").doc("2026-12").update({
       freeUsed: 0,
@@ -668,6 +760,8 @@ test("Warranty rules: warranty_terms owner CRUD allowed; warranties & warranty u
   // Owner can delete issued certificate document (usage counter remains immutable)
   await assertSucceeds(warrantyRef.delete());
 });
+
+
 
 
 

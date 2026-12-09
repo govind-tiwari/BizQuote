@@ -111,6 +111,49 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    // 4c. WarrantyCertificate Editable Fields Validation Blueprint
+    // Strictly validates all editable warranty certificate fields while protecting system/audit fields.
+    function isValidWarrantyEdit(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.certificateNumber is string && data.certificateNumber.size() >= 1 && data.certificateNumber.size() <= 50 &&
+             (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             (!('customerCompanyName' in data) || (data.customerCompanyName is string && data.customerCompanyName.size() <= 120)) &&
+             (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 40)) &&
+             (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120)) &&
+             data.customerAddress is string && data.customerAddress.size() >= 1 && data.customerAddress.size() <= 300 &&
+             (!('productId' in data) || (data.productId is string && data.productId.size() <= 128)) &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120 &&
+             (!('productDescription' in data) || (data.productDescription is string && data.productDescription.size() <= 400)) &&
+             (!('productSku' in data) || (data.productSku is string && data.productSku.size() <= 60)) &&
+             data.productUnit is string && data.productUnit.size() >= 1 && data.productUnit.size() <= 30 &&
+             data.durationYears is int && data.durationYears >= 1 && data.durationYears <= 99 &&
+             data.issueDate is string && data.issueDate.size() == 10 &&
+             data.issueDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.startDate is string && data.startDate.size() == 10 &&
+             data.startDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.expiryDate is string && data.expiryDate.size() == 10 &&
+             data.expiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             data.selectedWarrantyTerms is list && data.selectedWarrantyTerms.size() <= 30 &&
+             (data.selectedWarrantyTerms.size() == 0 || data.selectedWarrantyTerms[0] is string) &&
+             (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             data.status is string && data.status in ['ACTIVE', 'EXPIRED'] &&
+             (!('sourceQuotationId' in data) || (data.sourceQuotationId is string && data.sourceQuotationId.size() <= 128)) &&
+             (!('sourceInvoiceNumber' in data) || (data.sourceInvoiceNumber is string && data.sourceInvoiceNumber.size() <= 50)) &&
+             (!('sourceInvoiceLineIndex' in data) || (data.sourceInvoiceLineIndex is int && data.sourceInvoiceLineIndex >= 0 && data.sourceInvoiceLineIndex <= 500)) &&
+             (!('coveredQuantity' in data) || (data.coveredQuantity is number && data.coveredQuantity > 0)) &&
+             (!('originalUnitRate' in data) || (data.originalUnitRate is number && data.originalUnitRate >= 0)) &&
+             (!('originalInvoiceAmount' in data) || (data.originalInvoiceAmount is number && data.originalInvoiceAmount >= 0)) &&
+             (!('invoiceTaxPercent' in data) || (data.invoiceTaxPercent is number && data.invoiceTaxPercent >= 0 && data.invoiceTaxPercent <= 100)) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 4d. Server-authoritative 7-day editing window (7th day inclusive) anchored on createdAt
+    function isWithinWarrantyEditWindow() {
+      return existing().createdAt is timestamp &&
+             request.time <= existing().createdAt + duration.value(7, 'd');
+    }
+
     // 5. Quotation Validation Blueprint
     function isValidQuotation(data) {
       return data.userId is string && data.userId == request.auth.uid &&
@@ -352,13 +395,29 @@ service cloud.firestore {
 
       // Warranty Certificates Subcollection
       // Creation is strictly backend-only (POST /api/warranties) to enforce monthly warranty entitlements atomically.
-      // Updates are disallowed so issued warranty certificates preserve immutable historical snapshots.
+      // Owners may update editable warranty fields ONLY within 7 days of creation (inclusive),
+      // while system identity & quota audit fields (userId, createdAt, entitlementType, entitlementPeriodId, idempotencyKey) remain immutable.
       // Deleting a warranty certificate never restores consumed warranty usage.
       match /warranties/{warrantyId} {
         allow get: if isOwner(userId) && isValidId(warrantyId);
         allow list: if isOwner(userId);
         allow create: if false;
-        allow update: if false;
+        allow update: if isOwner(userId) &&
+                         isValidId(warrantyId) &&
+                         isWithinWarrantyEditWindow() &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'certificateNumber', 'customerId', 'customerName', 'customerCompanyName',
+                           'customerPhone', 'customerEmail', 'customerAddress',
+                           'productId', 'productName', 'productDescription', 'productSku', 'productUnit',
+                           'durationYears', 'issueDate', 'startDate', 'expiryDate',
+                           'selectedWarrantyTerms', 'notes', 'status',
+                           'sourceQuotationId', 'sourceInvoiceNumber', 'sourceInvoiceLineIndex',
+                           'coveredQuantity', 'originalUnitRate', 'originalInvoiceAmount',
+                           'invoiceTaxPercent', 'updatedAt'
+                         ]) &&
+                         isValidWarrantyEdit(incoming());
         allow delete: if isOwner(userId) && isValidId(warrantyId);
       }
 

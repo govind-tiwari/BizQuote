@@ -304,6 +304,13 @@
         "entitlementType": { "type": "string", "enum": ["FREE_MONTHLY", "PREMIUM_MEMBERSHIP"], "description": "Server-stamped warranty entitlement bucket used" },
         "entitlementPeriodId": { "type": "string", "description": "IST calendar month period ID (YYYY-MM)" },
         "idempotencyKey": { "type": "string", "description": "Optional client idempotency key preventing duplicate issuance" },
+        "sourceQuotationId": { "type": "string", "description": "Optional linked original invoice/quotation document ID" },
+        "sourceInvoiceNumber": { "type": "string", "description": "Optional original invoice number snapshot" },
+        "sourceInvoiceLineIndex": { "type": "number", "description": "Optional 0-based line item index in the original invoice" },
+        "coveredQuantity": { "type": "number", "description": "Optional actual quantity covered by the warranty certificate" },
+        "originalUnitRate": { "type": "number", "description": "Optional historical rate per unit charged in the original invoice" },
+        "originalInvoiceAmount": { "type": "number", "description": "Optional actual original invoice amount for the covered quantity" },
+        "invoiceTaxPercent": { "type": "number", "description": "Optional historical GST/tax percent on the original invoice line" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update" }
       },
@@ -393,7 +400,7 @@
     },
     "/users/{userId}/warranties/{warrantyId}": {
       "schema": { "$ref": "#/entities/WarrantyCertificate" },
-      "description": "Immutable warranty certificates created via backend entitlement API; owner can read and delete"
+      "description": "Warranty certificates created via backend entitlement API; owner can read, edit all warranty fields in place within 7 days of creation (inclusive), and delete"
     },
     "/users/{userId}/warranty_monthly_usage/{periodId}": {
       "schema": { "$ref": "#/entities/WarrantyMonthlyUsage" },

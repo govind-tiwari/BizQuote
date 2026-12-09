@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -18,9 +19,11 @@ import androidx.core.content.FileProvider
 import com.example.data.BusinessProfile
 import com.example.data.CurrencyConfig
 import com.example.data.Quotation
+import com.example.data.ResolvedWarrantyInvoiceDetails
 import com.example.data.TermStyleHelper
 import com.example.data.WarrantyCertificate
 import com.example.data.WarrantyDateHelper
+import com.example.data.WarrantyInvoiceResolver
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -31,11 +34,47 @@ import kotlinx.coroutines.withContext
 
 object PdfAndWhatsAppHelper {
 
+    internal const val PDF_PAGE_WIDTH = 595
+    internal const val PDF_PAGE_HEIGHT = 842
+    internal const val PDF_CONTENT_MARGIN = 32f
+    internal const val PDF_HEADER_MAX_HEIGHT = 200f
+    internal const val PDF_HEADER_BOTTOM_SPACING = 14f
+    internal const val PDF_FALLBACK_BAR_HEIGHT = 8f
+    internal const val PDF_FOOTER_MAX_HEIGHT = 150f
+    internal const val PDF_FOOTER_TOP_SPACING = 12f
+
     data class PdfExportResult(
         val file: File,
         val contentUri: Uri,
         val savedToDownloadsPath: String
     )
+
+    data class FullWidthHeaderLayout(
+        val srcRect: Rect,
+        val destRect: RectF
+    )
+
+    internal interface PdfPageSink {
+        fun startPage(pageNumber: Int, width: Int, height: Int): Canvas
+        fun finishPage()
+    }
+
+    private class PdfDocumentPageSink(private val pdfDoc: PdfDocument) : PdfPageSink {
+        private var currentPage: PdfDocument.Page? = null
+
+        override fun startPage(pageNumber: Int, width: Int, height: Int): Canvas {
+            val page = pdfDoc.startPage(
+                PdfDocument.PageInfo.Builder(width, height, pageNumber).create()
+            )
+            currentPage = page
+            return page.canvas
+        }
+
+        override fun finishPage() {
+            currentPage?.let { pdfDoc.finishPage(it) }
+            currentPage = null
+        }
+    }
 
     /**
      * Wraps arbitrary multi-line or long text into lines that fit within [maxWidth] pixels
@@ -133,6 +172,152 @@ object PdfAndWhatsAppHelper {
     }
 
     /**
+     * Computes a full-bleed top-of-page header layout that ALWAYS spans the entire PDF page width
+     * (x = 0f .. pageWidth, y = 0f .. height) with zero horizontal margins or centered side gaps.
+     *
+     * - For all standard letterhead/banner ratios (>= ~3:1, including the built-in 600x110 header
+     *   and 4:1 / 3:1 custom uploads), the full source bitmap is rendered proportionally from left
+     *   edge to right edge with zero clipping and zero distortion.
+     * - Only if an uploaded image is taller than [maxHeaderHeight] at full width does it vertically
+     *   center-crop to [maxHeaderHeight] so the header stays full-width and distortion-free without
+     *   crowding out the A4 document body.
+     */
+    fun computeFullWidthHeaderLayout(
+        srcWidth: Int,
+        srcHeight: Int,
+        pageWidth: Float = PDF_PAGE_WIDTH.toFloat(),
+        maxHeaderHeight: Float = PDF_HEADER_MAX_HEIGHT
+    ): FullWidthHeaderLayout {
+        if (srcWidth <= 0 || srcHeight <= 0 || pageWidth <= 0f) {
+            val fallbackHeight = 64f
+            return FullWidthHeaderLayout(
+                srcRect = Rect(0, 0, srcWidth.coerceAtLeast(1), srcHeight.coerceAtLeast(1)),
+                destRect = RectF(0f, 0f, pageWidth.coerceAtLeast(1f), fallbackHeight)
+            )
+        }
+        val naturalHeight = pageWidth * (srcHeight.toFloat() / srcWidth.toFloat())
+        return if (naturalHeight <= maxHeaderHeight) {
+            FullWidthHeaderLayout(
+                srcRect = Rect(0, 0, srcWidth, srcHeight),
+                destRect = RectF(0f, 0f, pageWidth, naturalHeight)
+            )
+        } else {
+            val visibleSrcHeight = ((maxHeaderHeight / pageWidth) * srcWidth)
+                .toInt()
+                .coerceIn(1, srcHeight)
+            val cropTop = ((srcHeight - visibleSrcHeight) / 2).coerceAtLeast(0)
+            FullWidthHeaderLayout(
+                srcRect = Rect(0, cropTop, srcWidth, (cropTop + visibleSrcHeight).coerceAtMost(srcHeight)),
+                destRect = RectF(0f, 0f, pageWidth, maxHeaderHeight)
+            )
+        }
+    }
+
+    /**
+     * Shared top-of-page header renderer for BOTH Quotation/Tax Invoice PDFs and Warranty
+     * Certificate PDFs. Draws the header banner (or fallback top accent strip when no banner image
+     * is set) edge-to-edge across the entire page width starting at y = 0f, and returns the Y
+     * coordinate where the document body section should begin.
+     */
+    internal fun drawFullWidthPageHeader(
+        canvas: Canvas,
+        headerBmp: Bitmap?,
+        pageWidth: Int,
+        accentColor: Int,
+        fillPaint: Paint
+    ): Float {
+        val fullWidth = pageWidth.toFloat()
+        return if (headerBmp != null) {
+            val layout = computeFullWidthHeaderLayout(
+                srcWidth = headerBmp.width,
+                srcHeight = headerBmp.height,
+                pageWidth = fullWidth
+            )
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(headerBmp, layout.srcRect, layout.destRect, bmpPaint)
+            layout.destRect.bottom + PDF_HEADER_BOTTOM_SPACING
+        } else {
+            fillPaint.color = accentColor
+            canvas.drawRect(0f, 0f, fullWidth, PDF_FALLBACK_BAR_HEIGHT, fillPaint)
+            PDF_FALLBACK_BAR_HEIGHT + 16f
+        }
+    }
+
+    /**
+     * Computes a full-bleed bottom-of-page footer layout that ALWAYS spans the entire PDF page
+     * width (x = 0f .. pageWidth, y = (pageHeight - height) .. pageHeight) flush with the bottom
+     * and both left/right edges, with zero horizontal margins or centered side gaps.
+     *
+     * - For all standard footer/banner ratios (>= ~4:1, including the built-in 600x74 footer and
+     *   custom 4:1 / 6:1 / 8:1 uploads), the full source bitmap renders proportionally edge-to-edge
+     *   with zero clipping and zero distortion.
+     * - Only if an uploaded image is taller than [maxFooterHeight] at full width does it vertically
+     *   center-crop to [maxFooterHeight] so the footer stays full-width without crowding the body.
+     */
+    fun computeFullWidthFooterLayout(
+        srcWidth: Int,
+        srcHeight: Int,
+        pageWidth: Float = PDF_PAGE_WIDTH.toFloat(),
+        pageHeight: Float = PDF_PAGE_HEIGHT.toFloat(),
+        maxFooterHeight: Float = PDF_FOOTER_MAX_HEIGHT
+    ): FullWidthHeaderLayout {
+        val topAligned = computeFullWidthHeaderLayout(
+            srcWidth = srcWidth,
+            srcHeight = srcHeight,
+            pageWidth = pageWidth,
+            maxHeaderHeight = maxFooterHeight
+        )
+        val footerHeight = topAligned.destRect.height()
+        val footerTop = (pageHeight - footerHeight).coerceAtLeast(0f)
+        return FullWidthHeaderLayout(
+            srcRect = topAligned.srcRect,
+            destRect = RectF(0f, footerTop, pageWidth.coerceAtLeast(1f), pageHeight)
+        )
+    }
+
+    /**
+     * Shared bottom-of-page footer renderer for BOTH Quotation/Tax Invoice PDFs and Warranty
+     * Certificate PDFs. Draws the custom footer banner edge-to-edge flush with the bottom of the
+     * last page (or fallback text footer when no banner image is set).
+     */
+    internal fun drawFullWidthPageFooter(
+        canvas: Canvas,
+        footerBmp: Bitmap?,
+        footerLayout: FullWidthHeaderLayout?,
+        pageHeight: Int,
+        margin: Float,
+        rightEdge: Float,
+        totalPages: Int,
+        fallbackText: String,
+        regularPaint: Paint,
+        slateColor: Int
+    ) {
+        val footerPaint = Paint(regularPaint).apply {
+            textSize = 8f
+            color = slateColor
+        }
+        if (footerBmp != null && footerLayout != null) {
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(footerBmp, footerLayout.srcRect, footerLayout.destRect, bmpPaint)
+            if (totalPages > 1) {
+                val pageNumPaint = Paint(footerPaint).apply {
+                    textAlign = Paint.Align.RIGHT
+                }
+                val labelY = (footerLayout.destRect.top - 6f).coerceAtLeast(12f)
+                canvas.drawText("Page $totalPages of $totalPages", rightEdge, labelY, pageNumPaint)
+            }
+        } else {
+            canvas.drawText(fallbackText, margin, pageHeight - 22f, footerPaint)
+            if (totalPages > 1) {
+                val pageNumPaint = Paint(footerPaint).apply {
+                    textAlign = Paint.Align.RIGHT
+                }
+                canvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 22f, pageNumPaint)
+            }
+        }
+    }
+
+    /**
      * Draws single-line text while smoothly reducing font size down to [minTextSize] if needed
      * so large INR totals or long units never overlap adjacent table columns.
      */
@@ -195,128 +380,178 @@ object PdfAndWhatsAppHelper {
     ): Result<PdfExportResult> {
         val pdfDoc = PdfDocument()
         return try {
-            val pageWidth = 595
-            val pageHeight = 842
-            val margin = 32f
-            val rightEdge = pageWidth - margin
-
-            val navyColor = Color.parseColor("#09090B")
-            val slateColor = Color.parseColor("#52525B")
-            val lightSlateBg = Color.parseColor("#F4F4F5")
-            val borderGray = Color.parseColor("#E4E4E7")
-
-            val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = navyColor
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = 14f
-            }
-            val regularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = slateColor
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-                textSize = 10f
-            }
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-            }
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1f
-                color = borderGray
-            }
-
-            val headerBmp = businessProfile?.headerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
-            val footerBmp = businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
-            val hasHeaderOrFooter = headerBmp != null || footerBmp != null
-            val onlyShowHeaderFooter = onlyShowHeaderFooterOverride ?: (businessProfile?.onlyShowHeaderFooter ?: true)
-            val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
-
-            val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
-            val docHeading = if (isInvoice) "TAX INVOICE" else "QUOTATION"
-            val dateFormatted = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(
-                quotation.createdAt?.toDate() ?: Date()
+            renderQuotationDocument(
+                pageSink = PdfDocumentPageSink(pdfDoc),
+                quotation = quotation,
+                businessProfile = businessProfile,
+                isInvoice = isInvoice,
+                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride
             )
 
-            // Reserve space at the bottom so content never collides with the bottom margin or last-page footer
-            val lastPageFooterReservedHeight = if (footerBmp != null) 78f else 40f
-            val regularPageBottomLimit = pageHeight - 40f
-
-            var currentPageNumber = 1
-            var currentPage = pdfDoc.startPage(
-                PdfDocument.PageInfo.Builder(pageWidth, pageHeight, currentPageNumber).create()
-            )
-            var canvas: Canvas = currentPage.canvas
-            var currentY = 24f
-
-            fun drawIntermediatePageNumber(targetCanvas: Canvas, pageNum: Int) {
-                val pageNumPaint = Paint(regularPaint).apply {
-                    textSize = 8f
-                    color = slateColor
-                    textAlign = Paint.Align.RIGHT
-                }
-                targetCanvas.drawText("Page $pageNum", rightEdge, pageHeight - 18f, pageNumPaint)
-            }
-
-            /**
-             * Draws the Footer ONLY on the last page of the document.
-             */
-            fun drawLastPageFooter(targetCanvas: Canvas, totalPages: Int) {
-                val footerPaint = Paint(regularPaint).apply {
-                    textSize = 8f
-                    color = slateColor
-                }
-                if (footerBmp != null) {
-                    val footerRect = RectF(margin, pageHeight - 66f, rightEdge, pageHeight - 20f)
-                    drawBitmapAspectFit(targetCanvas, footerBmp, footerRect)
-                    if (totalPages > 1) {
-                        val pageNumPaint = Paint(footerPaint).apply {
-                            textAlign = Paint.Align.RIGHT
-                        }
-                        targetCanvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 8f, pageNumPaint)
-                    }
-                } else {
-                    val genText = if (hideCompanyIdentity) {
-                        "Generated via BizQuote"
-                    } else {
-                        "Generated via BizQuote  •  $bizName"
-                    }
-                    targetCanvas.drawText(genText, margin, pageHeight - 22f, footerPaint)
-                    if (totalPages > 1) {
-                        val pageNumPaint = Paint(footerPaint).apply {
-                            textAlign = Paint.Align.RIGHT
-                        }
-                        targetCanvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 22f, pageNumPaint)
-                    }
-                }
-            }
-
-            /**
-             * Starts a continuation page when content exceeds [bottomLimit].
-             * NOTE: Does NOT draw the Footer on the old page (Footer is strictly for the LAST page),
-             * and does NOT draw the Header Banner on the new page (Header is strictly for the 1ST page).
-             */
-            fun startNewPageIfNeeded(requiredHeight: Float, bottomLimit: Float = regularPageBottomLimit) {
-                if (currentY + requiredHeight > bottomLimit) {
-                    drawIntermediatePageNumber(canvas, currentPageNumber)
-                    pdfDoc.finishPage(currentPage)
-                    currentPageNumber++
-                    currentPage = pdfDoc.startPage(
-                        PdfDocument.PageInfo.Builder(pageWidth, pageHeight, currentPageNumber).create()
-                    )
-                    canvas = currentPage.canvas
-                    currentY = 28f
-                }
-            }
-
-            // 1. Header Image Banner — Drawn ONLY on the 1st Page of the Document (aspect-ratio preserved)
-            if (headerBmp != null) {
-                val destRect = RectF(margin, currentY, rightEdge, currentY + 66f)
-                drawBitmapAspectFit(canvas, headerBmp, destRect)
-                currentY += 76f
+            // Save to cacheDir/quotations/ for FileProvider sharing
+            val rawBaseName = if (isInvoice) {
+                quotation.invoiceNumber.ifBlank { "INV_${quotation.quoteNumber}" }
             } else {
-                fillPaint.color = navyColor
-                canvas.drawRect(margin, currentY, rightEdge, currentY + 5f, fillPaint)
-                currentY += 16f
+                quotation.quoteNumber
             }
+            val safeFileName = rawBaseName.replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
+                .ifBlank { if (isInvoice) "Invoice" else "Quotation" } + ".pdf"
+            val quotesDir = File(context.cacheDir, "quotations").apply { mkdirs() }
+            val pdfFile = File(quotesDir, safeFileName)
+            FileOutputStream(pdfFile).use { out ->
+                pdfDoc.writeTo(out)
+                out.flush()
+            }
+            check(pdfFile.exists() && pdfFile.length() > 0L) {
+                "Generated PDF file is empty."
+            }
+
+            // Also save a copy to public Downloads on Android 10+ via MediaStore (zero permission!)
+            val savedPath = savePdfToPublicDownloads(context, pdfFile, safeFileName)
+
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+
+            Result.success(
+                PdfExportResult(
+                    file = pdfFile,
+                    contentUri = contentUri,
+                    savedToDownloadsPath = savedPath
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { pdfDoc.close() }
+        }
+    }
+
+    internal fun renderQuotationDocument(
+        pageSink: PdfPageSink,
+        quotation: Quotation,
+        businessProfile: BusinessProfile?,
+        isInvoice: Boolean = false,
+        onlyShowHeaderFooterOverride: Boolean? = null
+    ): Int {
+        val pageWidth = PDF_PAGE_WIDTH
+        val pageHeight = PDF_PAGE_HEIGHT
+        val margin = PDF_CONTENT_MARGIN
+        val rightEdge = pageWidth - margin
+
+        val navyColor = Color.parseColor("#09090B")
+        val slateColor = Color.parseColor("#52525B")
+        val lightSlateBg = Color.parseColor("#F4F4F5")
+        val borderGray = Color.parseColor("#E4E4E7")
+
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 14f
+        }
+        val regularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            textSize = 10f
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+            color = borderGray
+        }
+
+        val headerBmp = businessProfile?.headerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+        val footerBmp = businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+        val hasHeaderOrFooter = headerBmp != null || footerBmp != null
+        val onlyShowHeaderFooter = onlyShowHeaderFooterOverride ?: (businessProfile?.onlyShowHeaderFooter ?: true)
+        val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
+
+        val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
+        val docHeading = if (isInvoice) "TAX INVOICE" else "QUOTATION"
+        val dateFormatted = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(
+            quotation.createdAt?.toDate() ?: Date()
+        )
+
+        // Reserve space at the bottom so content never collides with the bottom margin or full-width last-page footer
+        val footerLayout = footerBmp?.let {
+            computeFullWidthFooterLayout(
+                srcWidth = it.width,
+                srcHeight = it.height,
+                pageWidth = pageWidth.toFloat(),
+                pageHeight = pageHeight.toFloat()
+            )
+        }
+        val lastPageFooterReservedHeight = if (footerLayout != null) {
+            footerLayout.destRect.height() + PDF_FOOTER_TOP_SPACING + 12f
+        } else {
+            40f
+        }
+        val regularPageBottomLimit = pageHeight - 40f
+
+        var currentPageNumber = 1
+        var canvas: Canvas = pageSink.startPage(currentPageNumber, pageWidth, pageHeight)
+        var currentY = 0f
+
+        fun drawIntermediatePageNumber(targetCanvas: Canvas, pageNum: Int) {
+            val pageNumPaint = Paint(regularPaint).apply {
+                textSize = 8f
+                color = slateColor
+                textAlign = Paint.Align.RIGHT
+            }
+            targetCanvas.drawText("Page $pageNum", rightEdge, pageHeight - 18f, pageNumPaint)
+        }
+
+        /**
+         * Draws the Full-Width Footer ONLY on the last page of the document.
+         */
+        fun drawLastPageFooter(targetCanvas: Canvas, totalPages: Int) {
+            val fallbackText = if (hideCompanyIdentity) {
+                "Generated via BizQuote"
+            } else {
+                "Generated via BizQuote  •  $bizName"
+            }
+            drawFullWidthPageFooter(
+                canvas = targetCanvas,
+                footerBmp = footerBmp,
+                footerLayout = footerLayout,
+                pageHeight = pageHeight,
+                margin = margin,
+                rightEdge = rightEdge,
+                totalPages = totalPages,
+                fallbackText = fallbackText,
+                regularPaint = regularPaint,
+                slateColor = slateColor
+            )
+        }
+
+        /**
+         * Starts a continuation page when content exceeds [bottomLimit].
+         * NOTE: Does NOT draw the Footer on the old page (Footer is strictly for the LAST page),
+         * and does NOT draw the Header Banner on the new page (Header is strictly for the 1ST page).
+         */
+        fun startNewPageIfNeeded(requiredHeight: Float, bottomLimit: Float = regularPageBottomLimit) {
+            if (currentY + requiredHeight > bottomLimit) {
+                drawIntermediatePageNumber(canvas, currentPageNumber)
+                pageSink.finishPage()
+                currentPageNumber++
+                canvas = pageSink.startPage(currentPageNumber, pageWidth, pageHeight)
+                currentY = 28f
+            }
+        }
+
+        // 1. Full-Width Top Header Banner — Drawn ONLY on Page 1, edge-to-edge (x = 0 .. pageWidth, y = 0)
+        currentY = drawFullWidthPageHeader(
+            canvas = canvas,
+            headerBmp = headerBmp,
+            pageWidth = pageWidth,
+            accentColor = navyColor,
+            fillPaint = fillPaint
+        )
 
             // 2. Company Details (only when NOT in Header/Footer-only mode) + QUOTATION / TAX INVOICE Metadata
             val topBlockY = currentY
@@ -879,48 +1114,9 @@ object PdfAndWhatsAppHelper {
 
             // 8. Footer Image Banner — Drawn ONLY on the LAST Page of the Document
             drawLastPageFooter(canvas, currentPageNumber)
-            pdfDoc.finishPage(currentPage)
-
-            // Save to cacheDir/quotations/ for FileProvider sharing
-            val rawBaseName = if (isInvoice) {
-                quotation.invoiceNumber.ifBlank { "INV_${quotation.quoteNumber}" }
-            } else {
-                quotation.quoteNumber
-            }
-            val safeFileName = rawBaseName.replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
-                .ifBlank { if (isInvoice) "Invoice" else "Quotation" } + ".pdf"
-            val quotesDir = File(context.cacheDir, "quotations").apply { mkdirs() }
-            val pdfFile = File(quotesDir, safeFileName)
-            FileOutputStream(pdfFile).use { out ->
-                pdfDoc.writeTo(out)
-                out.flush()
-            }
-            check(pdfFile.exists() && pdfFile.length() > 0L) {
-                "Generated PDF file is empty."
-            }
-
-            // Also save a copy to public Downloads on Android 10+ via MediaStore (zero permission!)
-            val savedPath = savePdfToPublicDownloads(context, pdfFile, safeFileName)
-
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                pdfFile
-            )
-
-            Result.success(
-                PdfExportResult(
-                    file = pdfFile,
-                    contentUri = contentUri,
-                    savedToDownloadsPath = savedPath
-                )
-            )
-        } catch (e: Exception) {
-            Result.failure(e)
-        } finally {
-            runCatching { pdfDoc.close() }
+            pageSink.finishPage()
+            return currentPageNumber
         }
-    }
 
     private fun savePdfToPublicDownloads(context: Context, sourceFile: File, fileName: String): String {
         return try {
@@ -1057,13 +1253,15 @@ object PdfAndWhatsAppHelper {
         context: Context,
         warranty: WarrantyCertificate,
         businessProfile: BusinessProfile?,
-        onlyShowHeaderFooterOverride: Boolean? = null
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
     ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
         generateWarrantyCertificatePdf(
             context = context,
             warranty = warranty,
             businessProfile = businessProfile,
-            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+            resolvedInvoiceDetails = resolvedInvoiceDetails
         )
     }
 
@@ -1072,133 +1270,182 @@ object PdfAndWhatsAppHelper {
      * - Header Banner (page 1 only) & Company identity / logo.
      * - Formal WARRANTY CERTIFICATE heading, unique certificate number, issue date, status.
      * - Customer details + certificate-specific address snapshot.
-     * - Covered single product snapshot (name, SKU, unit, description).
+     * - Covered single product snapshot (name, SKU, unit, description) + Warranty Quantity,
+     *   Unit, Original Rate per Unit, and Original Invoice Amount.
      * - Warranty coverage summary strip (Duration in years, Start Date, Expiry Date).
-     * - Immutable Warranty Terms & Conditions snapshot with multi-line wrapping & page breaks.
+     * - Warranty Terms & Conditions snapshot with multi-line wrapping & page breaks.
      * - Authorized Signatory + Footer Banner (last page only).
      */
     fun generateWarrantyCertificatePdf(
         context: Context,
         warranty: WarrantyCertificate,
         businessProfile: BusinessProfile?,
-        onlyShowHeaderFooterOverride: Boolean? = null
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
     ): Result<PdfExportResult> {
         val pdfDoc = PdfDocument()
         return try {
-            val pageWidth = 595
-            val pageHeight = 842
-            val margin = 32f
-            val rightEdge = pageWidth - margin
+            renderWarrantyCertificateDocument(
+                pageSink = PdfDocumentPageSink(pdfDoc),
+                warranty = warranty,
+                businessProfile = businessProfile,
+                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+                resolvedInvoiceDetails = resolvedInvoiceDetails
+            )
 
-            val navyColor = Color.parseColor("#09090B")
-            val emeraldColor = Color.parseColor("#047857")
-            val slateColor = Color.parseColor("#52525B")
-            val lightSlateBg = Color.parseColor("#F4F4F5")
-            val borderGray = Color.parseColor("#E4E4E7")
-
-            val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = navyColor
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = 14f
+            val safeFileName = warranty.certificateNumber
+                .replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
+                .ifBlank { "Warranty_Certificate" } + ".pdf"
+            val warrantiesDir = File(context.cacheDir, "quotations").apply { mkdirs() }
+            val pdfFile = File(warrantiesDir, safeFileName)
+            FileOutputStream(pdfFile).use { out ->
+                pdfDoc.writeTo(out)
+                out.flush()
             }
-            val regularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            check(pdfFile.exists() && pdfFile.length() > 0L) {
+                "Generated Warranty Certificate PDF file is empty."
+            }
+
+            val savedPath = savePdfToPublicDownloads(context, pdfFile, safeFileName)
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                pdfFile
+            )
+
+            Result.success(
+                PdfExportResult(
+                    file = pdfFile,
+                    contentUri = contentUri,
+                    savedToDownloadsPath = savedPath
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            runCatching { pdfDoc.close() }
+        }
+    }
+
+    internal fun renderWarrantyCertificateDocument(
+        pageSink: PdfPageSink,
+        warranty: WarrantyCertificate,
+        businessProfile: BusinessProfile?,
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
+    ): Int {
+        val pageWidth = PDF_PAGE_WIDTH
+        val pageHeight = PDF_PAGE_HEIGHT
+        val margin = PDF_CONTENT_MARGIN
+        val rightEdge = pageWidth - margin
+
+        val navyColor = Color.parseColor("#09090B")
+        val emeraldColor = Color.parseColor("#047857")
+        val slateColor = Color.parseColor("#52525B")
+        val lightSlateBg = Color.parseColor("#F4F4F5")
+        val borderGray = Color.parseColor("#E4E4E7")
+
+        val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = navyColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 14f
+        }
+        val regularPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = slateColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+            textSize = 10f
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f
+            color = borderGray
+        }
+
+        val headerBmp = businessProfile?.headerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+        val footerBmp = businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
+        val hasHeaderOrFooter = headerBmp != null || footerBmp != null
+        val onlyShowHeaderFooter = onlyShowHeaderFooterOverride ?: (businessProfile?.onlyShowHeaderFooter ?: true)
+        val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
+
+        val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
+        val issueDisplay = WarrantyDateHelper.formatDisplayDate(
+            warranty.issueDate.ifBlank { WarrantyDateHelper.todayIsoIst() }
+        )
+        val startDisplay = WarrantyDateHelper.formatDisplayDate(
+            warranty.startDate.ifBlank { warranty.issueDate }
+        )
+        val expiryDisplay = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)
+        val statusLabel = warranty.effectiveStatus()
+
+        val footerLayout = footerBmp?.let {
+            computeFullWidthFooterLayout(
+                srcWidth = it.width,
+                srcHeight = it.height,
+                pageWidth = pageWidth.toFloat(),
+                pageHeight = pageHeight.toFloat()
+            )
+        }
+        val lastPageFooterReservedHeight = if (footerLayout != null) {
+            footerLayout.destRect.height() + PDF_FOOTER_TOP_SPACING + 12f
+        } else {
+            40f
+        }
+        val regularPageBottomLimit = pageHeight - 40f
+
+        var currentPageNumber = 1
+        var canvas: Canvas = pageSink.startPage(currentPageNumber, pageWidth, pageHeight)
+        var currentY = 0f
+
+        fun drawIntermediatePageNumber(targetCanvas: Canvas, pageNum: Int) {
+            val pageNumPaint = Paint(regularPaint).apply {
+                textSize = 8f
                 color = slateColor
-                typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
-                textSize = 10f
+                textAlign = Paint.Align.RIGHT
             }
-            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.FILL
-            }
-            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = 1f
-                color = borderGray
-            }
+            targetCanvas.drawText("Page $pageNum", rightEdge, pageHeight - 18f, pageNumPaint)
+        }
 
-            val headerBmp = businessProfile?.headerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
-            val footerBmp = businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
-            val hasHeaderOrFooter = headerBmp != null || footerBmp != null
-            val onlyShowHeaderFooter = onlyShowHeaderFooterOverride ?: (businessProfile?.onlyShowHeaderFooter ?: true)
-            val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
-
-            val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
-            val issueDisplay = WarrantyDateHelper.formatDisplayDate(
-                warranty.issueDate.ifBlank { WarrantyDateHelper.todayIsoIst() }
-            )
-            val startDisplay = WarrantyDateHelper.formatDisplayDate(
-                warranty.startDate.ifBlank { warranty.issueDate }
-            )
-            val expiryDisplay = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)
-            val statusLabel = warranty.effectiveStatus()
-
-            val lastPageFooterReservedHeight = if (footerBmp != null) 78f else 40f
-            val regularPageBottomLimit = pageHeight - 40f
-
-            var currentPageNumber = 1
-            var currentPage = pdfDoc.startPage(
-                PdfDocument.PageInfo.Builder(pageWidth, pageHeight, currentPageNumber).create()
-            )
-            var canvas: Canvas = currentPage.canvas
-            var currentY = 24f
-
-            fun drawIntermediatePageNumber(targetCanvas: Canvas, pageNum: Int) {
-                val pageNumPaint = Paint(regularPaint).apply {
-                    textSize = 8f
-                    color = slateColor
-                    textAlign = Paint.Align.RIGHT
-                }
-                targetCanvas.drawText("Page $pageNum", rightEdge, pageHeight - 18f, pageNumPaint)
-            }
-
-            fun drawLastPageFooter(targetCanvas: Canvas, totalPages: Int) {
-                val footerPaint = Paint(regularPaint).apply {
-                    textSize = 8f
-                    color = slateColor
-                }
-                if (footerBmp != null) {
-                    val footerRect = RectF(margin, pageHeight - 66f, rightEdge, pageHeight - 20f)
-                    drawBitmapAspectFit(targetCanvas, footerBmp, footerRect)
-                    if (totalPages > 1) {
-                        val pageNumPaint = Paint(footerPaint).apply { textAlign = Paint.Align.RIGHT }
-                        targetCanvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 8f, pageNumPaint)
-                    }
-                } else {
-                    val genText = if (hideCompanyIdentity) {
-                        "Warranty Certificate • Generated via BizQuote"
-                    } else {
-                        "Warranty Certificate • $bizName"
-                    }
-                    targetCanvas.drawText(genText, margin, pageHeight - 22f, footerPaint)
-                    if (totalPages > 1) {
-                        val pageNumPaint = Paint(footerPaint).apply { textAlign = Paint.Align.RIGHT }
-                        targetCanvas.drawText("Page $totalPages of $totalPages", rightEdge, pageHeight - 22f, pageNumPaint)
-                    }
-                }
-            }
-
-            fun startNewPageIfNeeded(requiredHeight: Float, bottomLimit: Float = regularPageBottomLimit) {
-                if (currentY + requiredHeight > bottomLimit) {
-                    drawIntermediatePageNumber(canvas, currentPageNumber)
-                    pdfDoc.finishPage(currentPage)
-                    currentPageNumber++
-                    currentPage = pdfDoc.startPage(
-                        PdfDocument.PageInfo.Builder(pageWidth, pageHeight, currentPageNumber).create()
-                    )
-                    canvas = currentPage.canvas
-                    currentY = 28f
-                }
-            }
-
-            // 1. Header Banner or Accent Bar (aspect-ratio preserved)
-            if (headerBmp != null) {
-                val destRect = RectF(margin, currentY, rightEdge, currentY + 66f)
-                drawBitmapAspectFit(canvas, headerBmp, destRect)
-                currentY += 76f
+        fun drawLastPageFooter(targetCanvas: Canvas, totalPages: Int) {
+            val fallbackText = if (hideCompanyIdentity) {
+                "Warranty Certificate • Generated via BizQuote"
             } else {
-                fillPaint.color = navyColor
-                canvas.drawRect(margin, currentY, rightEdge, currentY + 5f, fillPaint)
-                currentY += 16f
+                "Warranty Certificate • $bizName"
             }
+            drawFullWidthPageFooter(
+                canvas = targetCanvas,
+                footerBmp = footerBmp,
+                footerLayout = footerLayout,
+                pageHeight = pageHeight,
+                margin = margin,
+                rightEdge = rightEdge,
+                totalPages = totalPages,
+                fallbackText = fallbackText,
+                regularPaint = regularPaint,
+                slateColor = slateColor
+            )
+        }
+
+        fun startNewPageIfNeeded(requiredHeight: Float, bottomLimit: Float = regularPageBottomLimit) {
+            if (currentY + requiredHeight > bottomLimit) {
+                drawIntermediatePageNumber(canvas, currentPageNumber)
+                pageSink.finishPage()
+                currentPageNumber++
+                canvas = pageSink.startPage(currentPageNumber, pageWidth, pageHeight)
+                currentY = 28f
+            }
+        }
+
+        // 1. Full-Width Top Header Banner — Drawn ONLY on Page 1, edge-to-edge (x = 0 .. pageWidth, y = 0)
+        currentY = drawFullWidthPageHeader(
+            canvas = canvas,
+            headerBmp = headerBmp,
+            pageWidth = pageWidth,
+            accentColor = navyColor,
+            fillPaint = fillPaint
+        )
 
             // 2. Company Details + WARRANTY CERTIFICATE Header
             val topBlockY = currentY
@@ -1382,7 +1629,38 @@ object PdfAndWhatsAppHelper {
             }
             currentY += customerBoxHeight + 12f
 
-            // 5. Covered Product Details Box (Immutable Snapshot)
+            // 5. Covered Product Details Box (Snapshot + Warranty Quantity, Unit, Original Rate & Invoice Amount)
+            val invoiceDetails = resolvedInvoiceDetails ?: WarrantyInvoiceResolver.resolve(warranty)
+            val displayUnit = invoiceDetails.unit.ifBlank { warranty.productUnit.ifBlank { "pcs" } }
+            val displayQuantity = if (invoiceDetails.hasQuantity) {
+                WarrantyInvoiceResolver.formatQuantity(invoiceDetails.coveredQuantity!!)
+            } else {
+                "Not available"
+            }
+            val displayRate = if (invoiceDetails.hasOriginalRate) {
+                formatCurrency(invoiceDetails.originalUnitRate!!, CurrencyConfig.SYMBOL_INR)
+            } else {
+                "Not available"
+            }
+            val displayInvoiceAmount = if (invoiceDetails.hasOriginalAmount) {
+                formatCurrency(invoiceDetails.originalInvoiceAmount!!, CurrencyConfig.SYMBOL_INR)
+            } else {
+                "Not available"
+            }
+            val invoiceCaptionText = when {
+                !invoiceDetails.hasAnyInvoiceFinancials ->
+                    "Original invoice details unavailable for this historical certificate."
+                invoiceDetails.isPartialCoverage &&
+                    invoiceDetails.coveredQuantity != null &&
+                    invoiceDetails.originalLineQuantity != null -> {
+                    val refPart = invoiceDetails.invoiceNumber.takeIf { it.isNotBlank() }?.let { "Original Invoice Ref: $it   •   " }.orEmpty()
+                    "${refPart}Partial coverage (${WarrantyInvoiceResolver.formatQuantity(invoiceDetails.coveredQuantity)} of ${WarrantyInvoiceResolver.formatQuantity(invoiceDetails.originalLineQuantity)} $displayUnit)"
+                }
+                invoiceDetails.invoiceNumber.isNotBlank() ->
+                    "Original Invoice Ref: ${invoiceDetails.invoiceNumber}"
+                else -> ""
+            }
+
             val prodNameLines = wrapTextToLines(
                 warranty.productName.ifBlank { "Covered Product" },
                 mainValuePaint,
@@ -1391,7 +1669,7 @@ object PdfAndWhatsAppHelper {
             val prodMetaRaw = buildString {
                 val metaParts = listOfNotNull(
                     warranty.productSku.takeIf { it.isNotBlank() }?.let { "SKU / Code: $it" },
-                    warranty.productUnit.takeIf { it.isNotBlank() }?.let { "Unit: $it" }
+                    displayUnit.takeIf { it.isNotBlank() }?.let { "Unit: $it" }
                 ).joinToString("   •   ")
                 if (metaParts.isNotBlank()) append(metaParts)
                 if (warranty.productDescription.isNotBlank()) {
@@ -1404,10 +1682,18 @@ object PdfAndWhatsAppHelper {
                 }
             }
             val prodMetaLines = wrapTextToLines(prodMetaRaw, detailPaint, boxInnerWidth)
+            val captionLines = if (invoiceCaptionText.isNotBlank()) {
+                wrapTextToLines(invoiceCaptionText, detailPaint, boxInnerWidth)
+            } else {
+                emptyList()
+            }
+            val metricsStripHeight = 42f
+            val metricsBlockHeight = 8f + metricsStripHeight + (if (captionLines.isNotEmpty()) 6f + (captionLines.size * 11.5f) else 0f)
             val productBoxHeight = 22f +
                 (prodNameLines.size * 14f) +
                 (if (prodMetaLines.isNotEmpty()) 4f + (prodMetaLines.size * 12.5f) else 0f) +
-                10f
+                metricsBlockHeight +
+                12f
 
             startNewPageIfNeeded(productBoxHeight + 14f)
             fillPaint.color = Color.WHITE
@@ -1426,6 +1712,60 @@ object PdfAndWhatsAppHelper {
                 prodMetaLines.forEach { line ->
                     canvas.drawText(line, margin + 12f, py, detailPaint)
                     py += 12.5f
+                }
+            }
+
+            // 4-Column Warranty Quantity, Unit, Original Rate & Original Invoice Amount Strip
+            py += 4f
+            val stripLeft = margin + 12f
+            val stripRight = rightEdge - 12f
+            val stripRect = RectF(stripLeft, py, stripRight, py + metricsStripHeight)
+            fillPaint.color = lightSlateBg
+            canvas.drawRoundRect(stripRect, 6f, 6f, fillPaint)
+            canvas.drawRoundRect(stripRect, 6f, 6f, strokePaint)
+
+            val metricColWidth = (stripRight - stripLeft) / 4f
+            val metricLabelPaint = Paint(boldPaint).apply {
+                textSize = 7.4f
+                color = slateColor
+            }
+            val metricValuePaint = Paint(boldPaint).apply {
+                textSize = 10.2f
+                color = navyColor
+            }
+            val metricUnavailablePaint = Paint(regularPaint).apply {
+                textSize = 9.2f
+                color = slateColor
+            }
+            val metricColumns = listOf(
+                Triple("WARRANTY QTY", displayQuantity, invoiceDetails.hasQuantity),
+                Triple("UNIT", displayUnit, true),
+                Triple("RATE / UNIT", displayRate, invoiceDetails.hasOriginalRate),
+                Triple("ORIGINAL INVOICE AMT", displayInvoiceAmount, invoiceDetails.hasOriginalAmount)
+            )
+            metricColumns.forEachIndexed { idx, (label, value, isAvailable) ->
+                val colX = stripLeft + 8f + (idx * metricColWidth)
+                if (idx > 0) {
+                    val divX = stripLeft + (idx * metricColWidth)
+                    canvas.drawLine(divX, py + 6f, divX, py + metricsStripHeight - 6f, strokePaint)
+                }
+                canvas.drawText(label, colX, py + 14f, metricLabelPaint)
+                val valPaint = if (isAvailable) metricValuePaint else metricUnavailablePaint
+                val maxCellTextWidth = (metricColWidth - 14f).coerceAtLeast(30f)
+                val clippedValue = if (valPaint.measureText(value) <= maxCellTextWidth) {
+                    value
+                } else {
+                    val count = valPaint.breakText(value, true, maxCellTextWidth - valPaint.measureText("…"), null)
+                    value.take(count.coerceAtLeast(1)) + "…"
+                }
+                canvas.drawText(clippedValue, colX, py + 31f, valPaint)
+            }
+            py += metricsStripHeight
+            if (captionLines.isNotEmpty()) {
+                py += 12f
+                captionLines.forEach { line ->
+                    canvas.drawText(line, margin + 12f, py, detailPaint)
+                    py += 11.5f
                 }
             }
             currentY += productBoxHeight + 16f
@@ -1514,41 +1854,9 @@ object PdfAndWhatsAppHelper {
 
             // 8. Footer Banner on last page only
             drawLastPageFooter(canvas, currentPageNumber)
-            pdfDoc.finishPage(currentPage)
-
-            val safeFileName = warranty.certificateNumber
-                .replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
-                .ifBlank { "Warranty_Certificate" } + ".pdf"
-            val warrantiesDir = File(context.cacheDir, "quotations").apply { mkdirs() }
-            val pdfFile = File(warrantiesDir, safeFileName)
-            FileOutputStream(pdfFile).use { out ->
-                pdfDoc.writeTo(out)
-                out.flush()
-            }
-            check(pdfFile.exists() && pdfFile.length() > 0L) {
-                "Generated Warranty Certificate PDF file is empty."
-            }
-
-            val savedPath = savePdfToPublicDownloads(context, pdfFile, safeFileName)
-            val contentUri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
-                pdfFile
-            )
-
-            Result.success(
-                PdfExportResult(
-                    file = pdfFile,
-                    contentUri = contentUri,
-                    savedToDownloadsPath = savedPath
-                )
-            )
-        } catch (e: Exception) {
-            Result.failure(e)
-        } finally {
-            runCatching { pdfDoc.close() }
+            pageSink.finishPage()
+            return currentPageNumber
         }
-    }
 
     /**
      * Shares a generated Warranty Certificate PDF and coverage summary directly to WhatsApp (or fallback chooser).

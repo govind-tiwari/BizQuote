@@ -685,6 +685,134 @@ function createFirestorePaymentStore(db) {
       });
     },
 
+    async getWarranty(uid, warrantyId) {
+      const snap = await db
+        .collection("users")
+        .doc(uid)
+        .collection("warranties")
+        .doc(warrantyId)
+        .get();
+      if (!snap.exists) return null;
+      const data = snap.data() || {};
+      const createdAtMillis =
+        data.createdAt && typeof data.createdAt.toMillis === "function"
+          ? data.createdAt.toMillis()
+          : Number(data.createdAtMillis || 0) || null;
+      const updatedAtMillis =
+        data.updatedAt && typeof data.updatedAt.toMillis === "function"
+          ? data.updatedAt.toMillis()
+          : Number(data.updatedAtMillis || 0) || null;
+      return {
+        ...data,
+        id: snap.id,
+        userId: data.userId || uid,
+        ...(createdAtMillis ? { createdAtMillis } : {}),
+        ...(updatedAtMillis ? { updatedAtMillis } : {}),
+      };
+    },
+
+    /**
+     * Updates an existing warranty certificate in place within 7 days of creation
+     * without creating a duplicate, consuming quota, clearing omitted fields, or
+     * modifying original invoice or payment documents.
+     */
+    async updateWarranty({
+      uid,
+      warrantyId,
+      updates,
+      calculateExpiryIso,
+      extractTimestampMillis,
+      todayIso,
+      nowMillis,
+      sevenDaysMs = 7 * 24 * 60 * 60 * 1000,
+    }) {
+      const warrantyRef = db
+        .collection("users")
+        .doc(uid)
+        .collection("warranties")
+        .doc(warrantyId);
+
+      const NULLABLE_OPTIONAL_FIELDS = new Set([
+        "sourceInvoiceLineIndex",
+        "coveredQuantity",
+        "originalUnitRate",
+        "originalInvoiceAmount",
+        "invoiceTaxPercent",
+      ]);
+
+      return db.runTransaction(async (tx) => {
+        const snap = await tx.get(warrantyRef);
+        if (!snap.exists) {
+          return { found: false };
+        }
+        const existing = snap.data() || {};
+        const createdAtMillis =
+          typeof extractTimestampMillis === "function"
+            ? extractTimestampMillis(
+                existing.createdAt !== undefined ? existing.createdAt : existing.createdAtMillis,
+                existing.issueDate
+              )
+            : null;
+        const editDeadlineMillis = createdAtMillis !== null ? createdAtMillis + sevenDaysMs : null;
+
+        // 7th day boundary is inclusive (`nowMillis <= createdAtMillis + 7 days`)
+        if (editDeadlineMillis !== null && nowMillis > editDeadlineMillis) {
+          return {
+            found: true,
+            expired: true,
+            createdAtMillis,
+            editDeadlineMillis,
+          };
+        }
+
+        const firestorePatch = {};
+        const merged = { ...existing };
+
+        for (const [key, val] of Object.entries(updates || {})) {
+          if (val === undefined) continue;
+          if (val === null && NULLABLE_OPTIONAL_FIELDS.has(key)) {
+            firestorePatch[key] = FieldValue.delete();
+            delete merged[key];
+          } else {
+            firestorePatch[key] = val;
+            merged[key] = val;
+          }
+        }
+
+        const effectiveStartDate = String(
+          merged.startDate || merged.issueDate || todayIso
+        ).trim();
+        const effectiveDurationYears = Math.max(
+          1,
+          Math.min(99, Math.floor(Number(merged.durationYears || existing.durationYears || 1)))
+        );
+        const expiryDate = calculateExpiryIso(effectiveStartDate, effectiveDurationYears);
+        const status = todayIso > expiryDate ? "EXPIRED" : "ACTIVE";
+
+        firestorePatch.durationYears = effectiveDurationYears;
+        firestorePatch.expiryDate = expiryDate;
+        firestorePatch.status = status;
+        firestorePatch.updatedAt = FieldValue.serverTimestamp();
+
+        tx.update(warrantyRef, firestorePatch);
+
+        return {
+          found: true,
+          expired: false,
+          warranty: {
+            ...merged,
+            id: warrantyRef.id,
+            userId: existing.userId || uid,
+            durationYears: effectiveDurationYears,
+            expiryDate,
+            status,
+            ...(createdAtMillis !== null ? { createdAtMillis, editDeadlineMillis } : {}),
+            updatedAtMillis: nowMillis,
+          },
+        };
+      });
+    },
+
     async recordWebhookEventIfNew(eventId, metadata) {
       const eventRef = db
         .collection("razorpay_webhook_events")

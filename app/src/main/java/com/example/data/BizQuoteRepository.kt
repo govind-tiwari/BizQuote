@@ -498,6 +498,24 @@ class BizQuoteRepository(
         }
     }
 
+    private fun parseOptionalDouble(raw: Any?): Double? {
+        return when (raw) {
+            null -> null
+            is Number -> raw.toDouble().takeIf { it.isFinite() }
+            is String -> raw.trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()?.takeIf { it.isFinite() }
+            else -> null
+        }
+    }
+
+    private fun parseOptionalInt(raw: Any?): Int? {
+        return when (raw) {
+            null -> null
+            is Number -> raw.toInt()
+            is String -> raw.trim().takeIf { it.isNotEmpty() }?.toIntOrNull()
+            else -> null
+        }
+    }
+
     // 6d. Observe Issued Warranty Certificates (/users/{uid}/warranties)
     fun observeWarranties(userId: String): Flow<List<WarrantyCertificate>> = flow {
         val uid = requireVerifiedUid(userId)
@@ -526,7 +544,7 @@ class BizQuoteRepository(
                             productDescription = (data["productDescription"] as? String).orEmpty(),
                             productSku = (data["productSku"] as? String).orEmpty(),
                             productUnit = (data["productUnit"] as? String).orEmpty().ifBlank { "pcs" },
-                            durationYears = (data["durationYears"] as? Number)?.toInt() ?: 1,
+                            durationYears = parseOptionalInt(data["durationYears"])?.coerceIn(1, 99) ?: 1,
                             issueDate = (data["issueDate"] as? String).orEmpty(),
                             startDate = (data["startDate"] as? String).orEmpty(),
                             expiryDate = (data["expiryDate"] as? String).orEmpty(),
@@ -536,6 +554,18 @@ class BizQuoteRepository(
                             entitlementType = (data["entitlementType"] as? String).orEmpty(),
                             entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
                             idempotencyKey = (data["idempotencyKey"] as? String).orEmpty(),
+                            sourceQuotationId = (data["sourceQuotationId"] as? String).orEmpty(),
+                            sourceInvoiceNumber = (data["sourceInvoiceNumber"] as? String).orEmpty(),
+                            sourceInvoiceLineIndex = parseOptionalInt(data["sourceInvoiceLineIndex"])
+                                ?.takeIf { it in 0..500 },
+                            coveredQuantity = parseOptionalDouble(data["coveredQuantity"])
+                                ?.takeIf { it > 0.0 },
+                            originalUnitRate = parseOptionalDouble(data["originalUnitRate"])
+                                ?.takeIf { it >= 0.0 },
+                            originalInvoiceAmount = parseOptionalDouble(data["originalInvoiceAmount"])
+                                ?.takeIf { it >= 0.0 },
+                            invoiceTaxPercent = parseOptionalDouble(data["invoiceTaxPercent"])
+                                ?.takeIf { it in 0.0..100.0 },
                             createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
                             updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         )
@@ -553,6 +583,176 @@ class BizQuoteRepository(
                     throw error
                 }
         )
+    }
+
+    /**
+     * Updates all user-editable fields of an existing warranty certificate in place within the
+     * 7-day editing window anchored on `createdAt`.
+     * Preserves immutable identity/system fields (`id`, `userId`, `createdAt`, `entitlementType`,
+     * `entitlementPeriodId`, `idempotencyKey`) and NEVER modifies original quotation, invoice,
+     * customer/product catalog, or payment records.
+     * Enforced server-side by `firestore.rules` (`request.time <= existing().createdAt + duration.value(7, 'd')`).
+     */
+    suspend fun updateWarranty(
+        userId: String,
+        existingWarranty: WarrantyCertificate,
+        draft: WarrantyEditDraft,
+        nowMillis: Long = System.currentTimeMillis()
+    ): Result<WarrantyCertificate> {
+        var docPath = "users/$userId/warranties/${existingWarranty.id}"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            val warrantyId = existingWarranty.id.trim()
+            require(warrantyId.isNotBlank()) { "Warranty certificate ID is required." }
+
+            if (!existingWarranty.isEditableWithin7Days(nowMillis)) {
+                return Result.failure(IllegalStateException(WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE))
+            }
+
+            val validationError = WarrantyInvoiceResolver.validateFullEdit(draft)
+            if (validationError != null) {
+                return Result.failure(IllegalArgumentException(validationError))
+            }
+
+            val updated = existingWarranty.withFullEdit(draft, nowMillis)
+            val docRef = db.collection("users").document(uid)
+                .collection("warranties").document(warrantyId)
+            docPath = docRef.path
+
+            val payload = mutableMapOf<String, Any>(
+                "certificateNumber" to updated.certificateNumber,
+                "customerId" to updated.customerId,
+                "customerName" to updated.customerName,
+                "customerCompanyName" to updated.customerCompanyName,
+                "customerPhone" to updated.customerPhone,
+                "customerEmail" to updated.customerEmail,
+                "customerAddress" to updated.customerAddress,
+                "productId" to updated.productId,
+                "productName" to updated.productName,
+                "productDescription" to updated.productDescription,
+                "productSku" to updated.productSku,
+                "productUnit" to updated.productUnit,
+                "durationYears" to updated.durationYears,
+                "issueDate" to updated.issueDate,
+                "startDate" to updated.startDate,
+                "expiryDate" to updated.expiryDate,
+                "selectedWarrantyTerms" to updated.selectedWarrantyTerms,
+                "notes" to updated.notes,
+                "status" to updated.status,
+                "sourceQuotationId" to updated.sourceQuotationId,
+                "sourceInvoiceNumber" to updated.sourceInvoiceNumber,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            // Handle optional numeric fields cleanly: never coerce missing values to 0.
+            // Use FieldValue.delete() ONLY when an existing saved value was explicitly cleared.
+            if (updated.sourceInvoiceLineIndex != null) {
+                payload["sourceInvoiceLineIndex"] = updated.sourceInvoiceLineIndex
+            } else if (existingWarranty.sourceInvoiceLineIndex != null) {
+                payload["sourceInvoiceLineIndex"] = FieldValue.delete()
+            }
+
+            if (updated.coveredQuantity != null) {
+                payload["coveredQuantity"] = updated.coveredQuantity
+            } else if (existingWarranty.coveredQuantity != null) {
+                payload["coveredQuantity"] = FieldValue.delete()
+            }
+
+            if (updated.originalUnitRate != null) {
+                payload["originalUnitRate"] = updated.originalUnitRate
+            } else if (existingWarranty.originalUnitRate != null) {
+                payload["originalUnitRate"] = FieldValue.delete()
+            }
+
+            if (updated.originalInvoiceAmount != null) {
+                payload["originalInvoiceAmount"] = updated.originalInvoiceAmount
+            } else if (existingWarranty.originalInvoiceAmount != null) {
+                payload["originalInvoiceAmount"] = FieldValue.delete()
+            }
+
+            if (updated.invoiceTaxPercent != null) {
+                payload["invoiceTaxPercent"] = updated.invoiceTaxPercent
+            } else if (existingWarranty.invoiceTaxPercent != null) {
+                payload["invoiceTaxPercent"] = FieldValue.delete()
+            }
+
+            docRef.update(payload).await()
+            Result.success(updated)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            val isPermissionDenied = e is FirebaseFirestoreException &&
+                e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            if (isPermissionDenied && !existingWarranty.isEditableWithin7Days(System.currentTimeMillis())) {
+                Result.failure(IllegalStateException(WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE))
+            } else {
+                Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Convenience overload delegating to full-draft update when a full updated certificate is passed.
+     */
+    suspend fun updateWarranty(
+        userId: String,
+        updatedWarranty: WarrantyCertificate
+    ): Result<WarrantyCertificate> {
+        return updateWarranty(
+            userId = userId,
+            existingWarranty = updatedWarranty,
+            draft = WarrantyEditDraft.fromWarranty(updatedWarranty)
+        )
+    }
+
+    /**
+     * One-time fallback attach of historical invoice snapshot fields on a newly created warranty
+     * certificate if an older backend deployment did not persist them during POST /api/warranties.
+     */
+    suspend fun attachInitialWarrantyInvoiceSnapshot(
+        userId: String,
+        warrantyId: String,
+        warranty: WarrantyCertificate
+    ): Result<Unit> {
+        var docPath = "users/$userId/warranties/$warrantyId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            if (warrantyId.isBlank() || !warranty.hasStoredInvoiceSnapshot()) {
+                return Result.success(Unit)
+            }
+            val docRef = db.collection("users").document(uid)
+                .collection("warranties").document(warrantyId)
+            docPath = docRef.path
+
+            val payload = mutableMapOf<String, Any>(
+                "sourceQuotationId" to warranty.sourceQuotationId.trim().take(128),
+                "sourceInvoiceNumber" to warranty.sourceInvoiceNumber.trim().take(50),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            warranty.sourceInvoiceLineIndex?.takeIf { it >= 0 }?.let {
+                payload["sourceInvoiceLineIndex"] = it
+            }
+            warranty.coveredQuantity?.takeIf { it.isFinite() && it > 0.0 }?.let {
+                payload["coveredQuantity"] = CurrencyConfig.roundQuantity(it)
+            }
+            warranty.originalUnitRate?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+                payload["originalUnitRate"] = CurrencyConfig.roundAmount(it)
+            }
+            warranty.originalInvoiceAmount?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+                payload["originalInvoiceAmount"] = CurrencyConfig.roundAmount(it)
+            }
+            warranty.invoiceTaxPercent?.takeIf { it.isFinite() && it >= 0.0 }?.let {
+                payload["invoiceTaxPercent"] = CurrencyConfig.roundAmount(it)
+            }
+            docRef.update(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
     }
 
     suspend fun deleteWarranty(userId: String, warrantyId: String): Result<Unit> {
