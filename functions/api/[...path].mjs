@@ -80,11 +80,11 @@ function setHeaderSafe(res, name, value) {
 
 function applyCorsHeaders(res) {
   setHeaderSafe(res, "Access-Control-Allow-Origin", "*");
-  setHeaderSafe(res, "Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  setHeaderSafe(res, "Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, OPTIONS");
   setHeaderSafe(
     res,
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-Razorpay-Signature, X-Razorpay-Event-Id"
+    "Content-Type, Authorization, X-Razorpay-Signature, X-Razorpay-Event-Id, X-Idempotency-Key"
   );
 }
 
@@ -244,6 +244,7 @@ export function createVercelHandler({
       method: req.method,
       url: req.url,
       path: pathname,
+      query: req.query || {},
       headers: req.headers || {},
       rawBody: rawBuffer,
       body: rawText,

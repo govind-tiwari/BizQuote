@@ -936,10 +936,22 @@ class RazorpayPaymentClient(
 
             if (!res.isSuccessful) {
                 val errorObj = parsedJson?.optJSONObject("error")
-                val code = errorObj?.optString("code").orEmpty().ifBlank { "HTTP_${res.code}" }
+                val rawCode = errorObj?.optString("code").orEmpty().ifBlank { "HTTP_${res.code}" }
                 val rawMessage = errorObj?.optString("message").orEmpty()
+                val vercelErrorHeader = res.header("x-vercel-error").orEmpty()
+                val isDomainNotFound = rawCode.equals("WARRANTY_NOT_FOUND", ignoreCase = true) ||
+                    rawCode.equals("ORDER_NOT_FOUND", ignoreCase = true)
+                val isRouteNotFound = res.code == 404 && !isDomainNotFound && (
+                    rawCode.equals("ROUTE_NOT_FOUND", ignoreCase = true) ||
+                        rawCode == "404" ||
+                        rawCode.equals("HTTP_404", ignoreCase = true) ||
+                        vercelErrorHeader.equals("NOT_FOUND", ignoreCase = true) ||
+                        rawMessage.contains("Unsupported endpoint", ignoreCase = true) ||
+                        rawMessage.contains("page could not be found", ignoreCase = true)
+                    )
+                val code = if (isRouteNotFound) "ROUTE_NOT_FOUND" else rawCode
                 val message = when {
-                    res.code == 404 && (code == "ROUTE_NOT_FOUND" || rawMessage.contains("Unsupported endpoint", ignoreCase = true)) ->
+                    isRouteNotFound ->
                         "Backend endpoint ${request.method} ${request.url.encodedPath} is not available on $host (HTTP 404). Redeploy the updated functions/ backend to $host and retry."
                     rawMessage.isNotBlank() -> rawMessage
                     else -> when (res.code) {

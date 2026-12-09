@@ -295,5 +295,172 @@ test("Vercel adapter extractPathname resolves catch-all /api/[...path] with req.
     }),
     "/api/entitlements"
   );
+  assert.equal(
+    adapter.extractPathname({
+      url: "/api/[...path]?path=warranties&path=wc_123",
+      query: { path: ["warranties", "wc_123"] },
+    }),
+    "/api/warranties/wc_123"
+  );
 });
+
+test("Vercel config rewrites multi-segment /api/* routes and Vercel adapter handles GET/PATCH /api/warranties/:id and query fallback with PATCH CORS", async () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vercelCfg = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8")
+  );
+  assert.ok(Array.isArray(vercelCfg.rewrites), "vercel.json must define rewrites");
+  assert.ok(
+    vercelCfg.rewrites.some(
+      (r) => r.source === "/api/(.*)" && r.destination === "/api/[...path]"
+    ),
+    "vercel.json must rewrite /api/(.*) to /api/[...path]"
+  );
+
+  const adapter = await import("../api/[...path].mjs");
+  const createdAtMillis = 1_770_000_000_000;
+  let nowMillis = createdAtMillis + 24 * 60 * 60 * 1000; // Day 1
+  const warranties = new Map([
+    [
+      "uid_alice/wc_vercel_1",
+      {
+        id: "wc_vercel_1",
+        userId: "uid_alice",
+        certificateNumber: "WC-2026-001",
+        customerId: "c1",
+        customerName: "Aarav Mehta",
+        customerAddress: "BKC, Mumbai",
+        productId: "p1",
+        productName: "Epoxy Coating",
+        productUnit: "Sq. Ft.",
+        durationYears: 2,
+        issueDate: "2026-12-09",
+        startDate: "2026-12-09",
+        expiryDate: "2028-12-09",
+        selectedWarrantyTerms: ["Standard 2-year warranty."],
+        notes: "",
+        status: "ACTIVE",
+        coveredQuantity: 500,
+        originalUnitRate: 6,
+        originalInvoiceAmount: 3000,
+        createdAtMillis,
+      },
+    ],
+  ]);
+
+  const mockStore = {
+    async getWarranty(uid, warrantyId) {
+      return warranties.get(`${uid}/${warrantyId}`) || null;
+    },
+    async updateWarranty({
+      uid,
+      warrantyId,
+      updates,
+      calculateExpiryIso,
+      extractTimestampMillis,
+      todayIso,
+      nowMillis: ts,
+      sevenDaysMs,
+    }) {
+      const key = `${uid}/${warrantyId}`;
+      const existing = warranties.get(key);
+      if (!existing) return { found: false };
+      const cMs = extractTimestampMillis(existing.createdAtMillis, existing.issueDate);
+      const editDeadlineMillis = cMs + sevenDaysMs;
+      if (ts > editDeadlineMillis) {
+        return { found: true, expired: true, createdAtMillis: cMs, editDeadlineMillis };
+      }
+      const merged = { ...existing, ...updates };
+      const expiryDate = calculateExpiryIso(merged.startDate, merged.durationYears);
+      const updated = {
+        ...merged,
+        expiryDate,
+        status: todayIso > expiryDate ? "EXPIRED" : "ACTIVE",
+        updatedAtMillis: ts,
+      };
+      warranties.set(key, updated);
+      return { found: true, expired: false, warranty: updated };
+    },
+  };
+
+  const handler = adapter.createVercelHandler({
+    store: mockStore,
+    verifyIdToken: async () => ({ uid: "uid_alice" }),
+    env: {
+      RAZORPAY_KEY_ID: TEST_KEY_ID,
+      RAZORPAY_KEY_SECRET: TEST_KEY_SECRET,
+      RAZORPAY_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
+    },
+    nowMs: () => nowMillis,
+  });
+
+  // 1. PATCH /api/warranties/wc_vercel_1 updates all fields and sets PATCH/PUT CORS header
+  const patchReq = createMockIncomingMessage({
+    method: "PATCH",
+    url: "/api/warranties/wc_vercel_1",
+    headers: {
+      authorization: "Bearer valid_token",
+      "content-type": "application/json",
+    },
+    chunks: [
+      Buffer.from(
+        JSON.stringify({
+          coveredQuantity: 750,
+          originalUnitRate: 12.5,
+          originalInvoiceAmount: 9375,
+          durationYears: 5,
+          notes: "Updated via Vercel PATCH",
+        }),
+        "utf8"
+      ),
+    ],
+  });
+  const patchRes = createMockVercelRes();
+  await handler(patchReq, patchRes);
+
+  assert.equal(patchRes.statusCode, 200);
+  assert.ok(
+    patchRes.headers["access-control-allow-methods"].includes("PATCH"),
+    "CORS must include PATCH"
+  );
+  assert.equal(patchRes.body.updated, true);
+  assert.equal(patchRes.body.fullFieldEditSupported, true);
+  assert.equal(patchRes.body.warranty.coveredQuantity, 750);
+  assert.equal(patchRes.body.warranty.originalUnitRate, 12.5);
+  assert.equal(patchRes.body.warranty.originalInvoiceAmount, 9375);
+  assert.equal(patchRes.body.warranty.expiryDate, "2031-12-09");
+
+  // 2. Query-targeted PATCH /api/warranties?id=wc_vercel_1 also works
+  const queryPatchReq = createMockIncomingMessage({
+    method: "PATCH",
+    url: "/api/warranties?id=wc_vercel_1",
+    headers: {
+      authorization: "Bearer valid_token",
+      "content-type": "application/json",
+    },
+    chunks: [Buffer.from(JSON.stringify({ notes: "Updated via query id" }), "utf8")],
+  });
+  const queryPatchRes = createMockVercelRes();
+  await handler(queryPatchReq, queryPatchRes);
+  assert.equal(queryPatchRes.statusCode, 200);
+  assert.equal(queryPatchRes.body.warranty.notes, "Updated via query id");
+  assert.equal(queryPatchRes.body.warranty.coveredQuantity, 750);
+
+  // 3. Missing warranty ID returns 404 WARRANTY_NOT_FOUND
+  const missingReq = createMockIncomingMessage({
+    method: "PATCH",
+    url: "/api/warranties/nonexistent_id",
+    headers: {
+      authorization: "Bearer valid_token",
+      "content-type": "application/json",
+    },
+    chunks: [Buffer.from(JSON.stringify({ notes: "Should fail" }), "utf8")],
+  });
+  const missingRes = createMockVercelRes();
+  await handler(missingReq, missingRes);
+  assert.equal(missingRes.statusCode, 404);
+  assert.equal(missingRes.body.error.code, "WARRANTY_NOT_FOUND");
+});
+
 

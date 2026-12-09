@@ -1678,6 +1678,37 @@ test("HTTP GET & PATCH /api/warranties/:id loads and updates ALL warranty fields
   );
   assert.equal(notFoundRes.statusCode, 404);
   assert.equal(notFoundRes.body.error.code, "WARRANTY_NOT_FOUND");
+
+  // Query-targeted GET & PATCH /api/warranties?id=... also work cleanly alongside /api/warranties/:id
+  const queryPatchRes = createMockRes();
+  await handler(
+    {
+      method: "PATCH",
+      path: "/api/warranties",
+      url: `/api/warranties?id=${createdId}`,
+      headers: { Authorization: "Bearer edit_warranty_token" },
+      body: { notes: "Updated via query id" },
+    },
+    queryPatchRes
+  );
+  assert.equal(queryPatchRes.statusCode, 200);
+  assert.equal(queryPatchRes.body.fullFieldEditSupported, true);
+  assert.equal(queryPatchRes.body.warranty.notes, "Updated via query id");
+  assert.equal(queryPatchRes.body.warranty.coveredQuantity, 750);
+
+  // Verify functions/vercel.json defines the catch-all /api/(.*) -> /api/[...path] rewrite
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const vercelConfig = JSON.parse(
+    fs.readFileSync(path.join(__dirname, "..", "vercel.json"), "utf8")
+  );
+  assert.ok(
+    Array.isArray(vercelConfig.rewrites) &&
+      vercelConfig.rewrites.some(
+        (r) => r.source === "/api/(.*)" && r.destination === "/api/[...path]"
+      ),
+    "functions/vercel.json must rewrite /api/(.*) to /api/[...path]"
+  );
 });
 
 

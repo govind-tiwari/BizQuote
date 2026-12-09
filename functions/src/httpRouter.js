@@ -167,8 +167,32 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         return sendJson(res, result.alreadyExisted ? 200 : 201, result);
       }
 
+      const extractQueryParam = (name) => {
+        if (req.query && typeof req.query[name] === "string" && req.query[name].trim()) {
+          return req.query[name].trim();
+        }
+        const rawUrl = String(req.url || "");
+        const qIndex = rawUrl.indexOf("?");
+        if (qIndex >= 0) {
+          try {
+            const params = new URLSearchParams(rawUrl.slice(qIndex + 1));
+            const val = params.get(name);
+            if (val && val.trim()) return val.trim();
+          } catch (_) {
+            // Ignore malformed query string
+          }
+        }
+        return "";
+      };
+
       const warrantyItemMatch = normalizedPath.match(/^\/(?:api\/)?warranties\/([^/]+)$/);
-      if (method === "GET" && warrantyItemMatch) {
+      const isWarrantyCollectionPath =
+        normalizedPath === "/api/warranties" || normalizedPath === "/warranties";
+      const queryWarrantyId = isWarrantyCollectionPath
+        ? extractQueryParam("id") || extractQueryParam("warrantyId")
+        : "";
+
+      if (method === "GET" && (warrantyItemMatch || queryWarrantyId)) {
         if (!entitlementService || typeof entitlementService.getAuthorizedWarranty !== "function") {
           throw new PaymentHttpError(
             503,
@@ -177,7 +201,9 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           );
         }
         const user = await authenticateRequest(req, verifyIdToken);
-        const warrantyId = decodeURIComponent(warrantyItemMatch[1]);
+        const warrantyId = warrantyItemMatch
+          ? decodeURIComponent(warrantyItemMatch[1])
+          : queryWarrantyId;
         const result = await entitlementService.getAuthorizedWarranty({
           uid: user.uid,
           warrantyId,
@@ -185,7 +211,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         return sendJson(res, 200, result, startedAtMs);
       }
 
-      if ((method === "PATCH" || method === "PUT") && warrantyItemMatch) {
+      if ((method === "PATCH" || method === "PUT") && (warrantyItemMatch || isWarrantyCollectionPath)) {
         if (!entitlementService || typeof entitlementService.updateAuthorizedWarranty !== "function") {
           throw new PaymentHttpError(
             503,
@@ -196,7 +222,10 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         const user = await authenticateRequest(req, verifyIdToken);
         const body = parseJsonBody(req);
         const payload = body && typeof body.warranty === "object" ? body.warranty : body;
-        const warrantyId = decodeURIComponent(warrantyItemMatch[1]);
+        const warrantyId = warrantyItemMatch
+          ? decodeURIComponent(warrantyItemMatch[1])
+          : queryWarrantyId ||
+            String((body && (body.warrantyId || body.id)) || (payload && payload.id) || "").trim();
         const result = await entitlementService.updateAuthorizedWarranty({
           uid: user.uid,
           warrantyId,

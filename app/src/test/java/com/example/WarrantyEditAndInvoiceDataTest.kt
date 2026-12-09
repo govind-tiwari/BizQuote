@@ -31,7 +31,15 @@ import com.example.ui.screens.WarrantyCertificatesSection
 import com.example.ui.screens.WarrantyEditScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.PdfAndWhatsAppHelper
+import com.example.util.RazorpayApiException
+import com.example.util.RazorpayPaymentClient
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import java.util.Date
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -743,5 +751,142 @@ class WarrantyEditAndInvoiceDataTest {
         FileOutputStream(File(outDir, "warranty_missing_invoice.png")).use {
             sinkMissing.pages.first().compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+    }
+
+    @Test
+    fun updateAuthorizedWarranty_classifiesVercelEdge404AsRouteNotFound_preservesDomain404And403_andParsesFullUpdate() = runBlocking {
+        val baseWarranty = WarrantyCertificate(
+            id = "wc_http_1",
+            userId = "uid_1",
+            certificateNumber = "WC-2026-100",
+            customerId = "cust_1",
+            customerName = "Aarav Mehta",
+            customerAddress = "402 Skyline Tower, Mumbai",
+            productId = "prod_1",
+            productName = "Epoxy Coating",
+            productUnit = "Sq. Ft.",
+            durationYears = 2,
+            issueDate = "2026-12-09",
+            startDate = "2026-12-09",
+            expiryDate = "2028-12-09",
+            selectedWarrantyTerms = listOf("Standard 2-year warranty."),
+            coveredQuantity = 500.0,
+            originalUnitRate = 6.0,
+            originalInvoiceAmount = 3000.0
+        )
+        val draft = WarrantyEditDraft.fromWarranty(baseWarranty).copy(
+            coveredQuantity = 750.0,
+            originalUnitRate = 12.5,
+            originalInvoiceAmount = 9375.0,
+            durationYears = 5,
+            notes = "Updated via PATCH"
+        )
+
+        fun buildClient(
+            statusCode: Int,
+            bodyJson: String,
+            extraHeaders: Map<String, String> = emptyMap()
+        ): RazorpayPaymentClient {
+            val mockHttp = OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val builder = Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(statusCode)
+                        .message("Mock")
+                        .body(bodyJson.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    extraHeaders.forEach { (k, v) -> builder.addHeader(k, v) }
+                    builder.build()
+                }
+                .build()
+            return RazorpayPaymentClient(
+                baseUrlProvider = { "https://pay.whishpertales.store" },
+                httpClient = mockHttp
+            )
+        }
+
+        // 1. Exact live Vercel edge 404 response -> normalized to ROUTE_NOT_FOUND (enables safe Firestore fallback)
+        val vercel404Client = buildClient(
+            statusCode = 404,
+            bodyJson = """{"error": {"code": "404", "message": "The page could not be found"}}""",
+            extraHeaders = mapOf("x-vercel-error" to "NOT_FOUND")
+        )
+        val vercel404Err = vercel404Client.updateAuthorizedWarranty("tok", baseWarranty, draft)
+            .exceptionOrNull() as? RazorpayApiException
+        assertNotNull(vercel404Err)
+        assertEquals(404, vercel404Err!!.httpStatus)
+        assertEquals("ROUTE_NOT_FOUND", vercel404Err.errorCode)
+
+        // 2. Domain-level 404 WARRANTY_NOT_FOUND is NEVER misclassified as ROUTE_NOT_FOUND
+        val domain404Client = buildClient(
+            statusCode = 404,
+            bodyJson = """{"error":{"code":"WARRANTY_NOT_FOUND","message":"Warranty certificate not found."}}"""
+        )
+        val domain404Err = domain404Client.updateAuthorizedWarranty("tok", baseWarranty, draft)
+            .exceptionOrNull() as? RazorpayApiException
+        assertNotNull(domain404Err)
+        assertEquals(404, domain404Err!!.httpStatus)
+        assertEquals("WARRANTY_NOT_FOUND", domain404Err.errorCode)
+
+        // 3. Domain 403 WARRANTY_EDIT_WINDOW_EXPIRED is preserved verbatim
+        val expired403Client = buildClient(
+            statusCode = 403,
+            bodyJson = """{"error":{"code":"WARRANTY_EDIT_WINDOW_EXPIRED","message":"${WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE}"}}"""
+        )
+        val expired403Err = expired403Client.updateAuthorizedWarranty("tok", baseWarranty, draft)
+            .exceptionOrNull() as? RazorpayApiException
+        assertNotNull(expired403Err)
+        assertEquals(403, expired403Err!!.httpStatus)
+        assertEquals("WARRANTY_EDIT_WINDOW_EXPIRED", expired403Err.errorCode)
+
+        // 4. Stale backend 200 without fullFieldEditSupported triggers LEGACY_WARRANTY_UPDATE_ENDPOINT
+        val legacy200Client = buildClient(
+            statusCode = 200,
+            bodyJson = """{"updated":true,"warranty":{"id":"wc_http_1","durationYears":5}}"""
+        )
+        val legacyErr = legacy200Client.updateAuthorizedWarranty("tok", baseWarranty, draft)
+            .exceptionOrNull() as? RazorpayApiException
+        assertNotNull(legacyErr)
+        assertEquals("LEGACY_WARRANTY_UPDATE_ENDPOINT", legacyErr!!.errorCode)
+
+        // 5. Updated backend 200 with fullFieldEditSupported=true parses all edited fields cleanly
+        val success200Client = buildClient(
+            statusCode = 200,
+            bodyJson = """
+                {
+                  "updated": true,
+                  "fullFieldEditSupported": true,
+                  "warranty": {
+                    "id": "wc_http_1",
+                    "userId": "uid_1",
+                    "certificateNumber": "WC-2026-100",
+                    "customerId": "cust_1",
+                    "customerName": "Aarav Mehta",
+                    "customerAddress": "402 Skyline Tower, Mumbai",
+                    "productId": "prod_1",
+                    "productName": "Epoxy Coating",
+                    "productUnit": "Sq. Ft.",
+                    "durationYears": 5,
+                    "issueDate": "2026-12-09",
+                    "startDate": "2026-12-09",
+                    "expiryDate": "2031-12-09",
+                    "selectedWarrantyTerms": ["Standard 2-year warranty."],
+                    "notes": "Updated via PATCH",
+                    "status": "ACTIVE",
+                    "coveredQuantity": 750.0,
+                    "originalUnitRate": 12.5,
+                    "originalInvoiceAmount": 9375.0
+                  }
+                }
+            """.trimIndent()
+        )
+        val saved = success200Client.updateAuthorizedWarranty("tok", baseWarranty, draft).getOrThrow()
+        assertEquals("wc_http_1", saved.id)
+        assertEquals(750.0, saved.coveredQuantity!!, 0.0001)
+        assertEquals(12.5, saved.originalUnitRate!!, 0.0001)
+        assertEquals(9375.0, saved.originalInvoiceAmount!!, 0.0001)
+        assertEquals(5, saved.durationYears)
+        assertEquals("2031-12-09", saved.expiryDate)
+        assertEquals("Updated via PATCH", saved.notes)
     }
 }
