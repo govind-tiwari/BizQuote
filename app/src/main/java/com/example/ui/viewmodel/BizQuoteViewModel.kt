@@ -884,6 +884,7 @@ class BizQuoteViewModel(
                     apiErr.errorCode.equals("ROUTE_NOT_FOUND", ignoreCase = true) ||
                         apiErr.errorCode.equals("BACKEND_URL_NOT_CONFIGURED", ignoreCase = true) ||
                         apiErr.errorCode.equals("WARRANTY_UPDATE_UNAVAILABLE", ignoreCase = true) ||
+                        apiErr.errorCode.equals("LEGACY_WARRANTY_UPDATE_ENDPOINT", ignoreCase = true) ||
                         apiErr.httpStatus == 503
                     )
                 )

@@ -1562,6 +1562,7 @@ test("HTTP GET & PATCH /api/warranties/:id loads and updates ALL warranty fields
   );
   assert.equal(patchRes.statusCode, 200);
   assert.equal(patchRes.body.updated, true);
+  assert.equal(patchRes.body.fullFieldEditSupported, true);
   assert.equal(patchRes.body.warranty.id, createdId);
   assert.equal(patchRes.body.warranty.certificateNumber, "WC-2026-001-REV");
   assert.equal(patchRes.body.warranty.customerName, "Aarav Mehta Updated");

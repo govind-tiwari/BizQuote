@@ -1038,6 +1038,7 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
     const savedWarranty = outcome.warranty || outcome;
     return {
       updated: true,
+      fullFieldEditSupported: true,
       warranty: savedWarranty,
     };
   }

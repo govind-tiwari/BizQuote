@@ -618,6 +618,13 @@ class RazorpayPaymentClient(
                 .build()
 
             executeJsonRequest(request) { json ->
+                if (!json.optBoolean("fullFieldEditSupported", false)) {
+                    throw RazorpayApiException(
+                        503,
+                        "LEGACY_WARRANTY_UPDATE_ENDPOINT",
+                        "Deployed backend endpoint does not yet support full-field warranty updates."
+                    )
+                }
                 val savedObj = json.optJSONObject("warranty")
                     ?: throw RazorpayApiException(502, "INVALID_WARRANTY_RESPONSE", "Server returned an invalid warranty update response.")
                 parseWarrantyFromServerJson(savedObj, fallback = existingWarranty)
