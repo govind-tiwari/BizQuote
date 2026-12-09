@@ -1145,55 +1145,99 @@ fun WarrantyEditScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        editableClauses.forEachIndexed { idx, clause ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("warranty_edit_clause_item_$idx")
-                            ) {
-                                Row(
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("warranty_edit_clauses_scroll_list"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            editableClauses.forEachIndexed { idx, clause ->
+                                var hasVisualOverflow by remember(clause) { mutableStateOf(false) }
+                                var showClausePopup by remember { mutableStateOf(false) }
+                                val showViewMore = isTermContentLengthy(clause, hasVisualOverflow)
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .testTag("warranty_edit_clause_item_$idx")
                                 ) {
-                                    Text(
-                                        text = "${idx + 1}. $clause",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${idx + 1}. $clause",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                onTextLayout = { result ->
+                                                    if (result.hasVisualOverflow != hasVisualOverflow) {
+                                                        hasVisualOverflow = result.hasVisualOverflow
+                                                    }
+                                                }
+                                            )
+                                            if (showViewMore) {
+                                                Text(
+                                                    text = "View More",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .padding(top = 4.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable { showClausePopup = true }
+                                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                        .testTag("warranty_edit_clause_view_more_$idx")
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                editingClauseIndex = idx
+                                                editingClauseDraft = clause
+                                            },
+                                            enabled = inputsEnabled,
+                                            modifier = Modifier.testTag("warranty_edit_clause_edit_$idx")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = "Edit warranty condition",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                editableClauses.removeAt(idx)
+                                                termsError = null
+                                            },
+                                            enabled = inputsEnabled,
+                                            modifier = Modifier.testTag("warranty_edit_clause_delete_$idx")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = "Remove warranty condition",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (showClausePopup) {
+                                    TermConditionDetailDialog(
+                                        title = "Warranty Condition #${idx + 1}",
+                                        content = clause,
+                                        badgeLabel = "Certificate Clause",
+                                        onDismiss = { showClausePopup = false }
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            editingClauseIndex = idx
-                                            editingClauseDraft = clause
-                                        },
-                                        enabled = inputsEnabled,
-                                        modifier = Modifier.testTag("warranty_edit_clause_edit_$idx")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Edit,
-                                            contentDescription = "Edit warranty condition",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            editableClauses.removeAt(idx)
-                                            termsError = null
-                                        },
-                                        enabled = inputsEnabled,
-                                        modifier = Modifier.testTag("warranty_edit_clause_delete_$idx")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Delete,
-                                            contentDescription = "Remove warranty condition",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -1252,57 +1296,112 @@ fun WarrantyEditScreen(
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        activeWarrantyTerms.forEach { term ->
-                            val formatted = term.formattedClause()
-                            val isSelected = editableClauses.any { it.trim() == formatted.trim() }
-                            Row(
-                                verticalAlignment = Alignment.Top,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(enabled = inputsEnabled) {
-                                        if (isSelected) {
-                                            editableClauses.removeAll { it.trim() == formatted.trim() }
-                                        } else if (editableClauses.size < 30) {
-                                            editableClauses.add(formatted)
-                                            termsError = null
-                                        } else {
-                                            termsError = "A maximum of 30 warranty conditions is allowed."
-                                        }
-                                    }
-                                    .padding(vertical = 2.dp)
-                                    .testTag("warranty_edit_template_term_${term.id}")
-                            ) {
-                                Checkbox(
-                                    checked = isSelected,
-                                    enabled = inputsEnabled,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            if (!isSelected && editableClauses.size < 30) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("warranty_edit_templates_scroll_list"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            activeWarrantyTerms.forEach { term ->
+                                val formatted = term.formattedClause()
+                                val isSelected = editableClauses.any { it.trim() == formatted.trim() }
+                                var hasVisualOverflow by remember(term.content) { mutableStateOf(false) }
+                                var showTemplatePopup by remember { mutableStateOf(false) }
+                                val showViewMore = isTermContentLengthy(term.content, hasVisualOverflow)
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = inputsEnabled) {
+                                            if (isSelected) {
+                                                editableClauses.removeAll { it.trim() == formatted.trim() }
+                                            } else if (editableClauses.size < 30) {
                                                 editableClauses.add(formatted)
                                                 termsError = null
+                                            } else {
+                                                termsError = "A maximum of 30 warranty conditions is allowed."
                                             }
-                                        } else {
-                                            editableClauses.removeAll { it.trim() == formatted.trim() }
+                                        }
+                                        .testTag("warranty_edit_template_term_${term.id}")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = isSelected,
+                                            enabled = inputsEnabled,
+                                            onCheckedChange = { checked ->
+                                                if (checked) {
+                                                    if (!isSelected && editableClauses.size < 30) {
+                                                        editableClauses.add(formatted)
+                                                        termsError = null
+                                                    }
+                                                } else {
+                                                    editableClauses.removeAll { it.trim() == formatted.trim() }
+                                                }
+                                            }
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(top = 8.dp, end = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = term.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = term.content,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                onTextLayout = { result ->
+                                                    if (result.hasVisualOverflow != hasVisualOverflow) {
+                                                        hasVisualOverflow = result.hasVisualOverflow
+                                                    }
+                                                }
+                                            )
+                                            if (showViewMore) {
+                                                Text(
+                                                    text = "View More",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .padding(top = 4.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable { showTemplatePopup = true }
+                                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                        .testTag("warranty_edit_template_view_more_${term.id}")
+                                                )
+                                            }
                                         }
                                     }
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(top = 10.dp)
-                                ) {
-                                    Text(
-                                        text = term.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = term.content,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+
+                                if (showTemplatePopup) {
+                                    TermConditionDetailDialog(
+                                        title = term.title.ifBlank { "Warranty Term Template" },
+                                        content = term.content,
+                                        badgeLabel = "Warranty Term Template",
+                                        isDefault = term.defaultSelected,
+                                        onDismiss = { showTemplatePopup = false }
                                     )
                                 }
                             }

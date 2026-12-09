@@ -1986,29 +1986,38 @@ fun ConvertToInvoiceWorkspaceScreen(
                         }
                     }
 
-                    invoiceTermsCatalog.forEach { term ->
-                        val serialized = TermStyleHelper.serializeTerm(term)
-                        val plain = TermStyleHelper.plainClauseText(term)
-                        val isChecked = selectedInvoiceTerms.any {
-                            TermStyleHelper.parseStyledTerm(it).text == plain
-                        }
-
-                        SelectableTermClauseCard(
-                            term = term,
-                            isChecked = isChecked,
-                            isEditingInline = inlineEditingInvoiceTerm?.id == term.id && term.id.isNotBlank(),
-                            onToggleChecked = { checked ->
-                                selectedInvoiceTerms.removeAll {
-                                    TermStyleHelper.parseStyledTerm(it).text == plain
-                                }
-                                if (checked) {
-                                    selectedInvoiceTerms.add(serialized)
-                                }
-                            },
-                            onEditInline = {
-                                inlineEditingInvoiceTerm = term
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag("invoice_conversion_terms_scroll_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        invoiceTermsCatalog.forEach { term ->
+                            val serialized = TermStyleHelper.serializeTerm(term)
+                            val plain = TermStyleHelper.plainClauseText(term)
+                            val isChecked = selectedInvoiceTerms.any {
+                                TermStyleHelper.parseStyledTerm(it).text == plain
                             }
-                        )
+
+                            SelectableTermClauseCard(
+                                term = term,
+                                isChecked = isChecked,
+                                isEditingInline = inlineEditingInvoiceTerm?.id == term.id && term.id.isNotBlank(),
+                                onToggleChecked = { checked ->
+                                    selectedInvoiceTerms.removeAll {
+                                        TermStyleHelper.parseStyledTerm(it).text == plain
+                                    }
+                                    if (checked) {
+                                        selectedInvoiceTerms.add(serialized)
+                                    }
+                                },
+                                onEditInline = {
+                                    inlineEditingInvoiceTerm = term
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -3409,29 +3418,38 @@ fun QuotationBuilderScreen(
                     val activeTermsList = if (builderTermTab == "INVOICE") invoiceTerms else quotationTerms
                     val activeSelectedList = if (builderTermTab == "INVOICE") selectedInvoiceTermContents else selectedTermContents
 
-                    activeTermsList.forEach { term ->
-                        val serializedClause = TermStyleHelper.serializeTerm(term)
-                        val plainClause = TermStyleHelper.plainClauseText(term)
-                        val isChecked = activeSelectedList.any {
-                            TermStyleHelper.parseStyledTerm(it).text == plainClause
-                        }
-
-                        SelectableTermClauseCard(
-                            term = term,
-                            isChecked = isChecked,
-                            isEditingInline = inlineEditingTerm?.id == term.id && term.id.isNotBlank(),
-                            onToggleChecked = { checked ->
-                                activeSelectedList.removeAll {
-                                    TermStyleHelper.parseStyledTerm(it).text == plainClause
-                                }
-                                if (checked) {
-                                    activeSelectedList.add(serializedClause)
-                                }
-                            },
-                            onEditInline = {
-                                inlineEditingTerm = term
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState())
+                            .testTag("builder_terms_scroll_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        activeTermsList.forEach { term ->
+                            val serializedClause = TermStyleHelper.serializeTerm(term)
+                            val plainClause = TermStyleHelper.plainClauseText(term)
+                            val isChecked = activeSelectedList.any {
+                                TermStyleHelper.parseStyledTerm(it).text == plainClause
                             }
-                        )
+
+                            SelectableTermClauseCard(
+                                term = term,
+                                isChecked = isChecked,
+                                isEditingInline = inlineEditingTerm?.id == term.id && term.id.isNotBlank(),
+                                onToggleChecked = { checked ->
+                                    activeSelectedList.removeAll {
+                                        TermStyleHelper.parseStyledTerm(it).text == plainClause
+                                    }
+                                    if (checked) {
+                                        activeSelectedList.add(serializedClause)
+                                    }
+                                },
+                                onEditInline = {
+                                    inlineEditingTerm = term
+                                }
+                            )
+                        }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(vertical = 4.dp))

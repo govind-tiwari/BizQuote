@@ -290,15 +290,40 @@ fun WarrantyTermsCrudScreen(
                         }
                     }
                 } else {
+                    var searchQuery by remember { mutableStateOf("") }
+                    val filteredTerms = remember(terms, searchQuery) {
+                        val q = searchQuery.trim().lowercase()
+                        if (q.isBlank()) terms
+                        else terms.filter {
+                            it.title.lowercase().contains(q) || it.content.lowercase().contains(q)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = { Text("Search warranty terms...") },
+                        singleLine = true,
+                        colors = bizQuoteOutlinedTextFieldColors(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("warranty_terms_search_input")
+                    )
+
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            .testTag("warranty_terms_scroll_list"),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(terms, key = { it.id }) { term ->
+                        items(filteredTerms, key = { it.id }) { term ->
                             val semantic = LocalSemanticStatusColors.current
+                            var hasVisualOverflow by remember(term.content) { mutableStateOf(false) }
+                            var showTermPopup by remember { mutableStateOf(false) }
+                            val showViewMore = isTermContentLengthy(term.content, hasVisualOverflow)
+
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -390,8 +415,45 @@ fun WarrantyTermsCrudScreen(
                                     Text(
                                         text = term.content,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        onTextLayout = { result ->
+                                            if (result.hasVisualOverflow != hasVisualOverflow) {
+                                                hasVisualOverflow = result.hasVisualOverflow
+                                            }
+                                        }
                                     )
+                                    if (showViewMore) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End
+                                        ) {
+                                            TextButton(
+                                                onClick = { showTermPopup = true },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 36.dp)
+                                                    .testTag("warranty_term_view_more_${term.id}")
+                                            ) {
+                                                Text(
+                                                    text = "View More",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (showTermPopup) {
+                                        TermConditionDetailDialog(
+                                            title = term.title.ifBlank { "Warranty Term Details" },
+                                            content = term.content,
+                                            badgeLabel = if (term.isActive) "Active Warranty Term" else "Inactive Warranty Term",
+                                            isDefault = term.defaultSelected,
+                                            onDismiss = { showTermPopup = false }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1423,6 +1485,7 @@ fun WarrantyBuilderScreen(
                     FieldErrorText(productError)
 
                     selectedProduct?.let { prod ->
+                        val unitLabel = prod.unit.ifBlank { "pcs" }
                         Surface(
                             shape = RoundedCornerShape(10.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1439,7 +1502,7 @@ fun WarrantyBuilderScreen(
                                 )
                                 val meta = listOfNotNull(
                                     prod.sku.takeIf { it.isNotBlank() }?.let { "SKU: $it" },
-                                    prod.unit.takeIf { it.isNotBlank() }?.let { "Unit: $it" }
+                                    "Unit: $unitLabel"
                                 ).joinToString(" • ")
                                 if (meta.isNotBlank()) {
                                     Text(
@@ -1457,6 +1520,44 @@ fun WarrantyBuilderScreen(
                                 }
                             }
                         }
+
+                        val sourceLine = if (linkedInvoice != null && linkedLineIndex != null) {
+                            linkedInvoice!!.items.getOrNull(linkedLineIndex!!)
+                        } else null
+
+                        OutlinedTextField(
+                            value = coveredQuantityText,
+                            onValueChange = { raw ->
+                                val filtered = raw.filter { it.isDigit() || it == '.' }.take(12)
+                                coveredQuantityText = filtered
+                                val parsed = filtered.toDoubleOrNull()
+                                coveredQuantityError = when {
+                                    parsed == null || parsed <= 0.0 -> "Enter a quantity greater than 0."
+                                    sourceLine != null && parsed > sourceLine.quantity + 0.00005 ->
+                                        "Covered quantity cannot exceed invoiced quantity (${WarrantyInvoiceResolver.formatQuantity(sourceLine.quantity)} ${sourceLine.unit})."
+                                    else -> null
+                                }
+                            },
+                            label = { Text("No. of Quantity ($unitLabel) *") },
+                            placeholder = { Text("Enter quantity in $unitLabel (e.g., 1 or 100)") },
+                            supportingText = {
+                                val parsedQty = coveredQuantityText.trim().toDoubleOrNull()
+                                if (sourceLine != null) {
+                                    Text("Invoiced quantity: ${WarrantyInvoiceResolver.formatQuantity(sourceLine.quantity)} ${sourceLine.unit}. Edit for partial warranty coverage.")
+                                } else if (parsedQty != null && parsedQty > 0.0) {
+                                    Text("Warranty coverage: ${WarrantyInvoiceResolver.formatQuantity(parsedQty)} $unitLabel")
+                                } else {
+                                    Text("Specify the quantity of $unitLabel covered under this warranty.")
+                                }
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            isError = coveredQuantityError != null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("warranty_product_quantity_input")
+                        )
+                        FieldErrorText(coveredQuantityError)
                     }
                 }
             }
@@ -1628,37 +1729,98 @@ fun WarrantyBuilderScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        activeWarrantyTerms.forEach { term ->
-                            val isChecked = selectedTermIds.contains(term.id)
-                            Row(
-                                verticalAlignment = Alignment.Top,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        if (isChecked) selectedTermIds.remove(term.id)
-                                        else selectedTermIds.add(term.id)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 280.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("warranty_builder_terms_scroll_list"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            activeWarrantyTerms.forEach { term ->
+                                val isChecked = selectedTermIds.contains(term.id)
+                                var hasVisualOverflow by remember(term.content) { mutableStateOf(false) }
+                                var showTermPopup by remember { mutableStateOf(false) }
+                                val showViewMore = isTermContentLengthy(term.content, hasVisualOverflow)
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isChecked) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        width = if (isChecked) 1.5.dp else 1.dp,
+                                        color = if (isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (isChecked) selectedTermIds.remove(term.id)
+                                            else selectedTermIds.add(term.id)
+                                        }
+                                        .testTag("warranty_builder_term_${term.id}")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                if (checked && !selectedTermIds.contains(term.id)) selectedTermIds.add(term.id)
+                                                else if (!checked) selectedTermIds.remove(term.id)
+                                            }
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(top = 8.dp, end = 6.dp)
+                                        ) {
+                                            Text(
+                                                text = term.title,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                text = term.content,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                onTextLayout = { result ->
+                                                    if (result.hasVisualOverflow != hasVisualOverflow) {
+                                                        hasVisualOverflow = result.hasVisualOverflow
+                                                    }
+                                                }
+                                            )
+                                            if (showViewMore) {
+                                                Text(
+                                                    text = "View More",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .padding(top = 4.dp)
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .clickable { showTermPopup = true }
+                                                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                                                        .testTag("warranty_builder_term_view_more_${term.id}")
+                                                )
+                                            }
+                                        }
                                     }
-                                    .padding(vertical = 4.dp)
-                                    .testTag("warranty_builder_term_${term.id}")
-                            ) {
-                                Checkbox(
-                                    checked = isChecked,
-                                    onCheckedChange = { checked ->
-                                        if (checked && !selectedTermIds.contains(term.id)) selectedTermIds.add(term.id)
-                                        else if (!checked) selectedTermIds.remove(term.id)
-                                    }
-                                )
-                                Column(modifier = Modifier.weight(1f).padding(top = 10.dp)) {
-                                    Text(
-                                        text = term.title,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        text = term.content,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+
+                                if (showTermPopup) {
+                                    TermConditionDetailDialog(
+                                        title = term.title.ifBlank { "Warranty Term Details" },
+                                        content = term.content,
+                                        badgeLabel = "Warranty Term",
+                                        isDefault = term.defaultSelected,
+                                        onDismiss = { showTermPopup = false }
                                     )
                                 }
                             }
@@ -1737,11 +1899,16 @@ fun WarrantyBuilderScreen(
                         durationError = "Enter a valid warranty duration between 1 and 99 years."
                         hasError = true
                     }
+                    val parsedProductQty = coveredQuantityText.trim().toDoubleOrNull()
                     if (linkedInvoice != null && linkedLineIndex != null) {
                         val line = linkedInvoice!!.items[linkedLineIndex!!]
-                        val parsedCoveredQty = coveredQuantityText.trim().toDoubleOrNull()
-                        if (parsedCoveredQty == null || parsedCoveredQty <= 0.0 || parsedCoveredQty > line.quantity + 0.00005) {
+                        if (parsedProductQty == null || parsedProductQty <= 0.0 || parsedProductQty > line.quantity + 0.00005) {
                             coveredQuantityError = "Covered quantity must be between 0 and ${WarrantyInvoiceResolver.formatQuantity(line.quantity)} ${line.unit}."
+                            hasError = true
+                        }
+                    } else if (prod != null) {
+                        if (parsedProductQty == null || parsedProductQty <= 0.0) {
+                            coveredQuantityError = "Enter a valid quantity greater than 0 for ${prod.unit.ifBlank { "pcs" }}."
                             hasError = true
                         }
                     }
@@ -1753,6 +1920,17 @@ fun WarrantyBuilderScreen(
                     val chosenClauses = activeWarrantyTerms
                         .filter { selectedTermIds.contains(it.id) }
                         .map { it.formattedClause() }
+
+                    val resolvedCoveredQty = activeInvoiceSnapshot?.coveredQuantity
+                        ?: parsedProductQty?.takeIf { it.isFinite() && it > 0.0 }?.let { CurrencyConfig.roundQuantity(it) }
+                    val resolvedUnitRate = activeInvoiceSnapshot?.originalUnitRate
+                        ?: prod.rate.takeIf { it.isFinite() && it > 0.0 }?.let { CurrencyConfig.roundAmount(it) }
+                    val resolvedTaxPercent = activeInvoiceSnapshot?.invoiceTaxPercent
+                        ?: prod.taxPercent.takeIf { it.isFinite() && it in 0.0..100.0 }?.let { CurrencyConfig.roundAmount(it) }
+                    val resolvedOriginalAmount = activeInvoiceSnapshot?.originalInvoiceAmount
+                        ?: if (resolvedCoveredQty != null && resolvedUnitRate != null) {
+                            CurrencyConfig.computeLineAmount(resolvedCoveredQty, resolvedUnitRate, resolvedTaxPercent ?: 0.0)
+                        } else null
 
                     val expiryIso = WarrantyDateHelper.calculateExpiryIso(startDateIso, effectiveDurationYears)
                     val cert = WarrantyCertificate(
@@ -1782,10 +1960,10 @@ fun WarrantyBuilderScreen(
                         sourceQuotationId = activeInvoiceSnapshot?.sourceQuotationId.orEmpty(),
                         sourceInvoiceNumber = activeInvoiceSnapshot?.invoiceNumber.orEmpty(),
                         sourceInvoiceLineIndex = activeInvoiceSnapshot?.sourceInvoiceLineIndex,
-                        coveredQuantity = activeInvoiceSnapshot?.coveredQuantity,
-                        originalUnitRate = activeInvoiceSnapshot?.originalUnitRate,
-                        originalInvoiceAmount = activeInvoiceSnapshot?.originalInvoiceAmount,
-                        invoiceTaxPercent = activeInvoiceSnapshot?.invoiceTaxPercent
+                        coveredQuantity = resolvedCoveredQty,
+                        originalUnitRate = resolvedUnitRate,
+                        originalInvoiceAmount = resolvedOriginalAmount,
+                        invoiceTaxPercent = resolvedTaxPercent
                     )
                     onSubmitWarranty(cert, idempotencyKey, alsoUpdateMasterAddress, cust)
                 },
@@ -1956,7 +2134,7 @@ fun WarrantyBuilderScreen(
                                 selectedProduct = prod
                                 linkedInvoice = null
                                 linkedLineIndex = null
-                                coveredQuantityText = ""
+                                coveredQuantityText = "1"
                                 coveredQuantityError = null
                                 productError = null
                                 showProductPicker = false
@@ -1970,18 +2148,17 @@ fun WarrantyBuilderScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            if (prod.sku.isNotBlank() || prod.description.isNotBlank()) {
-                                Text(
-                                    text = listOfNotNull(
-                                        prod.sku.takeIf { it.isNotBlank() }?.let { "SKU: $it" },
-                                        prod.description.takeIf { it.isNotBlank() }
-                                    ).joinToString(" • "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                text = listOfNotNull(
+                                    "Unit: ${prod.unit.ifBlank { "pcs" }}",
+                                    prod.sku.takeIf { it.isNotBlank() }?.let { "SKU: $it" },
+                                    prod.description.takeIf { it.isNotBlank() }
+                                ).joinToString(" • "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

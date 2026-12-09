@@ -15,7 +15,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.example.data.BusinessProfile
+import com.example.data.Customer
 import com.example.data.EntitlementSummary
 import com.example.data.Product
 import com.example.data.Quotation
@@ -26,9 +28,11 @@ import com.example.data.WarrantyCertificate
 import com.example.data.WarrantyEditDraft
 import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
+import com.example.ui.screens.WarrantyBuilderScreen
 import com.example.ui.screens.WarrantyCertificatePreviewDialog
 import com.example.ui.screens.WarrantyCertificatesSection
 import com.example.ui.screens.WarrantyEditScreen
+import com.example.ui.screens.WarrantyTermsCrudScreen
 import com.example.ui.theme.MyApplicationTheme
 import com.example.util.PdfAndWhatsAppHelper
 import com.example.util.RazorpayApiException
@@ -889,4 +893,143 @@ class WarrantyEditAndInvoiceDataTest {
         assertEquals("2031-12-09", saved.expiryDate)
         assertEquals("Updated via PATCH", saved.notes)
     }
+
+    @Test
+    fun warrantyBuilderScreen_allowsEnteringQuantityForSelectedUnitProduct_andPersistsQuantityUnitAndAmount() {
+        val sampleCustomers = listOf(
+            Customer(
+                id = "cust_qty_1",
+                name = "Aarav Mehta",
+                companyName = "Vertex Architecture",
+                phone = "+919876543210",
+                address = "402 Skyline Tower, Mumbai"
+            )
+        )
+        val sampleProducts = listOf(
+            Product(
+                id = "prod_sqft_1",
+                name = "Interior Modular Woodwork & Paneling",
+                description = "Marine ply with laminate finish",
+                rate = 120.0,
+                unit = "sq/ft",
+                taxPercent = 18.0,
+                sku = "INT-101"
+            )
+        )
+        val lengthyWarrantyTerm = WarrantyTerm(
+            id = "wt_long_1",
+            title = "Comprehensive Structural & Delamination Coverage",
+            content = "This warranty covers all manufacturing defects, laminate delamination, hinge hardware failure, and structural warping under normal indoor commercial or residential usage conditions throughout the stated warranty term.",
+            defaultSelected = true,
+            isActive = true
+        )
+
+        var submittedCert: WarrantyCertificate? = null
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                WarrantyBuilderScreen(
+                    customers = sampleCustomers,
+                    products = sampleProducts,
+                    warrantyTerms = listOf(lengthyWarrantyTerm),
+                    entitlementSummary = EntitlementSummary(),
+                    isSubmitting = false,
+                    submitError = null,
+                    onBack = {},
+                    onCreateInlineWarrantyTerm = { _, done -> done(true) },
+                    onSubmitWarranty = { cert, _, _, _ ->
+                        submittedCert = cert
+                    }
+                )
+            }
+        }
+
+        // 1. Select customer
+        composeRule.onNodeWithTag("warranty_select_customer_button").performClick()
+        composeRule.onNodeWithTag("warranty_pick_customer_cust_qty_1").performClick()
+
+        // 2. Select unit product (sq/ft)
+        composeRule.onNodeWithTag("warranty_select_product_button").performClick()
+        composeRule.onNodeWithTag("warranty_pick_product_prod_sqft_1").performClick()
+
+        // 3. Verify quantity input appears for the selected unit product and enter 250 sq/ft
+        composeRule.onNodeWithTag("warranty_product_quantity_input")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("warranty_product_quantity_input")
+            .performTextReplacement("250")
+
+        // 4. Verify Warranty Builder terms list is scrollable and shows "View More" for lengthy term
+        composeRule.onNodeWithTag("warranty_builder_terms_scroll_list")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("warranty_builder_term_view_more_wt_long_1", useUnmergedTree = true)
+            .performClick()
+
+        // Verify popup displays full details and closes cleanly
+        composeRule.onNodeWithTag("term_detail_popup_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("term_detail_popup_content")
+            .assertTextContains("laminate delamination, hinge hardware failure, and structural warping", substring = true)
+        composeRule.onNodeWithTag("term_detail_popup_close").performClick()
+
+        // 5. Submit warranty certificate and verify quantity, unit, rate, and calculated amount
+        composeRule.onNodeWithTag("warranty_create_submit_button")
+            .performScrollTo()
+            .performClick()
+
+        assertNotNull("Warranty certificate should be submitted", submittedCert)
+        val cert = submittedCert!!
+        assertEquals("sq/ft", cert.productUnit)
+        assertEquals(250.0, cert.coveredQuantity!!, 0.0001)
+        assertEquals(120.0, cert.originalUnitRate!!, 0.0001)
+        assertEquals(18.0, cert.invoiceTaxPercent!!, 0.0001)
+        // 250 * 120 = 30000 + 18% GST (5400) = 35400.0
+        assertEquals(35400.0, cert.originalInvoiceAmount!!, 0.01)
+    }
+
+    @Test
+    fun termsAndConditionsLists_renderScrollableAndOpenFullDetailsPopupOnViewMoreClick() {
+        val longWarrantyTerm = WarrantyTerm(
+            id = "wt_manage_long",
+            title = "Extended Waterproofing & Coating Guarantee",
+            content = "Covers peeling, blistering, and water seepage across all treated concrete and terrace surfaces when maintained according to the technical handover manual provided at project completion.",
+            defaultSelected = true,
+            isActive = true
+        )
+        val shortWarrantyTerm = WarrantyTerm(
+            id = "wt_manage_short",
+            title = "Short Clause",
+            content = "Valid with original invoice.",
+            defaultSelected = false,
+            isActive = true
+        )
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                WarrantyTermsCrudScreen(
+                    warrantyTermsState = UiState.Success(listOf(longWarrantyTerm, shortWarrantyTerm)),
+                    onSaveWarrantyTerm = { _, done -> done(true) },
+                    onDeleteWarrantyTerm = { _, done -> done(Result.success(Unit)) },
+                    onSeedDefaultWarrantyTerms = {},
+                    onRetry = {}
+                )
+            }
+        }
+
+        // Scrollable list + search input are present
+        composeRule.onNodeWithTag("warranty_terms_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("warranty_terms_scroll_list").assertIsDisplayed()
+
+        // Short term does not show View More; lengthy term shows View More
+        composeRule.onNodeWithTag("warranty_term_view_more_wt_manage_short").assertDoesNotExist()
+        composeRule.onNodeWithTag("warranty_term_view_more_wt_manage_long").assertIsDisplayed().performClick()
+
+        // Popup shows full untruncated content
+        composeRule.onNodeWithTag("term_detail_popup_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("term_detail_popup_content")
+            .assertTextContains("technical handover manual provided at project completion", substring = true)
+        composeRule.onNodeWithTag("term_detail_popup_close").performClick()
+        composeRule.onNodeWithTag("term_detail_popup_dialog").assertDoesNotExist()
+    }
 }
+

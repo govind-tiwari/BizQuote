@@ -1709,14 +1709,57 @@ private fun TermConditionItemCard(
                 MaterialTheme.colorScheme.onSurfaceVariant
             }
 
+            var hasVisualOverflow by remember(term.content) { mutableStateOf(false) }
+            var showFullDetailsDialog by remember { mutableStateOf(false) }
+            val showViewMore = isTermContentLengthy(term.content, hasVisualOverflow)
+
             Text(
                 text = term.content,
                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
                 color = bodyTextColor,
                 fontWeight = resolveTermFontWeight(term.fontStyle),
                 fontStyle = resolveTermFontStyle(term.fontStyle),
-                fontFamily = resolveTermFontFamily(term.fontStyle)
+                fontFamily = resolveTermFontFamily(term.fontStyle),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { result ->
+                    if (result.hasVisualOverflow != hasVisualOverflow) {
+                        hasVisualOverflow = result.hasVisualOverflow
+                    }
+                }
             )
+
+            if (showViewMore) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = { showFullDetailsDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .testTag("term_view_more_${term.id}")
+                    ) {
+                        Text(
+                            text = "View More",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+
+            if (showFullDetailsDialog) {
+                TermConditionDetailDialog(
+                    title = term.title.ifBlank { "Term & Condition Details" },
+                    content = term.content,
+                    badgeLabel = if (isInvoice) "Invoice Term" else "Quotation Term",
+                    isDefault = term.defaultSelected,
+                    onDismiss = { showFullDetailsDialog = false }
+                )
+            }
         }
     }
 }
@@ -2263,8 +2306,13 @@ fun SelectableTermClauseCard(
             Spacer(Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
+                val combinedText = if (term.title.isNotBlank()) "${term.title}: ${term.content}" else term.content
+                var hasVisualOverflow by remember(combinedText) { mutableStateOf(false) }
+                var showFullDetailsDialog by remember { mutableStateOf(false) }
+                val showViewMore = isTermContentLengthy(combinedText, hasVisualOverflow)
+
                 Text(
-                    text = if (term.title.isNotBlank()) "${term.title}: ${term.content}" else term.content,
+                    text = combinedText,
                     style = MaterialTheme.typography.bodySmall.copy(
                         fontWeight = if (term.fontStyle.equals("NORMAL", ignoreCase = true)) {
                             FontWeight.Medium
@@ -2276,8 +2324,38 @@ fun SelectableTermClauseCard(
                     fontStyle = resolveTermFontStyle(term.fontStyle),
                     fontFamily = resolveTermFontFamily(term.fontStyle),
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { result ->
+                        if (result.hasVisualOverflow != hasVisualOverflow) {
+                            hasVisualOverflow = result.hasVisualOverflow
+                        }
+                    }
                 )
+
+                if (showViewMore) {
+                    Text(
+                        text = "View More",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showFullDetailsDialog = true }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .testTag("selectable_term_view_more_${term.id}")
+                    )
+                }
+
+                if (showFullDetailsDialog) {
+                    TermConditionDetailDialog(
+                        title = term.title.ifBlank { "Term & Condition Details" },
+                        content = term.content,
+                        badgeLabel = if (term.isInvoiceTerm()) "Invoice Term" else "Quotation Term",
+                        isDefault = term.defaultSelected,
+                        onDismiss = { showFullDetailsDialog = false }
+                    )
+                }
             }
 
             Spacer(Modifier.width(8.dp))
@@ -2303,3 +2381,92 @@ fun SelectableTermClauseCard(
         }
     }
 }
+
+fun isTermContentLengthy(content: String, hasVisualOverflow: Boolean = false): Boolean {
+    val trimmed = content.trim()
+    return hasVisualOverflow || trimmed.length > 80 || trimmed.contains('\n')
+}
+
+@Composable
+fun TermConditionDetailDialog(
+    title: String,
+    content: String,
+    badgeLabel: String? = null,
+    isDefault: Boolean? = null,
+    onDismiss: () -> Unit
+) {
+    val semanticColors = LocalSemanticStatusColors.current
+    KeyboardSafeFormDialog(
+        title = title.ifBlank { "Term & Condition Details" },
+        onDismissRequest = onDismiss,
+        testTagValue = "term_detail_popup_dialog",
+        dismissButton = {},
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("term_detail_popup_close")
+            ) {
+                Text("Close", fontWeight = FontWeight.SemiBold)
+            }
+        }
+    ) {
+        if (!badgeLabel.isNullOrBlank() || isDefault != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!badgeLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = semanticColors.infoContainer,
+                        border = BorderStroke(1.dp, semanticColors.infoBorder)
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semanticColors.onInfoContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (isDefault == true) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = semanticColors.successContainer,
+                        border = BorderStroke(1.dp, semanticColors.successBorder)
+                    ) {
+                        Text(
+                            text = "Default Selected",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = semanticColors.onSuccessContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = content,
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp)
+                    .testTag("term_detail_popup_content")
+            )
+        }
+    }
+}
+
