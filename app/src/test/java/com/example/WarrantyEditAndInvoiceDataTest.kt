@@ -28,6 +28,7 @@ import com.example.data.WarrantyCertificate
 import com.example.data.WarrantyEditDraft
 import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
+import com.example.ui.screens.QuotationDetailPreviewDialog
 import com.example.ui.screens.WarrantyBuilderScreen
 import com.example.ui.screens.WarrantyCertificatePreviewDialog
 import com.example.ui.screens.WarrantyCertificatesSection
@@ -1038,6 +1039,202 @@ class WarrantyEditAndInvoiceDataTest {
             .assertTextContains("technical handover manual provided at project completion", substring = true)
         composeRule.onNodeWithTag("term_detail_popup_close").performClick()
         composeRule.onNodeWithTag("term_detail_popup_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun multiPageQuotationAndWarranty_supportFitToSinglePageCustomFormat_inPdfEngineAndPreviewUi() {
+        val profile = BusinessProfile(
+            businessName = "Apex Commercial Interiors Pvt Ltd",
+            phone = "+919811223344",
+            email = "billing@apexinteriors.in",
+            address = "Plot 12, Industrial Estate, Bengaluru"
+        )
+
+        // 1. Multi-page Quotation (many line items + extensive terms)
+        val manyItems = (1..24).map { idx ->
+            val qty = (idx * 10).toDouble()
+            val baseAmt = qty * 185.0
+            QuoteLineItem(
+                productId = "p_$idx",
+                productName = "Custom Architectural Acoustic Wall Panel System Type-$idx",
+                description = "Fire-retardant fabric wrapped high-density fiberglass core with concealed aluminum Z-clips",
+                quantity = qty,
+                unit = "sq/ft",
+                rate = 185.0,
+                taxPercent = 18.0,
+                amount = baseAmt * 1.18
+            )
+        }
+        val manyTerms = (1..12).map { idx ->
+            "Clause $idx: All installation measurements will be jointly verified on site prior to dispatch and final billing."
+        }
+        val multiPageQuotation = Quotation(
+            id = "q_multipage_1",
+            quoteNumber = "QT-2026-901",
+            customerName = "Rohan Kulkarni",
+            customerPhone = "+919876543210",
+            customerAddress = "Tower B, 9th Floor, Outer Ring Road, Bengaluru",
+            items = manyItems,
+            selectedTerms = manyTerms,
+            subtotal = manyItems.sumOf { it.quantity * it.rate },
+            taxAmount = manyItems.sumOf { it.quantity * it.rate * 0.18 },
+            grandTotal = manyItems.sumOf { it.amount }
+        )
+
+        val quoteMetrics = PdfAndWhatsAppHelper.measureQuotationLayout(
+            quotation = multiPageQuotation,
+            businessProfile = profile,
+            isInvoice = false
+        )
+        assertTrue("Multi-page quotation should exceed 1 standard A4 page", quoteMetrics.exceedsSinglePage)
+        assertTrue("Standard page count should be >= 2", quoteMetrics.standardPageCount >= 2)
+        assertTrue(
+            "Single-page custom height (${quoteMetrics.singlePageCustomHeight}) must be greater than standard A4 height (842)",
+            quoteMetrics.singlePageCustomHeight > 842
+        )
+
+        // Verify renderQuotationDocument produces >1 pages when fitToSinglePage=false and 1 custom-height page when fitToSinglePage=true
+        val recordedStandardQuoteHeights = mutableListOf<Int>()
+        val standardQuoteSink = object : PdfAndWhatsAppHelper.PdfPageSink {
+            private val c = Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ALPHA_8))
+            override fun startPage(pageNumber: Int, width: Int, height: Int): Canvas {
+                recordedStandardQuoteHeights.add(height)
+                return c
+            }
+            override fun finishPage() = Unit
+        }
+        val renderedStdQuotePages = PdfAndWhatsAppHelper.renderQuotationDocument(
+            pageSink = standardQuoteSink,
+            quotation = multiPageQuotation,
+            businessProfile = profile,
+            fitToSinglePage = false
+        )
+        assertEquals(quoteMetrics.standardPageCount, renderedStdQuotePages)
+        assertTrue(recordedStandardQuoteHeights.all { it == 842 })
+
+        val recordedSingleQuoteHeights = mutableListOf<Int>()
+        val singleQuoteSink = object : PdfAndWhatsAppHelper.PdfPageSink {
+            private val c = Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ALPHA_8))
+            override fun startPage(pageNumber: Int, width: Int, height: Int): Canvas {
+                recordedSingleQuoteHeights.add(height)
+                return c
+            }
+            override fun finishPage() = Unit
+        }
+        val renderedSingleQuotePages = PdfAndWhatsAppHelper.renderQuotationDocument(
+            pageSink = singleQuoteSink,
+            quotation = multiPageQuotation,
+            businessProfile = profile,
+            fitToSinglePage = true
+        )
+        assertEquals("When fitToSinglePage=true, quotation must render onto 1 page", 1, renderedSingleQuotePages)
+        assertEquals(1, recordedSingleQuoteHeights.size)
+        assertEquals(quoteMetrics.singlePageCustomHeight, recordedSingleQuoteHeights.first())
+
+        // 2. Multi-page Warranty Certificate (many detailed warranty clauses)
+        val manyWarrantyClauses = (1..25).map { idx ->
+            "Warranty Condition $idx: Coverage applies strictly to structural delamination, surface peeling, and manufacturing defects under normal indoor usage and excludes third-party physical damage or chemical exposure."
+        }
+        val multiPageWarranty = WarrantyCertificate(
+            id = "wc_multipage_1",
+            certificateNumber = "WC-2026-901",
+            customerId = "cust_1",
+            customerName = "Rohan Kulkarni",
+            customerCompanyName = "Horizon Tech Park",
+            customerAddress = "Tower B, 9th Floor, Outer Ring Road, Bengaluru",
+            productId = "p_1",
+            productName = "Custom Architectural Acoustic Wall Panel System",
+            productUnit = "sq/ft",
+            coveredQuantity = 450.0,
+            originalUnitRate = 185.0,
+            originalInvoiceAmount = 98235.0,
+            durationYears = 5,
+            issueDate = "2026-12-09",
+            startDate = "2026-12-09",
+            expiryDate = "2031-12-09",
+            selectedWarrantyTerms = manyWarrantyClauses,
+            status = "ACTIVE"
+        )
+
+        val warrantyMetrics = PdfAndWhatsAppHelper.measureWarrantyLayout(
+            warranty = multiPageWarranty,
+            businessProfile = profile
+        )
+        assertTrue("Multi-page warranty should exceed 1 standard A4 page", warrantyMetrics.exceedsSinglePage)
+        assertTrue("Standard warranty page count should be >= 2", warrantyMetrics.standardPageCount >= 2)
+        assertTrue(
+            "Single-page warranty custom height (${warrantyMetrics.singlePageCustomHeight}) must exceed 842",
+            warrantyMetrics.singlePageCustomHeight > 842
+        )
+
+        val recordedSingleWarrantyHeights = mutableListOf<Int>()
+        val singleWarrantySink = object : PdfAndWhatsAppHelper.PdfPageSink {
+            private val c = Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ALPHA_8))
+            override fun startPage(pageNumber: Int, width: Int, height: Int): Canvas {
+                recordedSingleWarrantyHeights.add(height)
+                return c
+            }
+            override fun finishPage() = Unit
+        }
+        val renderedSingleWarrantyPages = PdfAndWhatsAppHelper.renderWarrantyCertificateDocument(
+            pageSink = singleWarrantySink,
+            warranty = multiPageWarranty,
+            businessProfile = profile,
+            fitToSinglePage = true
+        )
+        assertEquals("When fitToSinglePage=true, warranty must render onto 1 page", 1, renderedSingleWarrantyPages)
+        assertEquals(warrantyMetrics.singlePageCustomHeight, recordedSingleWarrantyHeights.first())
+
+        // 3. Verify QuotationDetailPreviewDialog displays "Make 1 Page (Custom Format)" toggle and passes fitToSinglePage=true
+        var capturedQuoteFitOnePage: Boolean? = null
+        val showQuotePreview = androidx.compose.runtime.mutableStateOf(true)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                if (showQuotePreview.value) {
+                    QuotationDetailPreviewDialog(
+                        quotation = multiPageQuotation,
+                        businessProfile = profile,
+                        onDismiss = {},
+                        onDownloadPdf = { _, _, _ -> },
+                        onSendWhatsApp = { _, _, _ -> },
+                        onDownloadPdfWithPageMode = { _, _, _, fitOnePage ->
+                            capturedQuoteFitOnePage = fitOnePage
+                        }
+                    )
+                } else {
+                    WarrantyCertificatePreviewDialog(
+                        warranty = multiPageWarranty,
+                        businessProfile = profile,
+                        onDownloadPdf = {},
+                        onSendWhatsApp = {},
+                        onDismiss = {},
+                        onDownloadPdfWithPageMode = { fitOnePage ->
+                            capturedQuoteFitOnePage = fitOnePage
+                        }
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("quotation_preview_exceeds_page_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("quotation_preview_fit_one_page_toggle").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("quotation_preview_page_format_label")
+            .assertTextContains("1 PAGE • CUSTOM", substring = true)
+        composeRule.onNodeWithTag("modal_download_pdf_button").performClick()
+        assertEquals(true, capturedQuoteFitOnePage)
+
+        // 4. Switch to WarrantyCertificatePreviewDialog and verify "Make 1 Page (Custom Format)" toggle works
+        capturedQuoteFitOnePage = null
+        showQuotePreview.value = false
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("warranty_preview_exceeds_page_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("warranty_preview_fit_one_page_toggle").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("warranty_preview_page_format_label")
+            .assertTextContains("1 Page (Custom Content Format)", substring = true)
+        composeRule.onNodeWithTag("warranty_modal_download_pdf_button").performClick()
+        assertEquals(true, capturedQuoteFitOnePage)
     }
 }
 

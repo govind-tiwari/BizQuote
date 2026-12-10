@@ -1058,6 +1058,35 @@ fun BizQuoteAuthenticatedWorkspace(
 
         if (rootQuotationPreview != null) {
             val previewState = rootQuotationPreview!!
+            val exportRootQuotation: (Quotation, Boolean, Boolean, Boolean, Boolean) -> Unit =
+                { q, asInvoice, onlyShowHeaderFooter, fitOnePage, shareWhatsApp ->
+                    scope.launch {
+                        PdfAndWhatsAppHelper.generateQuotationPdfAsync(
+                            context = context,
+                            quotation = q,
+                            businessProfile = currentBusinessProfile,
+                            isInvoice = asInvoice,
+                            onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
+                            fitToSinglePage = fitOnePage
+                        ).onSuccess { export ->
+                            if (shareWhatsApp) {
+                                PdfAndWhatsAppHelper.sendQuotationToWhatsApp(
+                                    context = context,
+                                    quotation = q,
+                                    businessProfile = currentBusinessProfile,
+                                    exportResult = export,
+                                    isInvoice = asInvoice
+                                )
+                            } else {
+                                viewModel.showMessage("${if (asInvoice) "Invoice" else "Quotation"} PDF saved to ${export.savedToDownloadsPath}")
+                                PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                            }
+                        }.onFailure { err ->
+                            val action = if (shareWhatsApp) "share via WhatsApp" else "export PDF"
+                            viewModel.showMessage(AppErrorHandler.mapException(err, action).userSummary)
+                        }
+                    }
+                }
             QuotationDetailPreviewDialog(
                 quotation = previewState.quotation,
                 businessProfile = currentBusinessProfile,
@@ -1070,41 +1099,16 @@ fun BizQuoteAuthenticatedWorkspace(
                     }
                 },
                 onDownloadPdf = { q, asInvoice, onlyShowHeaderFooter ->
-                    scope.launch {
-                        PdfAndWhatsAppHelper.generateQuotationPdfAsync(
-                            context = context,
-                            quotation = q,
-                            businessProfile = currentBusinessProfile,
-                            isInvoice = asInvoice,
-                            onlyShowHeaderFooterOverride = onlyShowHeaderFooter
-                        ).onSuccess { export ->
-                            viewModel.showMessage("${if (asInvoice) "Invoice" else "Quotation"} PDF saved to ${export.savedToDownloadsPath}")
-                            PdfAndWhatsAppHelper.openOrSharePdf(context, export)
-                        }.onFailure { err ->
-                            viewModel.showMessage(AppErrorHandler.mapException(err, "export PDF").userSummary)
-                        }
-                    }
+                    exportRootQuotation(q, asInvoice, onlyShowHeaderFooter, false, false)
                 },
                 onSendWhatsApp = { q, asInvoice, onlyShowHeaderFooter ->
-                    scope.launch {
-                        PdfAndWhatsAppHelper.generateQuotationPdfAsync(
-                            context = context,
-                            quotation = q,
-                            businessProfile = currentBusinessProfile,
-                            isInvoice = asInvoice,
-                            onlyShowHeaderFooterOverride = onlyShowHeaderFooter
-                        ).onSuccess { export ->
-                            PdfAndWhatsAppHelper.sendQuotationToWhatsApp(
-                                context = context,
-                                quotation = q,
-                                businessProfile = currentBusinessProfile,
-                                exportResult = export,
-                                isInvoice = asInvoice
-                            )
-                        }.onFailure { err ->
-                            viewModel.showMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
-                        }
-                    }
+                    exportRootQuotation(q, asInvoice, onlyShowHeaderFooter, false, true)
+                },
+                onDownloadPdfWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                    exportRootQuotation(q, asInvoice, onlyShowHeaderFooter, fitOnePage, false)
+                },
+                onSendWhatsAppWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                    exportRootQuotation(q, asInvoice, onlyShowHeaderFooter, fitOnePage, true)
                 },
                 useDialogWindow = false
             )
@@ -1113,43 +1117,39 @@ fun BizQuoteAuthenticatedWorkspace(
         if (newlyCreatedWarrantyPreview != null) {
             val createdWarranty = newlyCreatedWarrantyPreview!!
             val resolvedInvoiceDetails = WarrantyInvoiceResolver.resolve(createdWarranty, quotationsList)
-            WarrantyCertificatePreviewDialog(
-                warranty = createdWarranty,
-                businessProfile = currentBusinessProfile,
-                onDownloadPdf = {
-                    scope.launch {
-                        PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
-                            context = context,
-                            warranty = createdWarranty,
-                            businessProfile = currentBusinessProfile,
-                            resolvedInvoiceDetails = resolvedInvoiceDetails
-                        ).onSuccess { export ->
-                            viewModel.showMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
-                            PdfAndWhatsAppHelper.openOrSharePdf(context, export)
-                        }.onFailure { err ->
-                            viewModel.showMessage(AppErrorHandler.mapException(err, "export warranty PDF").userSummary)
-                        }
-                    }
-                },
-                onSendWhatsApp = {
-                    scope.launch {
-                        PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
-                            context = context,
-                            warranty = createdWarranty,
-                            businessProfile = currentBusinessProfile,
-                            resolvedInvoiceDetails = resolvedInvoiceDetails
-                        ).onSuccess { export ->
+            val exportRootWarranty: (Boolean, Boolean) -> Unit = { fitOnePage, shareWhatsApp ->
+                scope.launch {
+                    PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
+                        context = context,
+                        warranty = createdWarranty,
+                        businessProfile = currentBusinessProfile,
+                        resolvedInvoiceDetails = resolvedInvoiceDetails,
+                        fitToSinglePage = fitOnePage
+                    ).onSuccess { export ->
+                        if (shareWhatsApp) {
                             PdfAndWhatsAppHelper.sendWarrantyToWhatsApp(
                                 context = context,
                                 warranty = createdWarranty,
                                 businessProfile = currentBusinessProfile,
                                 exportResult = export
                             )
-                        }.onFailure { err ->
-                            viewModel.showMessage(AppErrorHandler.mapException(err, "share warranty via WhatsApp").userSummary)
+                        } else {
+                            viewModel.showMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
+                            PdfAndWhatsAppHelper.openOrSharePdf(context, export)
                         }
+                    }.onFailure { err ->
+                        val action = if (shareWhatsApp) "share warranty via WhatsApp" else "export warranty PDF"
+                        viewModel.showMessage(AppErrorHandler.mapException(err, action).userSummary)
                     }
-                },
+                }
+            }
+            WarrantyCertificatePreviewDialog(
+                warranty = createdWarranty,
+                businessProfile = currentBusinessProfile,
+                onDownloadPdf = { exportRootWarranty(false, false) },
+                onSendWhatsApp = { exportRootWarranty(false, true) },
+                onDownloadPdfWithPageMode = { fitOnePage -> exportRootWarranty(fitOnePage, false) },
+                onSendWhatsAppWithPageMode = { fitOnePage -> exportRootWarranty(fitOnePage, true) },
                 onDismiss = { newlyCreatedWarrantyPreview = null },
                 useDialogWindow = false,
                 quotations = quotationsList,

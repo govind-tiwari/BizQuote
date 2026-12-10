@@ -229,7 +229,8 @@ fun QuotationsDashboardScreen(
 
     fun exportWarrantyAsync(
         warranty: WarrantyCertificate,
-        shareToWhatsApp: Boolean
+        shareToWhatsApp: Boolean,
+        fitToSinglePage: Boolean = false
     ) {
         if (exportingPdfLabel != null) return
         exportingPdfLabel = "Preparing Warranty Certificate PDF..."
@@ -240,7 +241,8 @@ fun QuotationsDashboardScreen(
                 context = context,
                 warranty = warranty,
                 businessProfile = businessProfile,
-                resolvedInvoiceDetails = resolvedInvoiceDetails
+                resolvedInvoiceDetails = resolvedInvoiceDetails,
+                fitToSinglePage = fitToSinglePage
             )
             exportingPdfLabel = null
             res.onSuccess { export ->
@@ -274,7 +276,8 @@ fun QuotationsDashboardScreen(
         quotation: Quotation,
         isInvoice: Boolean,
         shareToWhatsApp: Boolean,
-        onlyShowHeaderFooterOverride: Boolean? = null
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        fitToSinglePage: Boolean = false
     ) {
         if (exportingPdfLabel != null) return
         exportingPdfLabel = if (isInvoice) "Preparing Invoice PDF..." else "Preparing Quotation PDF..."
@@ -284,7 +287,8 @@ fun QuotationsDashboardScreen(
                 quotation = quotation,
                 businessProfile = businessProfile,
                 isInvoice = isInvoice,
-                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride
+                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+                fitToSinglePage = fitToSinglePage
             )
             exportingPdfLabel = null
             res.onSuccess { export ->
@@ -1036,6 +1040,12 @@ fun QuotationsDashboardScreen(
             businessProfile = businessProfile,
             onDownloadPdf = { exportWarrantyAsync(targetWarranty, shareToWhatsApp = false) },
             onSendWhatsApp = { exportWarrantyAsync(targetWarranty, shareToWhatsApp = true) },
+            onDownloadPdfWithPageMode = { fitOnePage ->
+                exportWarrantyAsync(targetWarranty, shareToWhatsApp = false, fitToSinglePage = fitOnePage)
+            },
+            onSendWhatsAppWithPageMode = { fitOnePage ->
+                exportWarrantyAsync(targetWarranty, shareToWhatsApp = true, fitToSinglePage = fitOnePage)
+            },
             onDismiss = { previewWarranty = null },
             quotations = allQuotations,
             onEditWarranty = {
@@ -1069,6 +1079,24 @@ fun QuotationsDashboardScreen(
                     isInvoice = asInvoice,
                     shareToWhatsApp = true,
                     onlyShowHeaderFooterOverride = onlyShowHeaderFooter
+                )
+            },
+            onDownloadPdfWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                exportQuotationAsync(
+                    quotation = q,
+                    isInvoice = asInvoice,
+                    shareToWhatsApp = false,
+                    onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
+                    fitToSinglePage = fitOnePage
+                )
+            },
+            onSendWhatsAppWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                exportQuotationAsync(
+                    quotation = q,
+                    isInvoice = asInvoice,
+                    shareToWhatsApp = true,
+                    onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
+                    fitToSinglePage = fitOnePage
                 )
             }
         )
@@ -3945,6 +3973,45 @@ fun QuotationBuilderScreen(
                         onShowMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
                     }
                 }
+            },
+            onDownloadPdfWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                exportingBuilderPdfLabel = if (asInvoice) "Generating Tax Invoice PDF..." else "Generating Quotation PDF..."
+                builderScope.launch {
+                    val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
+                        context = context,
+                        quotation = q,
+                        businessProfile = businessProfile,
+                        isInvoice = asInvoice,
+                        onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
+                        fitToSinglePage = fitOnePage
+                    )
+                    exportingBuilderPdfLabel = null
+                    res.onSuccess { export ->
+                        onShowMessage("PDF saved to ${export.savedToDownloadsPath}")
+                        PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                    }.onFailure { err ->
+                        onShowMessage(AppErrorHandler.mapException(err, "export PDF").userSummary)
+                    }
+                }
+            },
+            onSendWhatsAppWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                exportingBuilderPdfLabel = "Preparing WhatsApp PDF..."
+                builderScope.launch {
+                    val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
+                        context = context,
+                        quotation = q,
+                        businessProfile = businessProfile,
+                        isInvoice = asInvoice,
+                        onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
+                        fitToSinglePage = fitOnePage
+                    )
+                    exportingBuilderPdfLabel = null
+                    res.onSuccess { export ->
+                        PdfAndWhatsAppHelper.sendQuotationToWhatsApp(context, q, businessProfile, export, isInvoice = asInvoice)
+                    }.onFailure { err ->
+                        onShowMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
+                    }
+                }
             }
         )
     }
@@ -3978,7 +4045,9 @@ fun QuotationDetailPreviewDialog(
     onConvertToInvoice: ((Quotation) -> Unit)? = null,
     onDownloadPdf: (Quotation, Boolean, Boolean) -> Unit,
     onSendWhatsApp: (Quotation, Boolean, Boolean) -> Unit,
-    useDialogWindow: Boolean = false
+    useDialogWindow: Boolean = false,
+    onDownloadPdfWithPageMode: ((Quotation, Boolean, Boolean, Boolean) -> Unit)? = null,
+    onSendWhatsAppWithPageMode: ((Quotation, Boolean, Boolean, Boolean) -> Unit)? = null
 ) {
     val isConverted = quotation.isConvertedToInvoice()
     var showAsInvoice by remember(quotation.id, isConverted, initialShowAsInvoice) {
@@ -4003,6 +4072,16 @@ fun QuotationDetailPreviewDialog(
         mutableStateOf(businessProfile?.onlyShowHeaderFooter ?: true)
     }
     val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
+    val layoutMetrics = remember(quotation, businessProfile, showAsInvoice, onlyShowHeaderFooter) {
+        PdfAndWhatsAppHelper.measureQuotationLayout(
+            quotation = quotation,
+            businessProfile = businessProfile,
+            isInvoice = showAsInvoice,
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooter
+        )
+    }
+    var fitToSinglePage by remember(quotation.id, showAsInvoice) { mutableStateOf(false) }
+
     val docNumber = if (showAsInvoice) {
         quotation.invoiceNumber.ifBlank { quotation.quoteNumber }
     } else {
@@ -4109,11 +4188,16 @@ fun QuotationDetailPreviewDialog(
                                         )
                                     }
                                     Text(
-                                        text = "A4 READY",
+                                        text = when {
+                                            layoutMetrics.exceedsSinglePage && fitToSinglePage -> "1 PAGE • CUSTOM"
+                                            layoutMetrics.exceedsSinglePage -> "${layoutMetrics.standardPageCount} PAGES • A4"
+                                            else -> "A4 READY"
+                                        },
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        modifier = Modifier.testTag("quotation_preview_page_format_label")
                                     )
                                 }
                             }
@@ -4225,7 +4309,14 @@ fun QuotationDetailPreviewDialog(
 
                                 val pdfButton: @Composable (Modifier) -> Unit = { btnModifier ->
                                     Button(
-                                        onClick = { onDownloadPdf(quotation, showAsInvoice, onlyShowHeaderFooter) },
+                                        onClick = {
+                                            val callback = onDownloadPdfWithPageMode
+                                            if (callback != null) {
+                                                callback(quotation, showAsInvoice, onlyShowHeaderFooter, fitToSinglePage)
+                                            } else {
+                                                onDownloadPdf(quotation, showAsInvoice, onlyShowHeaderFooter)
+                                            }
+                                        },
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.primary,
@@ -4260,7 +4351,14 @@ fun QuotationDetailPreviewDialog(
 
                                 val whatsappButton: @Composable (Modifier) -> Unit = { btnModifier ->
                                     Button(
-                                        onClick = { onSendWhatsApp(quotation, showAsInvoice, onlyShowHeaderFooter) },
+                                        onClick = {
+                                            val callback = onSendWhatsAppWithPageMode
+                                            if (callback != null) {
+                                                callback(quotation, showAsInvoice, onlyShowHeaderFooter, fitToSinglePage)
+                                            } else {
+                                                onSendWhatsApp(quotation, showAsInvoice, onlyShowHeaderFooter)
+                                            }
+                                        },
                                         shape = RoundedCornerShape(12.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = statusColors.whatsappContainer,
@@ -4318,7 +4416,7 @@ fun QuotationDetailPreviewDialog(
             }
         ) { innerPadding ->
             // Center Mini A4 Quotation Sheet cleanly bounded between TopBar & BottomBar
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -4326,8 +4424,84 @@ fun QuotationDetailPreviewDialog(
                     .verticalScroll(rememberScrollState())
                     .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 24.dp)
                     .testTag("quotation_preview_scroll_container"),
-                contentAlignment = Alignment.TopCenter
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (layoutMetrics.exceedsSinglePage) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (fitToSinglePage) 1.5.dp else 1.dp,
+                            color = if (fitToSinglePage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 680.dp)
+                            .testTag("quotation_preview_exceeds_page_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (fitToSinglePage) {
+                                    "1 Page (Custom Content Format)"
+                                } else {
+                                    "Exceeds 1 Page (${layoutMetrics.standardPageCount} Pages • Standard A4)"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (fitToSinglePage) {
+                                    "Page format is adjusted to fit all content onto 1 single continuous page (${PdfAndWhatsAppHelper.PDF_PAGE_WIDTH} × ${layoutMetrics.singlePageCustomHeight} pt)."
+                                } else {
+                                    "This document spans ${layoutMetrics.standardPageCount} pages. Select \"Make 1 Page\" to adjust the page format to fit all content on a single page."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = fitToSinglePage,
+                                    onClick = { fitToSinglePage = !fitToSinglePage },
+                                    label = {
+                                        Text(
+                                            text = "Make 1 Page (Custom Format)",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (fitToSinglePage) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("quotation_preview_fit_one_page_toggle")
+                                )
+                                FilterChip(
+                                    selected = !fitToSinglePage,
+                                    onClick = { fitToSinglePage = false },
+                                    label = {
+                                        Text(
+                                            text = "${layoutMetrics.standardPageCount} Pages (A4)",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (!fitToSinglePage) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("quotation_preview_standard_pages_toggle")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = PureWhite,

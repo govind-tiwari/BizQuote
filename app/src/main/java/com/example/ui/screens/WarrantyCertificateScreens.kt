@@ -118,6 +118,7 @@ import com.example.data.WarrantyCertificate
 import com.example.data.WarrantyDateHelper
 import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
+import com.example.util.PdfAndWhatsAppHelper
 import java.text.NumberFormat
 import java.util.Locale
 import com.example.ui.components.ActionableErrorCard
@@ -2566,7 +2567,9 @@ fun WarrantyCertificatePreviewDialog(
     useDialogWindow: Boolean = false,
     quotations: List<Quotation> = emptyList(),
     onEditWarranty: (() -> Unit)? = null,
-    nowMillis: Long = System.currentTimeMillis()
+    nowMillis: Long = System.currentTimeMillis(),
+    onDownloadPdfWithPageMode: ((Boolean) -> Unit)? = null,
+    onSendWhatsAppWithPageMode: ((Boolean) -> Unit)? = null
 ) {
     val semantic = LocalSemanticStatusColors.current
     val canEditWarranty = remember(warranty, nowMillis) {
@@ -2575,6 +2578,15 @@ fun WarrantyCertificatePreviewDialog(
     val resolvedInvoiceDetails = remember(warranty, quotations) {
         WarrantyInvoiceResolver.resolve(warranty, quotations)
     }
+    val layoutMetrics = remember(warranty, businessProfile, resolvedInvoiceDetails) {
+        PdfAndWhatsAppHelper.measureWarrantyLayout(
+            warranty = warranty,
+            businessProfile = businessProfile,
+            resolvedInvoiceDetails = resolvedInvoiceDetails
+        )
+    }
+    var fitToSinglePage by remember(warranty.id) { mutableStateOf(false) }
+
     val logoBitmap = remember(businessProfile?.logoBase64) {
         businessProfile?.logoBase64?.takeIf { it.isNotBlank() }?.let {
             ImageBrandingHelper.base64ToBitmap(it)?.asImageBitmap()
@@ -2717,7 +2729,14 @@ fun WarrantyCertificatePreviewDialog(
                         @Composable
                         fun DownloadPdfActionButton(modifier: Modifier) {
                             Button(
-                                onClick = onDownloadPdf,
+                                onClick = {
+                                    val callback = onDownloadPdfWithPageMode
+                                    if (callback != null) {
+                                        callback(fitToSinglePage)
+                                    } else {
+                                        onDownloadPdf()
+                                    }
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
@@ -2752,7 +2771,14 @@ fun WarrantyCertificatePreviewDialog(
                         @Composable
                         fun WhatsAppActionButton(modifier: Modifier) {
                             Button(
-                                onClick = onSendWhatsApp,
+                                onClick = {
+                                    val callback = onSendWhatsAppWithPageMode
+                                    if (callback != null) {
+                                        callback(fitToSinglePage)
+                                    } else {
+                                        onSendWhatsApp()
+                                    }
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = semantic.whatsappContainer,
@@ -2814,6 +2840,90 @@ fun WarrantyCertificatePreviewDialog(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Multi-page detection: Give user option to make it 1 custom-height page
+                if (layoutMetrics.exceedsSinglePage) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(
+                            width = if (fitToSinglePage) 1.5.dp else 1.dp,
+                            color = if (fitToSinglePage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("warranty_preview_exceeds_page_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (fitToSinglePage) {
+                                        "1 Page (Custom Content Format)"
+                                    } else {
+                                        "Exceeds 1 Page (${layoutMetrics.standardPageCount} Pages • Standard A4)"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("warranty_preview_page_format_label")
+                                )
+                            }
+                            Text(
+                                text = if (fitToSinglePage) {
+                                    "Page format is adjusted to fit all warranty content onto 1 single continuous page (${PdfAndWhatsAppHelper.PDF_PAGE_WIDTH} × ${layoutMetrics.singlePageCustomHeight} pt)."
+                                } else {
+                                    "This warranty certificate spans ${layoutMetrics.standardPageCount} pages. Select \"Make 1 Page\" to adjust the page format to fit all content on a single page."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = fitToSinglePage,
+                                    onClick = { fitToSinglePage = !fitToSinglePage },
+                                    label = {
+                                        Text(
+                                            text = "Make 1 Page (Custom Format)",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (fitToSinglePage) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("warranty_preview_fit_one_page_toggle")
+                                )
+                                FilterChip(
+                                    selected = !fitToSinglePage,
+                                    onClick = { fitToSinglePage = false },
+                                    label = {
+                                        Text(
+                                            text = "${layoutMetrics.standardPageCount} Pages (A4)",
+                                            fontSize = 12.sp,
+                                            fontWeight = if (!fitToSinglePage) FontWeight.SemiBold else FontWeight.Normal
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("warranty_preview_standard_pages_toggle")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 7-Day Edit Window Status / Locked Notice
                 if (onEditWarranty != null) {
                     Surface(

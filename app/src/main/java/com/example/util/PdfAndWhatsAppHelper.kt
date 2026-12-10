@@ -43,11 +43,23 @@ object PdfAndWhatsAppHelper {
     internal const val PDF_FOOTER_MAX_HEIGHT = 150f
     internal const val PDF_FOOTER_TOP_SPACING = 12f
 
+    internal const val PDF_UNBOUNDED_MEASURE_HEIGHT = 100_000
+
     data class PdfExportResult(
         val file: File,
         val contentUri: Uri,
-        val savedToDownloadsPath: String
+        val savedToDownloadsPath: String,
+        val pageCount: Int = 1,
+        val pageHeightPt: Int = PDF_PAGE_HEIGHT
     )
+
+    data class PdfLayoutMetrics(
+        val standardPageCount: Int,
+        val singlePageCustomHeight: Int
+    ) {
+        val exceedsSinglePage: Boolean
+            get() = standardPageCount > 1
+    }
 
     data class FullWidthHeaderLayout(
         val srcRect: Rect,
@@ -59,10 +71,26 @@ object PdfAndWhatsAppHelper {
         fun finishPage()
     }
 
-    private class PdfDocumentPageSink(private val pdfDoc: PdfDocument) : PdfPageSink {
-        private var currentPage: PdfDocument.Page? = null
+    private class NoOpMeasurePageSink : PdfPageSink {
+        private val scratchCanvas = Canvas(Bitmap.createBitmap(1, 1, Bitmap.Config.ALPHA_8))
+        var lastStartedPageHeight: Int = PDF_PAGE_HEIGHT
+            private set
 
         override fun startPage(pageNumber: Int, width: Int, height: Int): Canvas {
+            lastStartedPageHeight = height
+            return scratchCanvas
+        }
+
+        override fun finishPage() = Unit
+    }
+
+    private class PdfDocumentPageSink(private val pdfDoc: PdfDocument) : PdfPageSink {
+        private var currentPage: PdfDocument.Page? = null
+        var lastStartedPageHeight: Int = PDF_PAGE_HEIGHT
+            private set
+
+        override fun startPage(pageNumber: Int, width: Int, height: Int): Canvas {
+            lastStartedPageHeight = height
             val page = pdfDoc.startPage(
                 PdfDocument.PageInfo.Builder(width, height, pageNumber).create()
             )
@@ -352,6 +380,49 @@ object PdfAndWhatsAppHelper {
      * - Footer Banner is rendered ONLY on the LAST page of the document.
      */
     /**
+     * Measures how many standard A4 pages a Quotation/Invoice requires and calculates the exact
+     * custom single-page height required to fit all content onto 1 page without splitting.
+     */
+    fun measureQuotationLayout(
+        quotation: Quotation,
+        businessProfile: BusinessProfile?,
+        isInvoice: Boolean = false,
+        onlyShowHeaderFooterOverride: Boolean? = null
+    ): PdfLayoutMetrics {
+        val standardSink = NoOpMeasurePageSink()
+        val standardPages = renderQuotationDocument(
+            pageSink = standardSink,
+            quotation = quotation,
+            businessProfile = businessProfile,
+            isInvoice = isInvoice,
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+            fitToSinglePage = false
+        )
+        if (standardPages <= 1) {
+            return PdfLayoutMetrics(
+                standardPageCount = 1,
+                singlePageCustomHeight = PDF_PAGE_HEIGHT
+            )
+        }
+        var measuredSingleHeight = PDF_PAGE_HEIGHT
+        val singleSink = NoOpMeasurePageSink()
+        renderQuotationDocument(
+            pageSink = singleSink,
+            quotation = quotation,
+            businessProfile = businessProfile,
+            isInvoice = isInvoice,
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+            fitToSinglePage = false,
+            customPageHeightOverride = PDF_UNBOUNDED_MEASURE_HEIGHT,
+            onMeasuredSinglePageHeight = { h -> measuredSingleHeight = h }
+        )
+        return PdfLayoutMetrics(
+            standardPageCount = standardPages,
+            singlePageCustomHeight = measuredSingleHeight.coerceAtLeast(PDF_PAGE_HEIGHT + 1)
+        )
+    }
+
+    /**
      * Off-main-thread wrapper around [generateQuotationPdf] so PDF rendering, Base64 decoding,
      * and MediaStore/file writes never block Compose UI frames.
      */
@@ -360,14 +431,16 @@ object PdfAndWhatsAppHelper {
         quotation: Quotation,
         businessProfile: BusinessProfile?,
         isInvoice: Boolean = false,
-        onlyShowHeaderFooterOverride: Boolean? = null
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        fitToSinglePage: Boolean = false
     ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
         generateQuotationPdf(
             context = context,
             quotation = quotation,
             businessProfile = businessProfile,
             isInvoice = isInvoice,
-            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+            fitToSinglePage = fitToSinglePage
         )
     }
 
@@ -376,16 +449,19 @@ object PdfAndWhatsAppHelper {
         quotation: Quotation,
         businessProfile: BusinessProfile?,
         isInvoice: Boolean = false,
-        onlyShowHeaderFooterOverride: Boolean? = null
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        fitToSinglePage: Boolean = false
     ): Result<PdfExportResult> {
         val pdfDoc = PdfDocument()
         return try {
-            renderQuotationDocument(
-                pageSink = PdfDocumentPageSink(pdfDoc),
+            val sink = PdfDocumentPageSink(pdfDoc)
+            val totalPages = renderQuotationDocument(
+                pageSink = sink,
                 quotation = quotation,
                 businessProfile = businessProfile,
                 isInvoice = isInvoice,
-                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride
+                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+                fitToSinglePage = fitToSinglePage
             )
 
             // Save to cacheDir/quotations/ for FileProvider sharing
@@ -419,7 +495,9 @@ object PdfAndWhatsAppHelper {
                 PdfExportResult(
                     file = pdfFile,
                     contentUri = contentUri,
-                    savedToDownloadsPath = savedPath
+                    savedToDownloadsPath = savedPath,
+                    pageCount = totalPages,
+                    pageHeightPt = sink.lastStartedPageHeight
                 )
             )
         } catch (e: Exception) {
@@ -434,10 +512,22 @@ object PdfAndWhatsAppHelper {
         quotation: Quotation,
         businessProfile: BusinessProfile?,
         isInvoice: Boolean = false,
-        onlyShowHeaderFooterOverride: Boolean? = null
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        fitToSinglePage: Boolean = false,
+        customPageHeightOverride: Int? = null,
+        onMeasuredSinglePageHeight: ((Int) -> Unit)? = null
     ): Int {
         val pageWidth = PDF_PAGE_WIDTH
-        val pageHeight = PDF_PAGE_HEIGHT
+        val pageHeight = when {
+            customPageHeightOverride != null -> customPageHeightOverride
+            fitToSinglePage -> measureQuotationLayout(
+                quotation = quotation,
+                businessProfile = businessProfile,
+                isInvoice = isInvoice,
+                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride
+            ).singlePageCustomHeight
+            else -> PDF_PAGE_HEIGHT
+        }
         val margin = PDF_CONTENT_MARGIN
         val rightEdge = pageWidth - margin
 
@@ -1111,6 +1201,9 @@ object PdfAndWhatsAppHelper {
             canvas.drawText("Authorized Signatory", sigCenterX, salutationTopY + 82f, sigLabelPaint)
 
             currentY = salutationTopY + salutationAndSignatureHeight
+            onMeasuredSinglePageHeight?.invoke(
+                kotlin.math.ceil(currentY + lastPageFooterReservedHeight + 16f).toInt().coerceAtLeast(PDF_PAGE_HEIGHT)
+            )
 
             // 8. Footer Image Banner — Drawn ONLY on the LAST Page of the Document
             drawLastPageFooter(canvas, currentPageNumber)
@@ -1247,6 +1340,49 @@ object PdfAndWhatsAppHelper {
     }
 
     /**
+     * Measures how many standard A4 pages a Warranty Certificate requires and calculates the exact
+     * custom single-page height required to fit all content onto 1 page without splitting.
+     */
+    fun measureWarrantyLayout(
+        warranty: WarrantyCertificate,
+        businessProfile: BusinessProfile?,
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
+    ): PdfLayoutMetrics {
+        val standardSink = NoOpMeasurePageSink()
+        val standardPages = renderWarrantyCertificateDocument(
+            pageSink = standardSink,
+            warranty = warranty,
+            businessProfile = businessProfile,
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+            resolvedInvoiceDetails = resolvedInvoiceDetails,
+            fitToSinglePage = false
+        )
+        if (standardPages <= 1) {
+            return PdfLayoutMetrics(
+                standardPageCount = 1,
+                singlePageCustomHeight = PDF_PAGE_HEIGHT
+            )
+        }
+        var measuredSingleHeight = PDF_PAGE_HEIGHT
+        val singleSink = NoOpMeasurePageSink()
+        renderWarrantyCertificateDocument(
+            pageSink = singleSink,
+            warranty = warranty,
+            businessProfile = businessProfile,
+            onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+            resolvedInvoiceDetails = resolvedInvoiceDetails,
+            fitToSinglePage = false,
+            customPageHeightOverride = PDF_UNBOUNDED_MEASURE_HEIGHT,
+            onMeasuredSinglePageHeight = { h -> measuredSingleHeight = h }
+        )
+        return PdfLayoutMetrics(
+            standardPageCount = standardPages,
+            singlePageCustomHeight = measuredSingleHeight.coerceAtLeast(PDF_PAGE_HEIGHT + 1)
+        )
+    }
+
+    /**
      * Off-main-thread wrapper around [generateWarrantyCertificatePdf].
      */
     suspend fun generateWarrantyCertificatePdfAsync(
@@ -1254,14 +1390,16 @@ object PdfAndWhatsAppHelper {
         warranty: WarrantyCertificate,
         businessProfile: BusinessProfile?,
         onlyShowHeaderFooterOverride: Boolean? = null,
-        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
+        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null,
+        fitToSinglePage: Boolean = false
     ): Result<PdfExportResult> = withContext(Dispatchers.IO) {
         generateWarrantyCertificatePdf(
             context = context,
             warranty = warranty,
             businessProfile = businessProfile,
             onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
-            resolvedInvoiceDetails = resolvedInvoiceDetails
+            resolvedInvoiceDetails = resolvedInvoiceDetails,
+            fitToSinglePage = fitToSinglePage
         )
     }
 
@@ -1281,16 +1419,19 @@ object PdfAndWhatsAppHelper {
         warranty: WarrantyCertificate,
         businessProfile: BusinessProfile?,
         onlyShowHeaderFooterOverride: Boolean? = null,
-        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
+        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null,
+        fitToSinglePage: Boolean = false
     ): Result<PdfExportResult> {
         val pdfDoc = PdfDocument()
         return try {
-            renderWarrantyCertificateDocument(
-                pageSink = PdfDocumentPageSink(pdfDoc),
+            val sink = PdfDocumentPageSink(pdfDoc)
+            val totalPages = renderWarrantyCertificateDocument(
+                pageSink = sink,
                 warranty = warranty,
                 businessProfile = businessProfile,
                 onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
-                resolvedInvoiceDetails = resolvedInvoiceDetails
+                resolvedInvoiceDetails = resolvedInvoiceDetails,
+                fitToSinglePage = fitToSinglePage
             )
 
             val safeFileName = warranty.certificateNumber
@@ -1317,7 +1458,9 @@ object PdfAndWhatsAppHelper {
                 PdfExportResult(
                     file = pdfFile,
                     contentUri = contentUri,
-                    savedToDownloadsPath = savedPath
+                    savedToDownloadsPath = savedPath,
+                    pageCount = totalPages,
+                    pageHeightPt = sink.lastStartedPageHeight
                 )
             )
         } catch (e: Exception) {
@@ -1332,10 +1475,22 @@ object PdfAndWhatsAppHelper {
         warranty: WarrantyCertificate,
         businessProfile: BusinessProfile?,
         onlyShowHeaderFooterOverride: Boolean? = null,
-        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null
+        resolvedInvoiceDetails: ResolvedWarrantyInvoiceDetails? = null,
+        fitToSinglePage: Boolean = false,
+        customPageHeightOverride: Int? = null,
+        onMeasuredSinglePageHeight: ((Int) -> Unit)? = null
     ): Int {
         val pageWidth = PDF_PAGE_WIDTH
-        val pageHeight = PDF_PAGE_HEIGHT
+        val pageHeight = when {
+            customPageHeightOverride != null -> customPageHeightOverride
+            fitToSinglePage -> measureWarrantyLayout(
+                warranty = warranty,
+                businessProfile = businessProfile,
+                onlyShowHeaderFooterOverride = onlyShowHeaderFooterOverride,
+                resolvedInvoiceDetails = resolvedInvoiceDetails
+            ).singlePageCustomHeight
+            else -> PDF_PAGE_HEIGHT
+        }
         val margin = PDF_CONTENT_MARGIN
         val rightEdge = pageWidth - margin
 
@@ -1851,6 +2006,10 @@ object PdfAndWhatsAppHelper {
                 textAlign = Paint.Align.CENTER
             }
             canvas.drawText("Authorized Signatory", sigCenterX, sigTopY + 82f, sigLabelPaint)
+            currentY = sigTopY + sigHeight
+            onMeasuredSinglePageHeight?.invoke(
+                kotlin.math.ceil(currentY + lastPageFooterReservedHeight + 16f).toInt().coerceAtLeast(PDF_PAGE_HEIGHT)
+            )
 
             // 8. Footer Banner on last page only
             drawLastPageFooter(canvas, currentPageNumber)
