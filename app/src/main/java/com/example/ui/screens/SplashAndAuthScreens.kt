@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudDone
@@ -69,6 +72,10 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.util.AppErrorHandler
 import com.example.util.ProductAnalytics
@@ -79,12 +86,58 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.Co
 import com.google.firebase.Firebase
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+
+private fun isOAuthConfigurationFailureMessage(rawMsg: String): Boolean {
+    return rawMsg.contains("28444") ||
+        rawMsg.contains("Developer console", ignoreCase = true) ||
+        rawMsg.contains("not set up", ignoreCase = true) ||
+        rawMsg.contains("not authorized", ignoreCase = true) ||
+        rawMsg.contains("DEVELOPER_ERROR", ignoreCase = true) ||
+        rawMsg.contains("reauth failed", ignoreCase = true) ||
+        rawMsg.contains("10:") ||
+        rawMsg.contains("[16]")
+}
+
+fun getRuntimeSigningCertificateFingerprints(context: Context): Pair<String, String>? {
+    return runCatching {
+        val packageManager = context.packageManager
+        val packageName = context.packageName
+        val signatureBytes: ByteArray? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val packageInfo = packageManager.getPackageInfo(
+                packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+            val signingInfo = packageInfo.signingInfo
+            val signatures = if (signingInfo?.hasMultipleSigners() == true) {
+                signingInfo.apkContentsSigners
+            } else {
+                signingInfo?.signingCertificateHistory
+            }
+            signatures?.firstOrNull()?.toByteArray()
+        } else {
+            @Suppress("DEPRECATION")
+            val packageInfo = packageManager.getPackageInfo(
+                packageName,
+                PackageManager.GET_SIGNATURES
+            )
+            @Suppress("DEPRECATION")
+            packageInfo.signatures?.firstOrNull()?.toByteArray()
+        }
+        if (signatureBytes == null || signatureBytes.isEmpty()) return@runCatching null
+        val sha1 = MessageDigest.getInstance("SHA-1").digest(signatureBytes)
+            .joinToString(":") { "%02X".format(it) }
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(signatureBytes)
+            .joinToString(":") { "%02X".format(it) }
+        sha1 to sha256
+    }.getOrNull()
+}
 
 // ============================================================================
 // SPLASH SCREEN — Fast (~300ms), Theme-Aware, Respects System Bar Polarity
@@ -291,11 +344,69 @@ fun onGoogleSignInClicked(
                 onAuthError("Unexpected credential type")
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val rawMsg = listOfNotNull(e.errorMessage?.toString(), e.message).joinToString(" | ")
+            if (isOAuthConfigurationFailureMessage(rawMsg)) {
+                val runtimeCerts = getRuntimeSigningCertificateFingerprints(context)
+                val certDetails = if (runtimeCerts != null) {
+                    "\nInstalled APK SHA-1: ${runtimeCerts.first}\nSHA-256: ${runtimeCerts.second}"
+                } else ""
+                Log.e("Auth", "Google OAuth configuration error (${e.type}): $rawMsg $certDetails", e)
+                onAuthError(
+                    "Google Sign-In was blocked by Google Play Services due to an OAuth / signing certificate configuration mismatch.$certDetails"
+                )
+            } else {
+                Log.w("Auth", "Google Sign-In cancelled or dismissed (${e.type}): $rawMsg", e)
+                onAuthCancelled()
+            }
+        } catch (e: NoCredentialException) {
+            val rawMsg = listOfNotNull(e.errorMessage?.toString(), e.message).joinToString(" | ")
+            Log.w("Auth", "No Google credential available (${e.type}): $rawMsg", e)
+            onAuthError(
+                "No Google account is available for sign-in on this device. Add a Google account in device Settings and try again."
+            )
+        } catch (e: GetCredentialProviderConfigurationException) {
+            val rawMsg = listOfNotNull(e.errorMessage?.toString(), e.message).joinToString(" | ")
+            Log.e("Auth", "Credential provider configuration error (${e.type}): $rawMsg", e)
+            onAuthError(
+                "Google Play Services sign-in provider is unavailable on this device. Update Google Play Services and try again."
+            )
+        } catch (e: GetCredentialUnsupportedException) {
+            val rawMsg = listOfNotNull(e.errorMessage?.toString(), e.message).joinToString(" | ")
+            Log.e("Auth", "Credential Manager unsupported (${e.type}): $rawMsg", e)
+            onAuthError(
+                "Google Sign-In via Credential Manager is not supported on this device. Update Google Play Services and try again."
+            )
+        } catch (e: GetCredentialException) {
+            val rawMsg = listOfNotNull(e.errorMessage?.toString(), e.message).joinToString(" | ")
+            if (isOAuthConfigurationFailureMessage(rawMsg)) {
+                val runtimeCerts = getRuntimeSigningCertificateFingerprints(context)
+                val certDetails = if (runtimeCerts != null) {
+                    "\nInstalled APK SHA-1: ${runtimeCerts.first}\nSHA-256: ${runtimeCerts.second}"
+                } else ""
+                Log.e("Auth", "Google OAuth configuration error (${e.type}): $rawMsg $certDetails", e)
+                onAuthError(
+                    "Google Sign-In failed due to an OAuth / signing certificate mismatch.$certDetails"
+                )
+            } else {
+                Log.w("Auth", "Google Sign-In credential error (${e.type}): $rawMsg", e)
+                val mapped = AppErrorHandler.mapException(e, "sign in with Google")
+                onAuthError(mapped.userSummary)
+            }
         } catch (e: Exception) {
-            val mapped = AppErrorHandler.mapException(e, "sign in with Google")
-            onAuthError(mapped.userSummary)
+            val rawMsg = e.message.orEmpty()
+            if (isOAuthConfigurationFailureMessage(rawMsg)) {
+                val runtimeCerts = getRuntimeSigningCertificateFingerprints(context)
+                val certDetails = if (runtimeCerts != null) {
+                    "\nInstalled APK SHA-1: ${runtimeCerts.first}\nSHA-256: ${runtimeCerts.second}"
+                } else ""
+                Log.e("Auth", "Google OAuth configuration failure: $rawMsg $certDetails", e)
+                onAuthError(
+                    "Google Sign-In failed due to an OAuth / signing certificate mismatch.$certDetails"
+                )
+            } else {
+                val mapped = AppErrorHandler.mapException(e, "sign in with Google")
+                onAuthError(mapped.userSummary)
+            }
         }
     }
 }
@@ -471,12 +582,14 @@ fun AuthScreen(
                             .fillMaxWidth()
                             .testTag("auth_error_banner")
                     ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(14.dp)
-                        )
+                        SelectionContainer {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
                     }
                 }
 
