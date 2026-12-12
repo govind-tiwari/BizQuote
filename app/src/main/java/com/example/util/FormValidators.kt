@@ -328,8 +328,8 @@ object FormValidators {
         mimeType: String?,
         sizeBytes: Long?
     ): ValidationResult {
-        val allowedMimes = setOf("image/png", "image/jpeg", "image/jpg", "image/webp")
-        val allowedExts = setOf("png", "jpg", "jpeg", "webp")
+        val allowedMimes = setOf("image/png", "image/jpeg", "image/jpg", "image/webp", "image/heic", "image/heif")
+        val allowedExts = setOf("png", "jpg", "jpeg", "webp", "heic", "heif")
         val lowerMime = mimeType?.lowercase(Locale.US)?.trim().orEmpty()
         val ext = fileName?.substringAfterLast('.', "")?.lowercase(Locale.US)?.trim().orEmpty()
 

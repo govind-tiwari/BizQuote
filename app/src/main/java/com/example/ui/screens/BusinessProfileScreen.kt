@@ -46,11 +46,14 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
@@ -71,6 +74,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -222,7 +226,7 @@ fun BusinessProfileScreen(
     var footerBase64 by remember { mutableStateOf("") }
     var onlyShowHeaderFooter by remember { mutableStateOf(true) }
 
-    var activePickerSlot by remember { mutableStateOf(BrandingSlot.LOGO) }
+    var activePickerSlot by rememberSaveable { mutableStateOf(BrandingSlot.LOGO) }
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingClearSlot by remember { mutableStateOf<BrandingSlot?>(null) }
     var showSignaturePadDialog by remember { mutableStateOf(false) }
@@ -375,10 +379,7 @@ fun BusinessProfileScreen(
         onShowMessage(feedback)
     }
 
-    // Zero-permission Android Photo Picker -> validates format/size, opens ImageCropperDialog
-    val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
+    fun handlePickedImageUri(uri: Uri?) {
         if (uri != null) {
             brandingUploadError = null
             ImageBrandingHelper.validateAndDecodeImageUri(context, uri, 1280)
@@ -391,6 +392,28 @@ fun BusinessProfileScreen(
                     onShowMessage(mapped.userSummary)
                 }
         }
+    }
+
+    // Zero-permission Android Photo Picker -> validates format/size, opens ImageCropperDialog
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> handlePickedImageUri(uri) }
+
+    // Zero-permission Storage Access Framework image file picker (Downloads, Drive, Files)
+    val documentImagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri -> handlePickedImageUri(uri) }
+
+    fun launchSignaturePhotoUpload() {
+        activePickerSlot = BrandingSlot.SIGNATURE
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
+    fun launchSignatureFileUpload() {
+        activePickerSlot = BrandingSlot.SIGNATURE
+        documentImagePickerLauncher.launch(arrayOf("image/*"))
     }
 
     val logoBitmap = remember(logoBase64) { ImageBrandingHelper.base64ToImageBitmap(logoBase64) }
@@ -931,6 +954,191 @@ fun BusinessProfileScreen(
                             FieldErrorText(profileErrors["bankDetails"])
                         }
 
+                        // Quick Authorized Signature Upload / Draw Card right inside Business Profile
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Authorized Signature",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Upload an image (PNG/JPG) or draw on screen for PDFs",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (sigBitmap != null) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            BrandingActionPill(
+                                                label = "Crop",
+                                                containerColor = semanticColors.successContainer,
+                                                contentColor = semanticColors.onSuccessContainer,
+                                                testTagValue = "info_signature_crop_button",
+                                                onClick = {
+                                                    ImageBrandingHelper.base64ToBitmap(signatureBase64)?.let { bmp ->
+                                                        activePickerSlot = BrandingSlot.SIGNATURE
+                                                        pendingCropBitmap = bmp
+                                                    }
+                                                }
+                                            )
+                                            BrandingActionPill(
+                                                label = "Remove",
+                                                containerColor = semanticColors.dangerContainer,
+                                                contentColor = semanticColors.onDangerContainer,
+                                                testTagValue = "info_signature_clear",
+                                                onClick = { pendingClearSlot = BrandingSlot.SIGNATURE }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(72.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (sigBitmap != null) Color.White else MaterialTheme.colorScheme.surface)
+                                        .drawBehind {
+                                            drawRoundRect(
+                                                color = dashedOutlineColor,
+                                                style = Stroke(
+                                                    width = 1.dp.toPx(),
+                                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                                                ),
+                                                cornerRadius = CornerRadius(10.dp.toPx())
+                                            )
+                                        }
+                                        .clickable { launchSignaturePhotoUpload() },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (sigBitmap != null) {
+                                        Image(
+                                            bitmap = sigBitmap,
+                                            contentDescription = "Authorized Signature Preview",
+                                            contentScale = ContentScale.Fit,
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(6.dp)
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Tap to upload signature image",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        onClick = { launchSignaturePhotoUpload() },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("info_signature_upload_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Upload,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = if (sigBitmap != null) "Replace" else "Upload",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = { launchSignatureFileUpload() },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("info_signature_file_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.FolderOpen,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Files",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
+
+                                    Surface(
+                                        onClick = { showSignaturePadDialog = true },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("info_signature_draw_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "Draw",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         Button(
                             onClick = {
                                 val effectiveBusinessName = businessName.trim().ifBlank { "My Business" }
@@ -1224,7 +1432,7 @@ fun BusinessProfileScreen(
                                         cornerRadius = CornerRadius(12.dp.toPx())
                                     )
                                 }
-                                .clickable { showSignaturePadDialog = true },
+                                .clickable { launchSignaturePhotoUpload() },
                             contentAlignment = Alignment.Center
                         ) {
                             if (sigBitmap != null) {
@@ -1238,7 +1446,7 @@ fun BusinessProfileScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "Tap to draw or upload signature",
+                                    text = "Tap to upload signature image or draw below",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1247,26 +1455,58 @@ fun BusinessProfileScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
-                                onClick = {
-                                    activePickerSlot = BrandingSlot.SIGNATURE
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                },
+                                onClick = { launchSignaturePhotoUpload() },
                                 shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .testTag("branding_signature_pick_button")
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Upload,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = if (sigBitmap != null) "Replace Sign" else "Upload Sign",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = { launchSignatureFileUpload() },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("branding_signature_file_pick_button")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.FolderOpen,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Files",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
@@ -1282,10 +1522,18 @@ fun BusinessProfileScreen(
                                     .heightIn(min = 48.dp)
                                     .testTag("branding_signature_secondary_button")
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = "Draw",
                                         style = MaterialTheme.typography.labelLarge,
@@ -1698,6 +1946,10 @@ fun BusinessProfileScreen(
     if (showSignaturePadDialog) {
         SignaturePadDialog(
             onDismiss = { showSignaturePadDialog = false },
+            onUploadImageRequested = {
+                showSignaturePadDialog = false
+                launchSignaturePhotoUpload()
+            },
             onSignatureCaptured = { base64Sig ->
                 autoSaveBranding(
                     newSignature = base64Sig,
@@ -1841,6 +2093,7 @@ private fun BrandingActionPill(
 @Composable
 private fun SignaturePadDialog(
     onDismiss: () -> Unit,
+    onUploadImageRequested: () -> Unit,
     onSignatureCaptured: (String) -> Unit
 ) {
     val strokes = remember { mutableStateListOf<List<Offset>>() }
@@ -1852,7 +2105,7 @@ private fun SignaturePadDialog(
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
-                "Draw Authorized Signature",
+                "Authorized Signature",
                 color = MaterialTheme.colorScheme.onSurface
             )
         },
@@ -1862,7 +2115,7 @@ private fun SignaturePadDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Sign inside the white pad below using your finger or stylus.",
+                    text = "Sign inside the white pad below or upload a signature image from your device.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1938,11 +2191,25 @@ private fun SignaturePadDialog(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                    Text(
-                        text = "${strokes.size} stroke(s)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    TextButton(
+                        onClick = onUploadImageRequested,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("signature_pad_upload_image_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Upload,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "Upload Image",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
         },

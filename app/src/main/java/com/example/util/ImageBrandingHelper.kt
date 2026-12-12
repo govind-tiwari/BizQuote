@@ -143,9 +143,18 @@ object ImageBrandingHelper {
         val output = ByteArrayOutputStream()
         scaled.compress(Bitmap.CompressFormat.PNG, 90, output)
         var bytes = output.toByteArray()
-        if (bytes.size > 45_000) {
+        if (bytes.size > 75_000) {
             output.reset()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 78, output)
+            val flattened = if (scaled.hasAlpha()) {
+                Bitmap.createBitmap(scaled.width, scaled.height, Bitmap.Config.ARGB_8888).also { bg ->
+                    val c = Canvas(bg)
+                    c.drawColor(Color.WHITE)
+                    c.drawBitmap(scaled, 0f, 0f, null)
+                }
+            } else {
+                scaled
+            }
+            flattened.compress(Bitmap.CompressFormat.JPEG, 82, output)
             bytes = output.toByteArray()
         }
         return Base64.encodeToString(bytes, Base64.NO_WRAP).take(115000)
