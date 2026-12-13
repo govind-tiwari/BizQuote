@@ -1,0 +1,226 @@
+TAP version 13
+# Subtest: IST calendar month period boundary transitions cleanly at 00:00 IST (18:30 UTC)
+ok 1 - IST calendar month period boundary transitions cleanly at 00:00 IST (18:30 UTC)
+  ---
+  duration_ms: 1.831983
+  type: 'test'
+  ...
+# Subtest: Free monthly quota (10 quotes), 11th blocked, buying 1 credit unlocks 11th, 12th blocked, deleting quotes NEVER restores quota
+ok 2 - Free monthly quota (10 quotes), 11th blocked, buying 1 credit unlocks 11th, 12th blocked, deleting quotes NEVER restores quota
+  ---
+  duration_ms: 23.487502
+  type: 'test'
+  ...
+# Subtest: Monthly reset in IST restores 10 free quotations while preserving unconsumed purchased credits forever
+ok 3 - Monthly reset in IST restores 10 free quotations while preserving unconsumed purchased credits forever
+  ---
+  duration_ms: 1.905752
+  type: 'test'
+  ...
+# Subtest: Premium membership grants unlimited quotations without consuming free quota or credits, stacks on renewal, and auto-expires
+ok 4 - Premium membership grants unlimited quotations without consuming free quota or credits, stacks on renewal, and auto-expires
+  ---
+  duration_ms: 6.583983
+  type: 'test'
+  ...
+# Subtest: Concurrent quotation requests competing for 1 last remaining slot allow strictly 1 and reject the rest
+ok 5 - Concurrent quotation requests competing for 1 last remaining slot allow strictly 1 and reject the rest
+  ---
+  duration_ms: 1.55348
+  type: 'test'
+  ...
+# Subtest: Failed/pending payment grants zero entitlements and duplicate webhook/verify is idempotent
+ok 6 - Failed/pending payment grants zero entitlements and duplicate webhook/verify is idempotent
+  ---
+  duration_ms: 5.329115
+  type: 'test'
+  ...
+# Subtest: HTTP router enforces Bearer auth on GET /api/entitlements and POST /api/quotations and returns structured 403 QUOTA_EXCEEDED
+ok 7 - HTTP router enforces Bearer auth on GET /api/entitlements and POST /api/quotations and returns structured 403 QUOTA_EXCEEDED
+  ---
+  duration_ms: 4.673202
+  type: 'test'
+  ...
+# Subtest: POST /api/quotations enforces INR currency, computes exact 2-decimal numeric totals, rejects non-INR, and normalizes duplicate /api paths
+ok 8 - POST /api/quotations enforces INR currency, computes exact 2-decimal numeric totals, rejects non-INR, and normalizes duplicate /api paths
+  ---
+  duration_ms: 0.723808
+  type: 'test'
+  ...
+# Subtest: Warranty expiry calculation handles standard years and leap-day Feb 29 clamping deterministically
+ok 9 - Warranty expiry calculation handles standard years and leap-day Feb 29 clamping deterministically
+  ---
+  duration_ms: 0.938449
+  type: 'test'
+  ...
+# Subtest: Warranty entitlements: Free 5/month IST, 6th blocked even with purchased quotation credits, delete never restores, Premium unlimited, IST reset
+ok 10 - Warranty entitlements: Free 5/month IST, 6th blocked even with purchased quotation credits, delete never restores, Premium unlimited, IST reset
+  ---
+  duration_ms: 3.719268
+  type: 'test'
+  ...
+# Subtest: HTTP POST /api/warranties enforces Bearer auth, supports idempotent replay (200) without double consumption, and returns 403 when exhausted
+ok 11 - HTTP POST /api/warranties enforces Bearer auth, supports idempotent replay (200) without double consumption, and returns 403 when exhausted
+  ---
+  duration_ms: 2.881757
+  type: 'test'
+  ...
+# Subtest: HTTP GET & PATCH /api/warranties/:id loads and updates ALL warranty fields (including quantity, rate, invoice amount), preserves untouched fields, and enforces 7-day restriction
+ok 12 - HTTP GET & PATCH /api/warranties/:id loads and updates ALL warranty fields (including quantity, rate, invoice amount), preserves untouched fields, and enforces 7-day restriction
+  ---
+  duration_ms: 6.554215
+  type: 'test'
+  ...
+# Subtest: POST /api/create-order succeeds for Monthly Premium (₹100 = 10000 paise) and persists trusted order
+ok 13 - POST /api/create-order succeeds for Monthly Premium (₹100 = 10000 paise) and persists trusted order
+  ---
+  duration_ms: 7.084948
+  type: 'test'
+  ...
+# Subtest: POST /api/create-order rejects amount below 100 paise and rejects client amount tampering
+ok 14 - POST /api/create-order rejects amount below 100 paise and rejects client amount tampering
+  ---
+  duration_ms: 1.209323
+  type: 'test'
+  ...
+# Subtest: POST /api/create-order rejects missing or invalid authentication with 401
+ok 15 - POST /api/create-order rejects missing or invalid authentication with 401
+  ---
+  duration_ms: 0.673495
+  type: 'test'
+  ...
+# Subtest: POST /api/create-order handles Razorpay API failure safely without leaking credentials
+ok 16 - POST /api/create-order handles Razorpay API failure safely without leaking credentials
+  ---
+  duration_ms: 1.023996
+  type: 'test'
+  ...
+# Subtest: POST /api/verify-payment rejects missing verification fields with 400
+ok 17 - POST /api/verify-payment rejects missing verification fields with 400
+  ---
+  duration_ms: 0.990412
+  type: 'test'
+  ...
+# Subtest: POST /api/verify-payment rejects invalid HMAC signature with 400 and NEVER marks order paid
+ok 18 - POST /api/verify-payment rejects invalid HMAC signature with 400 and NEVER marks order paid
+  ---
+  duration_ms: 4.863073
+  type: 'test'
+  ...
+# Subtest: POST /api/verify-payment accepts valid signature, confirms captured status, activates plan, and handles duplicate verify idempotently
+ok 19 - POST /api/verify-payment accepts valid signature, confirms captured status, activates plan, and handles duplicate verify idempotently
+  ---
+  duration_ms: 3.313263
+  type: 'test'
+  ...
+# Subtest: POST /api/verify-payment rejects cross-user order verification with 404
+ok 20 - POST /api/verify-payment rejects cross-user order verification with 404
+  ---
+  duration_ms: 0.81266
+  type: 'test'
+  ...
+# Subtest: POST /api/verify-payment returns 202 PENDING when Razorpay payment is authorized but not yet captured
+ok 21 - POST /api/verify-payment returns 202 PENDING when Razorpay payment is authorized but not yet captured
+  ---
+  duration_ms: 1.76229
+  type: 'test'
+  ...
+# Subtest: POST /api/razorpay-webhook verifies signature, deduplicates events, and activates Monthly Premium on payment.captured
+ok 22 - POST /api/razorpay-webhook verifies signature, deduplicates events, and activates Monthly Premium on payment.captured
+  ---
+  duration_ms: 3.365425
+  type: 'test'
+  ...
+# Subtest: Router supports /paymentApi path prefix, stringified JSON bodies, Content-Type header, and OPTIONS preflight
+ok 23 - Router supports /paymentApi path prefix, stringified JSON bodies, Content-Type header, and OPTIONS preflight
+  ---
+  duration_ms: 1.04706
+  type: 'test'
+  ...
+# Subtest: createOrder reuses recent CREATED order for matching checkoutRef and avoids duplicate Razorpay calls
+ok 24 - createOrder reuses recent CREATED order for matching checkoutRef and avoids duplicate Razorpay calls
+  ---
+  duration_ms: 1.421427
+  type: 'test'
+  ...
+# Subtest: POST /api/verify-payment returns inline entitlement + X-Response-Time-Ms header
+ok 25 - POST /api/verify-payment returns inline entitlement + X-Response-Time-Ms header
+  ---
+  duration_ms: 2.131017
+  type: 'test'
+  ...
+# Subtest: GET /api/payment-status/:orderId reconciles interrupted order captured at Razorpay and blocks non-owners
+ok 26 - GET /api/payment-status/:orderId reconciles interrupted order captured at Razorpay and blocks non-owners
+  ---
+  duration_ms: 2.797814
+  type: 'test'
+  ...
+# Subtest: GET /api/payment-status re-checks a FAILED order: later captured retry is verified, otherwise stays FAILED
+ok 27 - GET /api/payment-status re-checks a FAILED order: later captured retry is verified, otherwise stays FAILED
+  ---
+  duration_ms: 1.272269
+  type: 'test'
+  ...
+# Subtest: firestoreStore.markOrderPending never downgrades a VERIFIED order (no second grant after webhook race)
+ok 28 - firestoreStore.markOrderPending never downgrades a VERIFIED order (no second grant after webhook race)
+  ---
+  duration_ms: 563.897374
+  type: 'test'
+  ...
+# Subtest: DEF-001 contract: GET /api/health preserves exact payload while still emitting X-Response-Time-Ms header
+ok 29 - DEF-001 contract: GET /api/health preserves exact payload while still emitting X-Response-Time-Ms header
+  ---
+  duration_ms: 6.510379
+  type: 'test'
+  ...
+# Subtest: DEF-001 contract: POST /api/create-order includes serverTimingMs in body and X-Response-Time-Ms header
+ok 30 - DEF-001 contract: POST /api/create-order includes serverTimingMs in body and X-Response-Time-Ms header
+  ---
+  duration_ms: 2.790601
+  type: 'test'
+  ...
+# Subtest: DEF-005 input validation: malformed percent-encoding in payment-status and warranties path params returns 400 instead of 500
+ok 31 - DEF-005 input validation: malformed percent-encoding in payment-status and warranties path params returns 400 instead of 500
+  ---
+  duration_ms: 2.567603
+  type: 'test'
+  ...
+# Subtest: DEF-003 DoS protection: Vercel adapter rejects request bodies exceeding MAX_REQUEST_BODY_BYTES with HTTP 413
+ok 32 - DEF-003 DoS protection: Vercel adapter rejects request bodies exceeding MAX_REQUEST_BODY_BYTES with HTTP 413
+  ---
+  duration_ms: 1117.235558
+  type: 'test'
+  ...
+# Subtest: Vercel adapter exports bodyParser:false, maxDuration:10 and handles health, auth 401, OPTIONS, and invalid webhook via default export with throwaway service account
+ok 33 - Vercel adapter exports bodyParser:false, maxDuration:10 and handles health, auth 401, OPTIONS, and invalid webhook via default export with throwaway service account
+  ---
+  duration_ms: 1087.487759
+  type: 'test'
+  ...
+# Subtest: Vercel adapter preserves exact raw body bytes across streamed chunks for webhook HMAC verification and dedupe
+ok 34 - Vercel adapter preserves exact raw body bytes across streamed chunks for webhook HMAC verification and dedupe
+  ---
+  duration_ms: 6.727937
+  type: 'test'
+  ...
+# Subtest: Vercel adapter extractPathname resolves catch-all /api/[...path] with req.query.path to /api/quotations
+ok 35 - Vercel adapter extractPathname resolves catch-all /api/[...path] with req.query.path to /api/quotations
+  ---
+  duration_ms: 1.017396
+  type: 'test'
+  ...
+# Subtest: Vercel config rewrites multi-segment /api/* routes and Vercel adapter handles GET/PATCH /api/warranties/:id and query fallback with PATCH CORS
+ok 36 - Vercel config rewrites multi-segment /api/* routes and Vercel adapter handles GET/PATCH /api/warranties/:id and query fallback with PATCH CORS
+  ---
+  duration_ms: 8.295206
+  type: 'test'
+  ...
+1..36
+# tests 36
+# suites 0
+# pass 36
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1810.259598

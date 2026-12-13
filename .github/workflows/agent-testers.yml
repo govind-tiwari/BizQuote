@@ -1,0 +1,180 @@
+name: BizQuote Mobile Agent Testers QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "mobile-agent-testers mode"
+        required: true
+        default: "explore"
+        type: choice
+        options:
+          - explore
+          - reproduce
+          - compare
+          - improve
+      brief:
+        description: "Brief file under qa-mobile-agent-testers/briefs/"
+        required: true
+        default: "explore.md"
+        type: string
+      persona:
+        description: "Persona key from qa-mobile-agent-testers/personas.yml"
+        required: true
+        default: "medium-mobile-light"
+        type: string
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/src/**"
+      - "functions/**"
+      - "firestore.rules"
+      - "qa-mobile-agent-testers/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-agent-testers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  local-fast-gates:
+    name: Fast JVM, Backend & Firestore Rules Gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run backend payment & entitlement tests
+        run: |
+          npm --prefix functions ci --no-fund --no-audit || npm --prefix functions install --no-fund --no-audit
+          node --test functions/test/*.test.js
+
+      - name: Run Android unit & Robolectric Compose tests
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Build Debug APK for emulator QA
+        run: ./gradlew :app:assembleDebug --console=plain
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bizquote-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+
+  mobile-agent-testers-android:
+    name: Live Emulator QA (mobile-agent-testers)
+    needs: local-fast-gates
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - persona: small-mobile-320dp
+            profile: pixel_4a
+            api_level: 35
+            dark_mode: "no"
+            font_scale: "1.0"
+          - persona: medium-mobile-dark-a11y
+            profile: pixel_7
+            api_level: 35
+            dark_mode: "yes"
+            font_scale: "1.5"
+          - persona: tablet-expanded
+            profile: pixel_tablet
+            api_level: 35
+            dark_mode: "no"
+            font_scale: "1.0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Debug APK
+        uses: actions/download-artifact@v4
+        with:
+          name: bizquote-debug-apk
+          path: artifacts/apk
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Claude Code CLI & mobile-agent-testers
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          git clone --depth 1 https://github.com/pierridotite/mobile-agent-testers.git /tmp/mobile-agent-testers
+
+      - name: Enable KVM group permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot Android Emulator and Execute mobile-agent-testers
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          REPORT_ENCRYPTION_KEY: ${{ secrets.REPORT_ENCRYPTION_KEY }}
+          QA_MODE: ${{ github.event.inputs.mode || 'explore' }}
+          QA_BRIEF: ${{ github.event.inputs.brief || 'explore.md' }}
+          QA_PERSONA: ${{ matrix.persona }}
+          QA_DARK_MODE: ${{ matrix.dark_mode }}
+          QA_FONT_SCALE: ${{ matrix.font_scale }}
+        with:
+          api-level: ${{ matrix.api_level }}
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            set -euo pipefail
+            mkdir -p qa-ci-output/${QA_PERSONA}
+
+            echo "Installing BizQuote debug APK (com.aistudio.bizquote.qtxrkp)..."
+            adb install -r artifacts/apk/app-debug.apk
+
+            echo "Applying persona settings: dark=${QA_DARK_MODE}, font_scale=${QA_FONT_SCALE}"
+            adb shell cmd uimode night "${QA_DARK_MODE}" || true
+            adb shell settings put system font_scale "${QA_FONT_SCALE}" || true
+
+            adb logcat -c
+            adb logcat -v time > qa-ci-output/${QA_PERSONA}/logcat.txt &
+            LOGCAT_PID=$!
+
+            BRIEF_PATH="qa-mobile-agent-testers/briefs/${QA_BRIEF}"
+            if [ ! -f "${BRIEF_PATH}" ]; then
+              BRIEF_PATH="qa-mobile-agent-testers/briefs/explore.md"
+            fi
+
+            echo "Running mobile-agent-testers mode=${QA_MODE} brief=${BRIEF_PATH} persona=${QA_PERSONA}"
+            cp -r /tmp/mobile-agent-testers/.claude .claude || true
+            claude --print "/${QA_MODE} --platform android --package com.aistudio.bizquote.qtxrkp --persona ${QA_PERSONA} --brief ${BRIEF_PATH}" \
+              > qa-ci-output/${QA_PERSONA}/agent_transcript.md 2>&1 || true
+
+            adb exec-out screencap -p > qa-ci-output/${QA_PERSONA}/final_screen.png || true
+            adb shell dumpsys meminfo com.aistudio.bizquote.qtxrkp > qa-ci-output/${QA_PERSONA}/meminfo.txt || true
+            kill "${LOGCAT_PID}" || true
+
+      - name: Upload Live Emulator QA Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mobile-agent-testers-${{ matrix.persona }}
+          path: qa-ci-output/${{ matrix.persona }}
+          retention-days: 14

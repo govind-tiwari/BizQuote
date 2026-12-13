@@ -7,9 +7,11 @@ import entitlementServiceModule from "../src/entitlementService.js";
 import firestoreStoreModule from "../src/firestoreStore.js";
 
 const { createHttpHandler } = httpRouterModule;
-const { createPaymentService } = paymentServiceModule;
+const { createPaymentService, PaymentHttpError } = paymentServiceModule;
 const { createEntitlementService } = entitlementServiceModule;
 const { createFirestorePaymentStore } = firestoreStoreModule;
+
+export const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB cap to prevent memory-exhaustion DoS
 
 export const DEFAULT_DATABASE_ID =
   "ai-studio-android-bizquote-1f2701de-e927-414e-ba9f-8cc50ceb2086";
@@ -49,12 +51,27 @@ export function ensureFirebaseAdmin(adminSdk = admin, env = process.env) {
  * Reads the exact raw bytes from an IncomingMessage / Readable stream.
  * Essential for Razorpay HMAC-SHA256 webhook signature verification.
  */
-export async function readRawBody(req) {
+export async function readRawBody(req, maxBytes = MAX_REQUEST_BODY_BYTES) {
   if (Buffer.isBuffer(req.rawBody)) {
+    if (req.rawBody.length > maxBytes) {
+      throw new PaymentHttpError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        `Request payload exceeds maximum allowed size of ${maxBytes} bytes.`
+      );
+    }
     return req.rawBody;
   }
   if (typeof req.rawBody === "string") {
-    return Buffer.from(req.rawBody, "utf8");
+    const buf = Buffer.from(req.rawBody, "utf8");
+    if (buf.length > maxBytes) {
+      throw new PaymentHttpError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        `Request payload exceeds maximum allowed size of ${maxBytes} bytes.`
+      );
+    }
+    return buf;
   }
   const method = String(req.method || "GET").toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
@@ -64,8 +81,18 @@ export async function readRawBody(req) {
     return Buffer.alloc(0);
   }
   const chunks = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8"));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      throw new PaymentHttpError(
+        413,
+        "PAYLOAD_TOO_LARGE",
+        `Request payload exceeds maximum allowed size of ${maxBytes} bytes.`
+      );
+    }
+    chunks.push(buf);
   }
   return Buffer.concat(chunks);
 }
@@ -229,7 +256,25 @@ export function createVercelHandler({
     const normalizedRes = normalizeResponse(res);
 
     const pathname = extractPathname(req);
-    const rawBuffer = await readRawBody(req);
+    let rawBuffer;
+    try {
+      rawBuffer = await readRawBody(req);
+    } catch (err) {
+      if (err instanceof PaymentHttpError) {
+        return normalizedRes.status(err.status).json({
+          error: {
+            code: err.code,
+            message: err.message,
+          },
+        });
+      }
+      return normalizedRes.status(400).json({
+        error: {
+          code: "INVALID_REQUEST_BODY",
+          message: "Could not read request body.",
+        },
+      });
+    }
     const rawText = rawBuffer.toString("utf8");
 
     try {

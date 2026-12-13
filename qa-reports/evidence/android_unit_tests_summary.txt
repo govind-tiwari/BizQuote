@@ -1,0 +1,35 @@
+com.example.ComprehensiveQaMatrixRobolectricTest: tests=9 fail=0 err=0 skip=0 time=15.325s
+  PERF_BENCHMARK_JVM: quote25ItemLayoutMs=181 (pages=2, singlePageHeightPt=1561), warrantyLayoutMs=24 (pages=1, singlePageHeightPt=842), backup200RoundtripMs=67 (bytes=91659)
+  WCAG_CONTRAST_REPORT:
+  minimalist_light: onBg=19.06, onSurface=19.90, mutedOnSurface=7.73, onPrimary=19.90, onErrorContainer=5.72
+  midnight_dark: onBg=19.06, onSurface=16.97, mutedOnSurface=6.91, onPrimary=19.06, onErrorContainer=11.08
+  ocean_slate: onBg=17.06, onSurface=17.85, mutedOnSurface=7.58, onPrimary=17.85, onErrorContainer=5.72
+  forest_emerald: onBg=14.13, onSurface=14.91, mutedOnSurface=10.31, onPrimary=9.72, onErrorContainer=5.72
+  warm_ivory: onBg=16.50, onSurface=17.49, mutedOnSurface=7.63, onPrimary=15.17, onErrorContainer=5.72
+  obsidian_emerald: onBg=18.00, onSurface=16.96, mutedOnSurface=6.92, onPrimary=10.35, onErrorContainer=11.08
+  LightSemantic.success=5.21
+  LightSemantic.info=5.57
+  LightSemantic.danger=5.72
+  LightSemantic.neutral=7.03
+  LightSemantic.whatsapp=5.02
+  DarkSemantic.success=7.58
+  DarkSemantic.info=7.13
+  DarkSemantic.danger=11.08
+  DarkSemantic.neutral=10.08
+  DarkSemantic.whatsapp=5.02
+com.example.CriticalBugRegressionTest: tests=9 fail=0 err=0 skip=0 time=3.771s
+com.example.ExampleRobolectricTest: tests=1 fail=0 err=0 skip=0 time=0.047s
+com.example.ExampleUnitTest: tests=1 fail=0 err=0 skip=0 time=0.001s
+com.example.FormValidatorsAndErrorHandlerTest: tests=14 fail=0 err=0 skip=0 time=0.023s
+com.example.PdfHeaderFullWidthRegressionTest: tests=4 fail=0 err=0 skip=0 time=6.403s
+com.example.PreviewCurrencyThemeNavRobolectricTest: tests=7 fail=0 err=0 skip=0 time=1.992s
+com.example.ProductUxAndFixesRobolectricTest: tests=5 fail=0 err=0 skip=0 time=8.089s
+com.example.QuotationProductWarrantyFixesRobolectricTest: tests=10 fail=0 err=0 skip=0 time=4.457s
+com.example.RazorpayPaymentIntegrationRobolectricTest: tests=9 fail=0 err=0 skip=0 time=1.321s
+com.example.StartupLaunchRegressionTest: tests=5 fail=0 err=0 skip=0 time=2.326s
+com.example.SubscriptionAndEntitlementRobolectricTest: tests=7 fail=0 err=0 skip=0 time=0.949s
+com.example.UiWorkflowsAndConfirmationsRobolectricTest: tests=22 fail=0 err=0 skip=0 time=6.567s
+com.example.UserPreferencesAndAppearanceTest: tests=10 fail=0 err=0 skip=0 time=0.388s
+com.example.WarrantyAndPremiumRobolectricTest: tests=11 fail=0 err=0 skip=0 time=1.557s
+com.example.WarrantyEditAndInvoiceDataTest: tests=12 fail=0 err=0 skip=0 time=14.004s
+TOTAL: 136 tests, 0 failures, 0 errors, 0 skipped across 16 test classes

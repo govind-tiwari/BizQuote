@@ -18,7 +18,9 @@ import com.example.data.QuoteLineItem
 import com.example.data.TermCondition
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,7 +88,7 @@ object DataBackupHelper {
                 put("quotePrefix", businessProfile.quotePrefix)
                 put("currency", CurrencyConfig.CODE_INR)
                 put("currencySymbol", CurrencyConfig.SYMBOL_INR)
-                put("passwordPin", businessProfile.passwordPin)
+                // Security: never export plaintext passwordPin in backup JSON files
                 put("onlyShowHeaderFooter", businessProfile.onlyShowHeaderFooter)
                 if (includeBannerImages) {
                     put("logoBase64", businessProfile.logoBase64)
@@ -436,10 +438,15 @@ object DataBackupHelper {
             )
             val fileName = buildBackupFileName()
 
-            // Save latest local backup copy inside app storage for 1-tap restore
-            val internalBackupsDir = File(context.filesDir, "backups").apply { mkdirs() }
-            val latestLocalFile = File(internalBackupsDir, LATEST_LOCAL_BACKUP_FILENAME)
+            // Save latest local backup copy inside user-isolated app storage for 1-tap restore
+            val latestLocalFile = resolveUserLatestBackupFile(context, userId)
+            latestLocalFile.parentFile?.mkdirs()
             latestLocalFile.writeText(jsonContent, Charsets.UTF_8)
+            // Remove any legacy unscoped backup file so another account on the device cannot read it
+            runCatching {
+                val legacyFile = File(File(context.filesDir, "backups"), LATEST_LOCAL_BACKUP_FILENAME)
+                if (legacyFile.exists()) legacyFile.delete()
+            }
 
             // Save timestamped file in cacheDir/quotations/ (already configured in FileProvider paths)
             val shareDir = File(context.cacheDir, "quotations").apply { mkdirs() }
@@ -543,34 +550,75 @@ object DataBackupHelper {
             if (!validation.isValid) {
                 return Result.failure(IllegalArgumentException(validation.errorMessage))
             }
-            val content = context.contentResolver.openInputStream(sourceUri)?.bufferedReader(Charsets.UTF_8)?.use {
-                it.readText()
+            val rawBytes = context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                readStreamWithLimit(
+                    inputStream = input,
+                    maxBytes = FormValidators.MAX_BACKUP_FILE_BYTES,
+                    limitExceededMessage = "Backup file is too large (max ${FormValidators.MAX_BACKUP_FILE_BYTES / (1024 * 1024)} MB)."
+                )
             } ?: return Result.failure(IllegalStateException("Could not open the selected backup file. Re-select a valid BizQuote .json file."))
+            val content = rawBytes.toString(Charsets.UTF_8)
             Result.success(content)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
 
+    internal fun readStreamWithLimit(
+        inputStream: InputStream,
+        maxBytes: Long,
+        limitExceededMessage: String
+    ): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val read = inputStream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw IllegalArgumentException(limitExceededMessage)
+            }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    private fun sanitizeUserScope(userId: String): String {
+        val cleaned = userId.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        return cleaned.take(64)
+    }
+
+    private fun resolveUserLatestBackupFile(context: Context, userId: String): File {
+        val scope = sanitizeUserScope(userId)
+        require(scope.isNotBlank()) { "Authenticated userId is required for local backup isolation." }
+        return File(File(File(context.filesDir, "backups"), scope), LATEST_LOCAL_BACKUP_FILENAME)
+    }
+
     /**
-     * Checks if there is a saved local backup in app storage and returns its metadata or content.
+     * Checks if there is a saved local backup scoped to [userId] in app storage.
      */
-    fun hasLatestLocalBackup(context: Context): Boolean {
-        val file = File(File(context.filesDir, "backups"), LATEST_LOCAL_BACKUP_FILENAME)
+    fun hasLatestLocalBackup(context: Context, userId: String = ""): Boolean {
+        if (sanitizeUserScope(userId).isBlank()) return false
+        val file = resolveUserLatestBackupFile(context, userId)
         return file.exists() && file.length() > 10L
     }
 
-    fun getLatestLocalBackupInfo(context: Context): String? {
-        val file = File(File(context.filesDir, "backups"), LATEST_LOCAL_BACKUP_FILENAME)
+    fun getLatestLocalBackupInfo(context: Context, userId: String = ""): String? {
+        if (sanitizeUserScope(userId).isBlank()) return null
+        val file = resolveUserLatestBackupFile(context, userId)
         if (!file.exists()) return null
         val formattedDate = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date(file.lastModified()))
         return "Latest local device backup: $formattedDate"
     }
 
-    fun readLatestLocalBackup(context: Context): Result<String> {
+    fun readLatestLocalBackup(context: Context, userId: String = ""): Result<String> {
         return try {
-            val file = File(File(context.filesDir, "backups"), LATEST_LOCAL_BACKUP_FILENAME)
-            require(file.exists()) { "No local backup found on device yet. Tap 'Backup to Local Storage' first." }
+            require(sanitizeUserScope(userId).isNotBlank()) {
+                "Sign in to access your account's local backup."
+            }
+            val file = resolveUserLatestBackupFile(context, userId)
+            require(file.exists()) { "No local backup found on device yet. Tap 'Save Backup to Device' first." }
             Result.success(file.readText(Charsets.UTF_8))
         } catch (e: Exception) {
             Result.failure(e)

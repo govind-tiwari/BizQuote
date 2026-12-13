@@ -307,8 +307,11 @@ class UserPreferencesStore(private val context: Context) {
             }
 
             val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                val raw = input.readBytes()
-                raw
+                com.example.util.DataBackupHelper.readStreamWithLimit(
+                    inputStream = input,
+                    maxBytes = FormValidators.MAX_FONT_FILE_BYTES,
+                    limitExceededMessage = "Font file is too large (max ${FormValidators.MAX_FONT_FILE_BYTES / (1024 * 1024)} MB)."
+                )
             } ?: return Result.failure(
                 IllegalArgumentException("Could not open the selected font file. Re-select a valid .ttf or .otf file.")
             )

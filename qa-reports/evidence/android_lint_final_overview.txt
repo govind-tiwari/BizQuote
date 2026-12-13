@@ -1,0 +1,13 @@
+Correctness
+2 warning AndroidGradlePluginVersion : Obsolete Android Gradle Plugin Version
+24 warning GradleDependency : Obsolete Gradle Dependency
+9 warning NewerVersionAvailable : Newer Library Versions Available
+Performance
+18 warning UnusedResources : Unused resources
+Usability:Icons
+5 warning IconLauncherShape : The launcher icon shape should use a distinct silhouette
+1 warning IconLocation : Image defined in density-independent drawable folder
+Productivity
+47 warning UseKtx : Use KTX extension function
+Included Additional Checks (30)
+Disabled Checks (41)

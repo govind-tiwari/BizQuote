@@ -1,0 +1,16 @@
+# 05 — Device & Persona Matrix
+
+All 10 personas are encoded in `qa-mobile-agent-testers/personas.yml`. Below is the exact execution coverage split between **Verified Locally (Robolectric / Backend / Emulator Rules)** and **Prepared for CI Live Emulator (`mobile-agent-testers`)**:
+
+| # | Persona ID | Viewport / Environment | Local Verification Status | CI Live Emulator Status | Key Findings / Notes |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| 1 | `small-mobile-320dp` | `320x568dp`, `xxhdpi`, Light | **VERIFIED (Robolectric)** — `AuthScreen` renders cleanly; `google_sign_in_button` scrollable & `>= 48.dp` | **BLOCKED (Prepared in CI)** | Zero clipping or crash on compact 320dp layout |
+| 2 | `medium-mobile-light` | `360x780dp`, `xxhdpi`, Light | **VERIFIED (Robolectric)** — 130+ Compose/workflow assertions across Dashboard, Builder, Catalog, Warranty, Settings | **BLOCKED (Prepared in CI)** | Baseline reference layout passes all Compose assertions |
+| 3 | `large-mobile-dark` | `411x915dp`, Dark (`MidnightDark`, `ObsidianEmerald`) | **VERIFIED (Robolectric + WCAG)** — All dark contrast ratios `6.91:1 – 19.06:1`; semantic badges `5.02:1 – 11.08:1` | **BLOCKED (Prepared in CI)** | Status bar light/dark polarity handled in `Theme.kt:136-137` |
+| 4 | `tablet-expanded` | `768x1024dp`, `xhdpi`, Light | **VERIFIED (Robolectric)** — `CustomersCrudScreen` empty state & `add_customer_fab` (`>= 48.dp`) render cleanly | **BLOCKED (Prepared in CI)** | Live orientation flip & `NavigationRail` visual review pending emulator |
+| 5 | `accessibility-200-font` | `360x780dp`, Dark, `fontScale = 2.0` | **VERIFIED (Robolectric)** — `AuthScreen` renders without crash; CTA scrollable & `>= 48.dp` | **BLOCKED (Prepared in CI)** | TalkBack focus traversal requires live emulator/device |
+| 6 | `rtl-locale-user` | `ldrtl-w411dp-h915dp-xxhdpi` | **VERIFIED (Robolectric)** — `LayoutDirection.Rtl` renders `AuthScreen` cleanly (`supportsRtl="true"`) | **BLOCKED (Prepared in CI)** | Visual mirror check of complex PDF preview & builder rows pending emulator |
+| 7 | `poor-network-offline` | Flaky / Offline Network | **PARTIALLY VERIFIED (Unit)** — `AppErrorHandler`, `FirestoreErrorHandler` (redacted), & `RazorpayPaymentClient` retry/error states tested | **BLOCKED (Prepared in CI)** | Real airplane-mode toggle during Firestore sync & checkout pending device |
+| 8 | `free-quota-exhausted` | Free Tier (10 quotes / 5 warranties used) | **VERIFIED (Backend + Firestore Rules + Robolectric)** — Server returns `403 QUOTA_EXCEEDED`; client forgery denied by Firestore rules | **BLOCKED (Prepared in CI)** | End-to-end UI transition into live Razorpay SDK sheet pending device |
+| 9 | `expired-premium-user` | Expired 30-day Monthly Premium | **VERIFIED (Backend + Robolectric)** — `PremiumExpiredBadge`, renewal history, & quota fallback verified in `SubscriptionAndEntitlementRobolectricTest` | **BLOCKED (Prepared in CI)** | Live renewal checkout flow pending device |
+| 10 | `multi-account-shared-device` | User A -> Sign Out -> User B | **VERIFIED (Robolectric + Firestore Rules)** — **DEF-002** discovered & fixed; User B can no longer see/restore User A's local backup or read User A's Firestore docs | **BLOCKED (Prepared in CI)** | Real multi-account Google Sign-In switch verification pending device |

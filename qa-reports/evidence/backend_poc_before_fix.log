@@ -1,0 +1,94 @@
+TAP version 13
+# Subtest: DEF-001 contract: GET /api/health preserves exact payload while still emitting X-Response-Time-Ms header
+not ok 1 - DEF-001 contract: GET /api/health preserves exact payload while still emitting X-Response-Time-Ms header
+  ---
+  duration_ms: 8.031773
+  type: 'test'
+  location: '/app/applet/functions/test/securityAndContract.test.js:102:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    
+      {
+        ok: true,
+    +   serverTimingMs: 1,
+        service: 'bizquote-razorpay-payments'
+      }
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected:
+    ok: true
+    service: 'bizquote-razorpay-payments'
+  actual:
+    ok: true
+    service: 'bizquote-razorpay-payments'
+    serverTimingMs: 1
+  operator: 'deepStrictEqual'
+  stack: |-
+    TestContext.<anonymous> (/app/applet/functions/test/securityAndContract.test.js:108:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
+  ...
+# Subtest: DEF-001 contract: POST /api/create-order includes serverTimingMs in body and X-Response-Time-Ms header
+ok 2 - DEF-001 contract: POST /api/create-order includes serverTimingMs in body and X-Response-Time-Ms header
+  ---
+  duration_ms: 2.284257
+  type: 'test'
+  ...
+# Subtest: DEF-005 input validation: malformed percent-encoding in payment-status and warranties path params returns 400 instead of 500
+not ok 3 - DEF-005 input validation: malformed percent-encoding in payment-status and warranties path params returns 400 instead of 500
+  ---
+  duration_ms: 0.929818
+  type: 'test'
+  location: '/app/applet/functions/test/securityAndContract.test.js:130:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    
+    500 !== 400
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 400
+  actual: 500
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/app/applet/functions/test/securityAndContract.test.js:142:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+# Subtest: DEF-003 DoS protection: Vercel adapter rejects request bodies exceeding MAX_REQUEST_BODY_BYTES with HTTP 413
+not ok 4 - DEF-003 DoS protection: Vercel adapter rejects request bodies exceeding MAX_REQUEST_BODY_BYTES with HTTP 413
+  ---
+  duration_ms: 566.425483
+  type: 'test'
+  location: '/app/applet/functions/test/securityAndContract.test.js:171:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    
+    + 'undefined'
+    - 'number'
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: 'number'
+  actual: 'undefined'
+  operator: 'strictEqual'
+  stack: |-
+    TestContext.<anonymous> (/app/applet/functions/test/securityAndContract.test.js:173:10)
+    async Test.run (node:internal/test_runner/test:1054:7)
+    async Test.processPendingSubtests (node:internal/test_runner/test:744:7)
+  ...
+1..4
+# tests 4
+# suites 0
+# pass 1
+# fail 3
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 804.627146

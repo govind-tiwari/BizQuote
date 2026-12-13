@@ -1,0 +1,14 @@
+# Starter Maestro Flow — Catalog & Quotation Entry Smoke (Requires authenticated QA session on Emulator)
+appId: com.aistudio.bizquote.qtxrkp
+---
+- launchApp
+- assertVisible: "Quotes"
+- tapOn: "Catalog"
+- assertVisible:
+    id: "add_customer_fab"
+- tapOn:
+    id: "add_customer_fab"
+- assertVisible: "Save"
+- pressKey: back
+- tapOn: "Quotes"
+- takeScreenshot: "02_quotes_dashboard_ready"

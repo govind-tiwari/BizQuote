@@ -175,9 +175,9 @@ fun DataBackupAndCloudSectionCard(
         "Cloud Backup • $stamp"
     }
     var cloudBackupLabel by remember { mutableStateOf(defaultCloudLabel) }
-    var lastLocalExport by remember { mutableStateOf<LocalBackupExportResult?>(null) }
-    var localBackupStatusInfo by remember {
-        mutableStateOf(DataBackupHelper.getLatestLocalBackupInfo(context))
+    var lastLocalExport by remember(userId) { mutableStateOf<LocalBackupExportResult?>(null) }
+    var localBackupStatusInfo by remember(userId) {
+        mutableStateOf(DataBackupHelper.getLatestLocalBackupInfo(context, userId))
     }
     var pendingDeleteSnapshot by remember { mutableStateOf<CloudBackupSnapshot?>(null) }
     var pendingRestoreRequest by remember { mutableStateOf<PendingRestoreRequest?>(null) }
@@ -370,7 +370,7 @@ fun DataBackupAndCloudSectionCard(
                             )
                             res.onSuccess { export ->
                                 lastLocalExport = export
-                                localBackupStatusInfo = DataBackupHelper.getLatestLocalBackupInfo(context)
+                                localBackupStatusInfo = DataBackupHelper.getLatestLocalBackupInfo(context, userId)
                                 onShowMessage("Full backup saved to ${export.savedDisplayPath}")
                             }.onFailure { err ->
                                 onShowMessage(AppErrorHandler.mapException(err, "save local backup").userSummary)
@@ -481,7 +481,7 @@ fun DataBackupAndCloudSectionCard(
 
                                     TextButton(
                                         onClick = {
-                                            val latestRes = DataBackupHelper.readLatestLocalBackup(context)
+                                            val latestRes = DataBackupHelper.readLatestLocalBackup(context, userId)
                                             latestRes.onSuccess { json ->
                                                 pendingRestoreRequest = PendingRestoreRequest(
                                                     sourceLabel = localBackupStatusInfo ?: "Latest local backup",

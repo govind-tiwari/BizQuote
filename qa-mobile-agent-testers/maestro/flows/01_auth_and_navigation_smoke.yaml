@@ -1,0 +1,11 @@
+# Starter Maestro Flow — Auth Screen Smoke (Un-executed in container; requires Android Emulator + Maestro CLI)
+appId: com.aistudio.bizquote.qtxrkp
+---
+- launchApp:
+    clearState: true
+- assertVisible:
+    id: "auth_screen"
+- assertVisible: "Welcome to BizQuote"
+- assertVisible:
+    id: "google_sign_in_button"
+- takeScreenshot: "01_auth_screen_cold_launch"

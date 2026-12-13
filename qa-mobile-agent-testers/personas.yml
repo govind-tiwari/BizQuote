@@ -1,0 +1,126 @@
+# BizQuote Device, Accessibility, Network & Entitlement Persona Matrix
+# Target Android Package: com.aistudio.bizquote.qtxrkp
+
+personas:
+  - id: small-mobile-320dp
+    name: Compact Budget Phone (320dp)
+    device_profile: pixel_4a
+    api_level: 35
+    width_dp: 320
+    height_dp: 568
+    theme: light
+    layout_direction: ltr
+    font_scale: 1.0
+    network: wifi
+    focus: Verify zero horizontal overflow, scrollable forms, and >=48dp touch targets on small screens.
+
+  - id: medium-mobile-light
+    name: Standard Android Phone (360dp Light)
+    device_profile: pixel_7
+    api_level: 35
+    width_dp: 360
+    height_dp: 780
+    theme: light
+    layout_direction: ltr
+    font_scale: 1.0
+    network: wifi
+    focus: Baseline golden-path E2E journeys for quotations, warranties, catalog, and backup.
+
+  - id: large-mobile-dark
+    name: Large Flagship Phone (411dp Dark)
+    device_profile: pixel_8_pro
+    api_level: 36
+    width_dp: 411
+    height_dp: 915
+    theme: dark
+    layout_direction: ltr
+    font_scale: 1.0
+    network: 5g
+    focus: Midnight Dark & Obsidian Emerald visual parity, status bar polarity, PDF preview readability.
+
+  - id: tablet-expanded
+    name: Android Tablet (768dp Expanded)
+    device_profile: pixel_tablet
+    api_level: 35
+    width_dp: 768
+    height_dp: 1024
+    theme: light
+    layout_direction: ltr
+    font_scale: 1.0
+    network: wifi
+    focus: Adaptive width constraints (widthIn(max=600dp)), dialog proportions, and landscape rotation.
+
+  - id: accessibility-200-font
+    name: Low-Vision Accessibility User (200% Font + TalkBack)
+    device_profile: pixel_7
+    api_level: 35
+    width_dp: 360
+    height_dp: 780
+    theme: dark
+    layout_direction: ltr
+    font_scale: 2.0
+    talkback: true
+    network: wifi
+    focus: Verify 2.0x text scaling without clipping, >=48dp interactive hit boxes, and TalkBack labels.
+
+  - id: rtl-locale-user
+    name: Right-to-Left Locale User
+    device_profile: pixel_7
+    api_level: 35
+    width_dp: 411
+    height_dp: 915
+    theme: light
+    layout_direction: rtl
+    font_scale: 1.0
+    network: wifi
+    focus: Verify mirrored navigation, list rows, icons, and form field alignment under RTL.
+
+  - id: poor-network-offline
+    name: Field Sales Rep on Flaky / Offline Network
+    device_profile: pixel_7
+    api_level: 35
+    width_dp: 360
+    height_dp: 780
+    theme: light
+    layout_direction: ltr
+    font_scale: 1.0
+    network: offline_and_3g_toggle
+    focus: Verify graceful error cards, Firestore offline cache behavior, and zero crashes when network drops.
+
+  - id: free-quota-exhausted
+    name: Free-Tier User at Monthly Quota Limit
+    device_profile: pixel_7
+    api_level: 35
+    width_dp: 360
+    height_dp: 780
+    theme: light
+    layout_direction: ltr
+    font_scale: 1.0
+    network: wifi
+    account_state: free_10_quotes_5_warranties_used
+    focus: Verify server-enforced 403 QUOTA_EXCEEDED paywall trigger and non-bypassable quota gates.
+
+  - id: expired-premium-user
+    name: Returning User With Expired Monthly Premium
+    device_profile: pixel_7
+    api_level: 35
+    width_dp: 360
+    height_dp: 780
+    theme: light
+    layout_direction: ltr
+    font_scale: 1.0
+    network: wifi
+    account_state: premium_expired
+    focus: Verify Expired badge, purchase history visibility, and clean renewal checkout flow.
+
+  - id: multi-account-shared-device
+    name: Shared-Device Account Switcher (Security Persona)
+    device_profile: pixel_7
+    api_level: 35
+    width_dp: 360
+    height_dp: 780
+    theme: light
+    layout_direction: ltr
+    font_scale: 1.0
+    network: wifi
+    focus: Sign in as User A -> save local backup -> sign out -> sign in as User B -> confirm zero data/backup leakage.

@@ -26,7 +26,30 @@ async function authenticateRequest(req, verifyIdToken) {
   }
 }
 
-function sendJson(res, statusCode, body, startedAtMs = null) {
+function safeDecodePathParam(rawSegment, paramLabel) {
+  try {
+    const decoded = decodeURIComponent(String(rawSegment || "")).trim();
+    if (!decoded) {
+      throw new PaymentHttpError(
+        400,
+        "INVALID_PATH_PARAMETER",
+        `${paramLabel} path parameter is required.`
+      );
+    }
+    return decoded;
+  } catch (err) {
+    if (err instanceof PaymentHttpError) {
+      throw err;
+    }
+    throw new PaymentHttpError(
+      400,
+      "INVALID_PATH_PARAMETER",
+      `Malformed URL encoding in ${paramLabel} path parameter.`
+    );
+  }
+}
+
+function sendJson(res, statusCode, body, startedAtMs = null, includeBodyTiming = false) {
   const durationMs = startedAtMs !== null ? Math.max(0, Date.now() - startedAtMs) : null;
   if (typeof res.set === "function") {
     res.set("Content-Type", "application/json; charset=utf-8");
@@ -35,6 +58,7 @@ function sendJson(res, statusCode, body, startedAtMs = null) {
     }
   }
   const finalBody =
+    includeBodyTiming &&
     durationMs !== null &&
     body &&
     typeof body === "object" &&
@@ -202,7 +226,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         }
         const user = await authenticateRequest(req, verifyIdToken);
         const warrantyId = warrantyItemMatch
-          ? decodeURIComponent(warrantyItemMatch[1])
+          ? safeDecodePathParam(warrantyItemMatch[1], "warrantyId")
           : queryWarrantyId;
         const result = await entitlementService.getAuthorizedWarranty({
           uid: user.uid,
@@ -223,7 +247,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         const body = parseJsonBody(req);
         const payload = body && typeof body.warranty === "object" ? body.warranty : body;
         const warrantyId = warrantyItemMatch
-          ? decodeURIComponent(warrantyItemMatch[1])
+          ? safeDecodePathParam(warrantyItemMatch[1], "warrantyId")
           : queryWarrantyId ||
             String((body && (body.warrantyId || body.id)) || (payload && payload.id) || "").trim();
         const result = await entitlementService.updateAuthorizedWarranty({
@@ -247,7 +271,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           clientAmountPaise: body.amountPaise,
           checkoutRef: body.checkoutRef,
         });
-        return sendJson(res, 200, result, startedAtMs);
+        return sendJson(res, 200, result, startedAtMs, true);
       }
 
       if (
@@ -276,7 +300,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           }
         }
         const statusCode = result.pending ? 202 : 200;
-        return sendJson(res, statusCode, result, startedAtMs);
+        return sendJson(res, statusCode, result, startedAtMs, true);
       }
 
       const paymentStatusMatch = normalizedPath.match(/^\/(?:api\/)?payment-status\/([^/]+)$/);
@@ -289,7 +313,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           );
         }
         const user = await authenticateRequest(req, verifyIdToken);
-        const orderId = decodeURIComponent(paymentStatusMatch[1]);
+        const orderId = safeDecodePathParam(paymentStatusMatch[1], "orderId");
         const result = await paymentService.getPaymentStatus({
           uid: user.uid,
           orderId,
@@ -308,7 +332,7 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
           }
         }
         const statusCode = result.pending ? 202 : 200;
-        return sendJson(res, statusCode, result, startedAtMs);
+        return sendJson(res, statusCode, result, startedAtMs, true);
       }
 
       if (

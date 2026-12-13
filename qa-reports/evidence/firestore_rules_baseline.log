@@ -1,0 +1,143 @@
+⬢  emulators: firebase-tools will drop support for Java version < 25 soon in firebase-tools@16. Please install a JDK at version 25 or above to get a compatible runtime.
+i  emulators: Starting emulators: firestore
+i  emulators: Detected demo project ID "demo-no-project", emulated services will use a demo configuration and attempts to access non-emulated services for this project will fail.
+i  firestore: Firestore Emulator logging to firestore-debug.log
+✔  firestore: Firestore Emulator was started in standard edition.
+✔  firestore: Firestore Emulator UI websocket is running on 9150.
+i  Running script: NODE_PATH=/tmp/rules-test/node_modules node --test firestore.test.js
+TAP version 13
+# [2026-12-13T11:44:08.507Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e5f error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'create' @ L8, false for 'create' @ L205, false for 'update' @ L8, false for 'update' @ L226
+# Subtest: Unauthenticated users cannot read or write any BizQuote collections
+ok 1 - Unauthenticated users cannot read or write any BizQuote collections
+  ---
+  duration_ms: 10856.509798
+  type: 'test'
+  ...
+# [2026-12-13T11:44:09.710Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e62 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, false for 'update' @ L226
+# [2026-12-13T11:44:09.793Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e60 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L226:24 for 'update' @ L226, false for 'update' @ L8, false for 'update' @ L226
+# Subtest: BusinessProfile: owner can create and partial-update; cross-user and shadow updates fail
+ok 2 - BusinessProfile: owner can create and partial-update; cross-user and shadow updates fail
+  ---
+  duration_ms: 1125.798864
+  type: 'test'
+  ...
+# [2026-12-13T11:44:10.709Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e63 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L281:26 for 'update' @ L281, false for 'update' @ L8, false for 'update' @ L281
+# Subtest: Customer, Product, and TermCondition CRUD: owner operations succeed (including optional contact details), invalid payloads fail
+ok 3 - Customer, Product, and TermCondition CRUD: owner operations succeed (including optional contact details), invalid payloads fail
+  ---
+  duration_ms: 1031.716873
+  type: 'test'
+  ...
+# [2026-12-13T11:44:11.098Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e67 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'create' @ L8, false for 'create' @ L325, false for 'update' @ L8, evaluation error at L327:26 for 'update' @ L327, false for 'create' @ L8, false for 'create' @ L325
+# [2026-12-13T11:44:11.609Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e6b error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L327:26 for 'update' @ L327, false for 'update' @ L8, false for 'update' @ L327
+# [2026-12-13T11:44:11.696Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e6c error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L327:26 for 'update' @ L327, false for 'update' @ L8, false for 'update' @ L327
+# Subtest: Quotation rules: direct client creation is denied (backend-only); owner can read, edit, convert to INVOICED, and delete server-created quotations
+ok 4 - Quotation rules: direct client creation is denied (backend-only); owner can read, edit, convert to INVOICED, and delete server-created quotations
+  ---
+  duration_ms: 894.825424
+  type: 'test'
+  ...
+# [2026-12-13T11:44:12.308Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e71 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, false for 'update' @ L354
+# [2026-12-13T11:44:12.321Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e72 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'delete' @ L8, false for 'delete' @ L354
+# [2026-12-13T11:44:12.339Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e73 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'create' @ L8, false for 'create' @ L361, false for 'update' @ L8, false for 'update' @ L361
+# [2026-12-13T11:44:12.406Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e74 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'delete' @ L8, false for 'delete' @ L368
+# [2026-12-13T11:44:12.421Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e75 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'delete' @ L8, false for 'delete' @ L347
+# [2026-12-13T11:44:12.503Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e76 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'create' @ L8, false for 'create' @ L205, false for 'update' @ L8, evaluation error at L226:24 for 'update' @ L226, false for 'create' @ L8, false for 'create' @ L205
+# [2026-12-13T11:44:12.603Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e77 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L226:24 for 'update' @ L226, false for 'update' @ L8, false for 'update' @ L226
+# [2026-12-13T11:44:12.619Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e78 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'delete' @ L8, false for 'delete' @ L239
+# Subtest: Razorpay Payments & Subscription Entitlements: owner can read own server-written records; client writes, profile deletion & entitlement forgery are denied
+ok 5 - Razorpay Payments & Subscription Entitlements: owner can read own server-written records; client writes, profile deletion & entitlement forgery are denied
+  ---
+  duration_ms: 915.764641
+  type: 'test'
+  ...
+# Subtest: CloudBackupSnapshot CRUD: owner can create, list, and delete full cloud backups; cross-user denied
+ok 6 - CloudBackupSnapshot CRUD: owner can create, list, and delete full cloud backups; cross-user denied
+  ---
+  duration_ms: 361.620536
+  type: 'test'
+  ...
+# [2026-12-13T11:44:13.134Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e7c error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L226:24 for 'update' @ L226, false for 'update' @ L8, false for 'update' @ L226
+# [2026-12-13T11:44:13.226Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e7d error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'create' @ L8, false for 'create' @ L272, false for 'update' @ L8, false for 'update' @ L281
+# [2026-12-13T11:44:13.294Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e7e error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'create' @ L8, false for 'create' @ L272, false for 'update' @ L8, false for 'update' @ L281
+# Subtest: Currency standardization rules: INR currency succeeds on profile & products while non-INR and string prices fail
+ok 7 - Currency standardization rules: INR currency succeeds on profile & products while non-INR and string prices fail
+  ---
+  duration_ms: 296.136933
+  type: 'test'
+  ...
+# [2026-12-13T11:44:13.618Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e7f error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'create' @ L8, false for 'create' @ L404, false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'create' @ L8, false for 'create' @ L404
+# [2026-12-13T11:44:14.005Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e83 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.028Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e84 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.099Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e85 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.119Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e86 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.141Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e87 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.212Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e88 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.234Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e89 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.312Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e8a error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.333Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e8b error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.409Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e8c error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.431Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e8d error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.518Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e8e error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.538Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e8f error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, evaluation error at L405:26 for 'update' @ L405, false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.629Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e90 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, false for 'update' @ L405
+# [2026-12-13T11:44:14.701Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e91 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'update' @ L8, false for 'update' @ L428
+# [2026-12-13T11:44:14.711Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e92 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'delete' @ L8, false for 'delete' @ L428
+# [2026-12-13T11:44:14.725Z]  @firebase/firestore: Firestore (12.19.0): GrpcConnection RPC 'Write' stream 0x123f0e93 error. Code: 7 Message: 7 PERMISSION_DENIED: 
+# false for 'delete' @ L8, false for 'delete' @ L435
+# Subtest: Warranty rules: warranty_terms owner CRUD allowed; warranties allow full-field edits within 7 days, reject edits after 7 days, and protect immutable audit & quota records
+ok 8 - Warranty rules: warranty_terms owner CRUD allowed; warranties allow full-field edits within 7 days, reject edits after 7 days, and protect immutable audit & quota records
+  ---
+  duration_ms: 1446.492208
+  type: 'test'
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 18060.182615
+✔  Script exited successfully (code 0)
+i  emulators: Shutting down emulators.
+i  firestore: Stopping Firestore Emulator
+i  hub: Stopping emulator hub
+i  logging: Stopping Logging Emulator
+⚠  emulators: firebase-tools will drop support for Java version < 25 soon in firebase-tools@16. Please install a JDK at version 25 or above to get a compatible runtime.

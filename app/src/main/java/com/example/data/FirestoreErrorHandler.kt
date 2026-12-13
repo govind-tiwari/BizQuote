@@ -16,25 +16,38 @@ enum class OperationType(val value: String) {
     WRITE("write"),
 }
 
+internal fun maskEmailForLogs(email: String?): String? {
+    val trimmed = email?.trim().orEmpty()
+    if (trimmed.isBlank()) return null
+    val atIndex = trimmed.indexOf('@')
+    if (atIndex <= 1 || atIndex == trimmed.lastIndex) return "***"
+    return "${trimmed.first()}***${trimmed.substring(atIndex)}"
+}
+
+internal fun maskUidForLogs(uid: String?): String? {
+    val trimmed = uid?.trim().orEmpty()
+    if (trimmed.isBlank()) return null
+    return if (trimmed.length <= 6) "***" else "${trimmed.take(4)}***${trimmed.takeLast(2)}"
+}
+
 fun handleFirestoreError(exception: Throwable, operationType: OperationType, path: String?): String {
     val causes = generateSequence(exception) { it.cause }
     val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
+    val currentUser = runCatching { FirebaseAuth.getInstance().currentUser }.getOrNull()
 
     val providerInfoList = currentUser?.providerData?.map { provider ->
         JSONObject().apply {
             put("providerId", provider.providerId)
-            put("email", provider.email)
+            put("email", maskEmailForLogs(provider.email))
         }
     } ?: emptyList()
 
     val authInfoJson = JSONObject().apply {
-        put("userId", currentUser?.uid)
-        put("email", currentUser?.email)
+        put("userId", maskUidForLogs(currentUser?.uid))
+        put("email", maskEmailForLogs(currentUser?.email))
         put("emailVerified", currentUser?.isEmailVerified)
         put("tenantId", currentUser?.tenantId)
         put("providerInfo", JSONArray(providerInfoList))
