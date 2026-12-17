@@ -16,7 +16,9 @@ import com.example.data.Product
 import com.example.data.Quotation
 import com.example.data.QuoteLineItem
 import com.example.data.TermCondition
+import com.example.data.WarrantyTerm
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -32,8 +34,11 @@ data class WorkspaceBackupBundle(
     val customers: List<Customer>,
     val products: List<Product>,
     val terms: List<TermCondition>,
-    val quotations: List<Quotation>
+    val quotations: List<Quotation>,
+    val warrantyTerms: List<WarrantyTerm> = emptyList()
 )
+
+class BackupTooLargeException(message: String) : Exception(message)
 
 data class LocalBackupExportResult(
     val file: File,
@@ -47,6 +52,9 @@ object DataBackupHelper {
 
     private const val LATEST_LOCAL_BACKUP_FILENAME = "BizQuote_Latest_Backup.json"
 
+    // Older versions cut logo and signature to this length in a reduced cloud backup, which broke the image
+    private const val LEGACY_CUT_IMAGE_LENGTH = 40000
+
     fun buildBackupFileName(now: Date = Date()): String {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(now)
         return "BizQuote_Backup_$stamp.json"
@@ -55,6 +63,7 @@ object DataBackupHelper {
     /**
      * Serializes the user's entire workspace (BusinessProfile, Customers, Products, Terms, Quotations/Invoices)
      * into a structured JSON string for Local Storage or Cloud Backup.
+     * Without banner images the image keys are left out, and a restore then keeps the present images.
      */
     fun serializeWorkspaceToJson(
         userId: String,
@@ -63,7 +72,8 @@ object DataBackupHelper {
         products: List<Product>,
         terms: List<TermCondition>,
         quotations: List<Quotation>,
-        includeBannerImages: Boolean = true
+        includeBannerImages: Boolean = true,
+        warrantyTerms: List<WarrantyTerm> = emptyList()
     ): String {
         val nowFormatted = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
         val root = JSONObject().apply {
@@ -95,12 +105,9 @@ object DataBackupHelper {
                     put("signatureBase64", businessProfile.signatureBase64)
                     put("headerBase64", businessProfile.headerBase64)
                     put("footerBase64", businessProfile.footerBase64)
-                } else {
-                    put("logoBase64", businessProfile.logoBase64.take(40000))
-                    put("signatureBase64", businessProfile.signatureBase64.take(40000))
-                    put("headerBase64", "")
-                    put("footerBase64", "")
                 }
+                if (businessProfile.upiId.isNotBlank()) put("upiId", businessProfile.upiId)
+                if (businessProfile.accentColorHex.isNotBlank()) put("accentColorHex", businessProfile.accentColorHex)
             }
             root.put("businessProfile", profileJson)
         }
@@ -203,12 +210,30 @@ object DataBackupHelper {
                     put("discountAmount", CurrencyConfig.roundAmount(q.discountAmount))
                     put("grandTotal", CurrencyConfig.roundAmount(q.grandTotal))
                     put("notes", q.notes)
+                    if (q.customerTaxId.isNotBlank()) put("customerTaxId", q.customerTaxId)
+                    if (q.amountReceived > 0.0) put("amountReceived", CurrencyConfig.roundAmount(q.amountReceived))
+                    if (q.dueDate.isNotBlank()) put("dueDate", q.dueDate)
                 }
             )
         }
         root.put("quotations", quotationsArray)
 
-        return root.toString(2)
+        // 6. Warranty Terms
+        val warrantyTermsArray = JSONArray()
+        warrantyTerms.forEach { t ->
+            warrantyTermsArray.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("content", t.content)
+                    put("defaultSelected", t.defaultSelected)
+                    put("isActive", t.isActive)
+                }
+            )
+        }
+        root.put("warrantyTerms", warrantyTermsArray)
+
+        return root.toString()
     }
 
     /**
@@ -225,6 +250,10 @@ object DataBackupHelper {
 
             val profileObj = root.optJSONObject("businessProfile")
             val restoredProfile = profileObj?.let { p ->
+                val isLegacyReducedBackup = p.optString("headerBase64").isBlank() && p.optString("footerBase64").isBlank()
+                fun readImage(key: String): String = p.optString(key, "")
+                    .takeUnless { isLegacyReducedBackup && it.length == LEGACY_CUT_IMAGE_LENGTH }
+                    .orEmpty()
                 BusinessProfile(
                     userId = targetUserId,
                     businessName = p.optString("businessName", "My Business"),
@@ -239,11 +268,13 @@ object DataBackupHelper {
                     currency = CurrencyConfig.CODE_INR,
                     currencySymbol = CurrencyConfig.SYMBOL_INR,
                     passwordPin = p.optString("passwordPin", ""),
-                    logoBase64 = p.optString("logoBase64", ""),
-                    signatureBase64 = p.optString("signatureBase64", ""),
-                    headerBase64 = p.optString("headerBase64", ""),
-                    footerBase64 = p.optString("footerBase64", ""),
-                    onlyShowHeaderFooter = p.optBoolean("onlyShowHeaderFooter", true)
+                    logoBase64 = readImage("logoBase64"),
+                    signatureBase64 = readImage("signatureBase64"),
+                    headerBase64 = readImage("headerBase64"),
+                    footerBase64 = readImage("footerBase64"),
+                    onlyShowHeaderFooter = p.optBoolean("onlyShowHeaderFooter", true),
+                    upiId = p.optString("upiId", ""),
+                    accentColorHex = p.optString("accentColorHex", "")
                 )
             }
 
@@ -323,7 +354,7 @@ object DataBackupHelper {
                 for (j in 0 until itemsArr.length()) {
                     val itemObj = itemsArr.optJSONObject(j) ?: continue
                     val qty = CurrencyConfig.roundQuantity(
-                        CurrencyConfig.parseNumericSafely(itemObj.opt("quantity"), 1.0).coerceAtLeast(0.01)
+                        CurrencyConfig.parseNumericSafely(itemObj.opt("quantity"), 1.0).coerceAtLeast(0.0001)
                     )
                     val rate = CurrencyConfig.roundAmount(
                         CurrencyConfig.parseNumericSafely(itemObj.opt("rate"), 0.0).coerceAtLeast(0.0)
@@ -389,7 +420,30 @@ object DataBackupHelper {
                             taxAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("taxAmount"), 0.0)),
                             discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("discountAmount"), 0.0)),
                             grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("grandTotal"), 0.0)),
-                            notes = q.optString("notes", "")
+                            notes = q.optString("notes", ""),
+                            customerTaxId = q.optString("customerTaxId", ""),
+                            amountReceived = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(q.opt("amountReceived"), 0.0)),
+                            dueDate = q.optString("dueDate", "")
+                        )
+                    )
+                }
+            }
+
+            val warrantyTermsList = mutableListOf<WarrantyTerm>()
+            val warrantyTermsArr = root.optJSONArray("warrantyTerms") ?: JSONArray()
+            for (i in 0 until warrantyTermsArr.length()) {
+                val t = warrantyTermsArr.optJSONObject(i) ?: continue
+                val title = t.optString("title", "").trim()
+                val content = t.optString("content", "").trim()
+                if (title.isNotBlank() && content.isNotBlank()) {
+                    warrantyTermsList.add(
+                        WarrantyTerm(
+                            id = t.optString("id", ""),
+                            userId = targetUserId,
+                            title = title,
+                            content = content,
+                            defaultSelected = t.optBoolean("defaultSelected", true),
+                            isActive = t.optBoolean("isActive", true)
                         )
                     )
                 }
@@ -403,9 +457,13 @@ object DataBackupHelper {
                     customers = customersList,
                     products = productsList,
                     terms = termsList,
-                    quotations = quotationsList
+                    quotations = quotationsList,
+                    warrantyTerms = warrantyTermsList
                 )
             )
+        } catch (e: JSONException) {
+            // The parser message contains the whole backup text, so it must not reach the user
+            Result.failure(IllegalArgumentException("Invalid BizQuote backup JSON file. The file is damaged or incomplete. Choose another backup."))
         } catch (e: Exception) {
             Result.failure(IllegalArgumentException("Invalid BizQuote backup JSON file: ${e.localizedMessage}"))
         }
@@ -424,7 +482,8 @@ object DataBackupHelper {
         customers: List<Customer>,
         products: List<Product>,
         terms: List<TermCondition>,
-        quotations: List<Quotation>
+        quotations: List<Quotation>,
+        warrantyTerms: List<WarrantyTerm> = emptyList()
     ): Result<LocalBackupExportResult> {
         return try {
             val jsonContent = serializeWorkspaceToJson(
@@ -434,7 +493,8 @@ object DataBackupHelper {
                 products = products,
                 terms = terms,
                 quotations = quotations,
-                includeBannerImages = true
+                includeBannerImages = true,
+                warrantyTerms = warrantyTerms
             )
             val fileName = buildBackupFileName()
 
@@ -623,6 +683,22 @@ object DataBackupHelper {
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * Removes this user's backups and the shared document cache from app storage (account deletion).
+     * Files that the user saved to Downloads stay.
+     */
+    fun deleteLocalBackups(context: Context, userId: String) {
+        val scope = sanitizeUserScope(userId)
+        if (scope.isBlank()) return
+        val backupsDir = File(context.filesDir, "backups")
+        File(backupsDir, scope).deleteRecursively()
+        // Android 9 and older keep timestamped copies of all users in one folder
+        backupsDir.listFiles { file -> file.isFile && file.extension == "json" }?.forEach { file ->
+            if (runCatching { file.readText(Charsets.UTF_8).contains("\"$userId\"") }.getOrDefault(false)) file.delete()
+        }
+        File(context.cacheDir, "quotations").deleteRecursively()
     }
 
     fun shareBackupFile(context: Context, exportResult: LocalBackupExportResult) {

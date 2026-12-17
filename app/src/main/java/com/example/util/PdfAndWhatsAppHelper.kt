@@ -26,6 +26,8 @@ import com.example.data.WarrantyDateHelper
 import com.example.data.WarrantyInvoiceResolver
 import java.io.File
 import java.io.FileOutputStream
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -44,6 +46,12 @@ object PdfAndWhatsAppHelper {
     internal const val PDF_FOOTER_TOP_SPACING = 12f
 
     internal const val PDF_UNBOUNDED_MEASURE_HEIGHT = 100_000
+
+    private const val PDF_QR_SIZE = 90f
+    private const val PDF_QR_COLUMN_WIDTH = 110f
+    private const val DEFAULT_ACCENT_HEX = "#09090B"
+    private val HEX_COLOR_REGEX = Regex("^#[0-9A-Fa-f]{6}$")
+    private val UNSAFE_FILE_CHARS = Regex("[^a-zA-Z0-9_\\-]")
 
     data class PdfExportResult(
         val file: File,
@@ -370,10 +378,24 @@ object PdfAndWhatsAppHelper {
         canvas.drawText(text, x, y, fittedPaint)
     }
 
+    /** Colour of the document title, table header band and grand total band. */
+    fun accentColorOf(profile: BusinessProfile?): Int {
+        val hex = profile?.accentColorHex?.trim().orEmpty()
+        return Color.parseColor(if (HEX_COLOR_REGEX.matches(hex)) hex else DEFAULT_ACCENT_HEX)
+    }
+
+    /** "number_customer.pdf", or "number.pdf" when no Latin letter or digit is left in the name. */
+    private fun buildPdfFileName(number: String, customerName: String, fallback: String): String {
+        val numberPart = number.replace(UNSAFE_FILE_CHARS, "_").ifBlank { fallback }
+        val namePart = customerName.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').take(40).trimEnd('_')
+        return (if (namePart.isEmpty()) numberPart else "${numberPart}_$namePart") + ".pdf"
+    }
+
     /**
      * Generates a complete A4 PDF quotation or tax invoice:
      * - Header Banner is rendered ONLY on the 1st page of the document.
-     * - Business Details (automatically hidden when Header/Footer is present and onlyShowHeaderFooter is enabled).
+     * - Business Details (hidden when a Header image is present and onlyShowHeaderFooter is enabled; an invoice
+     *   then still prints one compact seller line).
      * - Customer Details, Line Items Table, Notes/Bank Details, and Financial Totals.
      * - Selected Terms & Conditions (full-width multi-line wrapping across pages if needed).
      * - Salutation & Authorized Signature placed at the end AFTER all Terms & Conditions.
@@ -470,8 +492,11 @@ object PdfAndWhatsAppHelper {
             } else {
                 quotation.quoteNumber
             }
-            val safeFileName = rawBaseName.replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
-                .ifBlank { if (isInvoice) "Invoice" else "Quotation" } + ".pdf"
+            val safeFileName = buildPdfFileName(
+                number = rawBaseName,
+                customerName = quotation.customerName,
+                fallback = if (isInvoice) "Invoice" else "Quotation"
+            )
             val quotesDir = File(context.cacheDir, "quotations").apply { mkdirs() }
             val pdfFile = File(quotesDir, safeFileName)
             FileOutputStream(pdfFile).use { out ->
@@ -532,6 +557,7 @@ object PdfAndWhatsAppHelper {
         val rightEdge = pageWidth - margin
 
         val navyColor = Color.parseColor("#09090B")
+        val accentColor = accentColorOf(businessProfile)
         val slateColor = Color.parseColor("#52525B")
         val lightSlateBg = Color.parseColor("#F4F4F5")
         val borderGray = Color.parseColor("#E4E4E7")
@@ -557,13 +583,13 @@ object PdfAndWhatsAppHelper {
 
         val headerBmp = businessProfile?.headerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
         val footerBmp = businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
-        val hasHeaderOrFooter = headerBmp != null || footerBmp != null
-        val onlyShowHeaderFooter = onlyShowHeaderFooterOverride ?: (businessProfile?.onlyShowHeaderFooter ?: true)
-        val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
+        // A header image that cannot be decoded prints nothing, so it must not hide the seller details.
+        val hideCompanyIdentity = headerBmp != null &&
+            businessProfile?.shouldHideCompanyIdentityBlock(onlyShowHeaderFooterOverride) == true
 
         val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
         val docHeading = if (isInvoice) "TAX INVOICE" else "QUOTATION"
-        val dateFormatted = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(
+        val dateFormatted = SimpleDateFormat("dd MMM yyyy", Locale.US).format(
             quotation.createdAt?.toDate() ?: Date()
         )
 
@@ -650,14 +676,9 @@ object PdfAndWhatsAppHelper {
                 val leftHeadingPaint = Paint(boldPaint).apply {
                     textAlign = Paint.Align.LEFT
                     textSize = 18f
-                    color = navyColor
+                    color = accentColor
                 }
                 canvas.drawText(docHeading, margin, topBlockY + 16f, leftHeadingPaint)
-
-                regularPaint.textSize = 9.5f
-                regularPaint.color = slateColor
-                val statusLabel = if (isInvoice) "Status: INVOICED" else "Status: ${quotation.effectiveStatus()}"
-                canvas.drawText(statusLabel, margin, topBlockY + 31f, regularPaint)
 
                 val rightMetaPaint = Paint(regularPaint).apply {
                     textAlign = Paint.Align.RIGHT
@@ -666,16 +687,41 @@ object PdfAndWhatsAppHelper {
                 }
                 if (isInvoice) {
                     val invNo = quotation.invoiceNumber.ifBlank { "INV-${quotation.quoteNumber.removePrefix("QT-")}" }
-                    val invDate = quotation.invoiceDate.ifBlank { dateFormatted }
+                    val invDate = FormValidators.formatDisplayDate(quotation.invoiceDate.ifBlank { dateFormatted })
                     canvas.drawText("Invoice #: $invNo  •  Date: $invDate", rightEdge, topBlockY + 15f, rightMetaPaint)
-                    canvas.drawText("Ref Quote #: ${quotation.quoteNumber}", rightEdge, topBlockY + 30f, rightMetaPaint)
+                    val dueSuffix = if (quotation.dueDate.isNotBlank()) {
+                        "  •  Due Date: ${FormValidators.formatDisplayDate(quotation.dueDate)}"
+                    } else {
+                        ""
+                    }
+                    canvas.drawText("Ref Quote #: ${quotation.quoteNumber}$dueSuffix", rightEdge, topBlockY + 30f, rightMetaPaint)
                 } else {
                     canvas.drawText("Quote #: ${quotation.quoteNumber}  •  Date: $dateFormatted", rightEdge, topBlockY + 15f, rightMetaPaint)
                     if (quotation.validUntil.isNotBlank()) {
-                        canvas.drawText("Valid Until: ${quotation.validUntil}", rightEdge, topBlockY + 30f, rightMetaPaint)
+                        canvas.drawText("Valid Until: ${FormValidators.formatDisplayDate(quotation.validUntil)}", rightEdge, topBlockY + 30f, rightMetaPaint)
                     }
                 }
                 currentY = topBlockY + 42f
+
+                // A tax invoice must name the seller even when the letterhead image replaces the details block.
+                if (isInvoice) {
+                    val sellerPaint = Paint(regularPaint).apply {
+                        textSize = 9.2f
+                        color = navyColor
+                    }
+                    val sellerLine = listOfNotNull(
+                        businessProfile?.businessName?.trim()?.takeIf { it.isNotEmpty() },
+                        businessProfile?.taxId?.trim()?.takeIf { it.isNotEmpty() }?.let { "GSTIN: $it" },
+                        businessProfile?.address?.trim()?.replace(Regex("\\s*[\\r\\n]+\\s*"), ", ")?.takeIf { it.isNotEmpty() },
+                        businessProfile?.phone?.trim()?.takeIf { it.isNotEmpty() }
+                    ).joinToString("  •  ")
+                    val sellerLines = wrapTextToLines(sellerLine, sellerPaint, rightEdge - margin)
+                    for (line in sellerLines) {
+                        canvas.drawText(line, margin, currentY + 6f, sellerPaint)
+                        currentY += 12.5f
+                    }
+                    if (sellerLines.isNotEmpty()) currentY += 4f
+                }
             } else {
                 var leftX = margin
                 val logoBmp = businessProfile?.logoBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
@@ -739,7 +785,7 @@ object PdfAndWhatsAppHelper {
                 val rightAlignPaint = Paint(boldPaint).apply {
                     textAlign = Paint.Align.RIGHT
                     textSize = 17f
-                    color = navyColor
+                    color = accentColor
                 }
                 canvas.drawText(docHeading, rightEdge, topBlockY + 16f, rightAlignPaint)
 
@@ -750,18 +796,24 @@ object PdfAndWhatsAppHelper {
                 }
                 if (isInvoice) {
                     val invNo = quotation.invoiceNumber.ifBlank { "INV-${quotation.quoteNumber.removePrefix("QT-")}" }
-                    val invDate = quotation.invoiceDate.ifBlank { dateFormatted }
+                    val invDate = FormValidators.formatDisplayDate(quotation.invoiceDate.ifBlank { dateFormatted })
                     canvas.drawText("Invoice #: $invNo", rightEdge, topBlockY + 32f, rightMetaPaint)
                     canvas.drawText("Ref Quote #: ${quotation.quoteNumber}", rightEdge, topBlockY + 45f, rightMetaPaint)
                     canvas.drawText("Invoice Date: $invDate", rightEdge, topBlockY + 58f, rightMetaPaint)
-                    canvas.drawText("Status: INVOICED", rightEdge, topBlockY + 71f, rightMetaPaint)
+                    if (quotation.dueDate.isNotBlank()) {
+                        canvas.drawText(
+                            "Due Date: ${FormValidators.formatDisplayDate(quotation.dueDate)}",
+                            rightEdge,
+                            topBlockY + 71f,
+                            rightMetaPaint
+                        )
+                    }
                 } else {
                     canvas.drawText("Quote #: ${quotation.quoteNumber}", rightEdge, topBlockY + 32f, rightMetaPaint)
                     canvas.drawText("Date: $dateFormatted", rightEdge, topBlockY + 45f, rightMetaPaint)
                     if (quotation.validUntil.isNotBlank()) {
-                        canvas.drawText("Valid Until: ${quotation.validUntil}", rightEdge, topBlockY + 58f, rightMetaPaint)
+                        canvas.drawText("Valid Until: ${FormValidators.formatDisplayDate(quotation.validUntil)}", rightEdge, topBlockY + 58f, rightMetaPaint)
                     }
-                    canvas.drawText("Status: ${quotation.effectiveStatus()}", rightEdge, topBlockY + 71f, rightMetaPaint)
                 }
 
                 currentY = maxOf(leftInfoY, topBlockY + 80f) + 10f
@@ -798,6 +850,10 @@ object PdfAndWhatsAppHelper {
                 if (quotation.customerAddress.isNotBlank()) {
                     if (isNotEmpty()) append("\n")
                     append(quotation.customerAddress.trim())
+                }
+                if (quotation.customerTaxId.isNotBlank()) {
+                    if (isNotEmpty()) append("\n")
+                    append("GSTIN: ${quotation.customerTaxId.trim()}")
                 }
             }
             val custDetailLines = wrapTextToLines(custDetailsRaw, custDetailPaint, customerInnerMaxWidth)
@@ -836,14 +892,16 @@ object PdfAndWhatsAppHelper {
             // 4. Products Line Items Table Header & Multi-Line Wrapped Rows (right-aligned numeric columns)
             val colNoX = margin + 8f
             val colItemX = margin + 30f
-            val colQtyRightX = margin + 306f
-            val colRateRightX = margin + 382f
+            val showTaxColumn = quotation.items.any { it.taxPercent > 0.0 }
+            val unusedTaxWidth = if (showTaxColumn) 0f else 46f
+            val colQtyRightX = margin + 306f + unusedTaxWidth
+            val colRateRightX = margin + 382f + unusedTaxWidth
             val colTaxRightX = margin + 428f
             val colTotalRightX = rightEdge - 8f
             val itemColMaxWidth = (colQtyRightX - 60f - colItemX - 8f).coerceAtLeast(140f)
 
             fun drawTableHeader() {
-                fillPaint.color = navyColor
+                fillPaint.color = accentColor
                 val tableHeaderRect = RectF(margin, currentY, rightEdge, currentY + 24f)
                 canvas.drawRoundRect(tableHeaderRect, 4f, 4f, fillPaint)
 
@@ -861,7 +919,9 @@ object PdfAndWhatsAppHelper {
                 canvas.drawText("ITEM / DESCRIPTION", colItemX, currentY + 15f, headerLeftPaint)
                 canvas.drawText("QTY", colQtyRightX, currentY + 15f, headerRightPaint)
                 canvas.drawText("RATE", colRateRightX, currentY + 15f, headerRightPaint)
-                canvas.drawText("TAX %", colTaxRightX, currentY + 15f, headerRightPaint)
+                if (showTaxColumn) {
+                    canvas.drawText("TAX %", colTaxRightX, currentY + 15f, headerRightPaint)
+                }
                 canvas.drawText("AMOUNT", colTotalRightX, currentY + 15f, headerRightPaint)
                 currentY += 26f
             }
@@ -932,11 +992,15 @@ object PdfAndWhatsAppHelper {
                     }
                 }
 
-                val qtyLabel = "${formatNumber(item.quantity)} ${item.unit}".trim()
+                val qtyLabel = "${formatQuantity(item.quantity)} ${item.unit}".trim()
                 drawAutoFitText(canvas, qtyLabel, colQtyRightX, currentY + 14f, 58f, cellNumericPaint)
                 drawAutoFitText(canvas, formatCurrency(item.rate, currency), colRateRightX, currentY + 14f, 70f, cellNumericPaint)
-                drawAutoFitText(canvas, "${formatNumber(item.taxPercent)}%", colTaxRightX, currentY + 14f, 40f, cellNumericPaint)
-                drawAutoFitText(canvas, formatCurrency(item.amount, currency), colTotalRightX, currentY + 14f, 88f, amountPaint)
+                if (showTaxColumn) {
+                    drawAutoFitText(canvas, "${formatNumber(item.taxPercent)}%", colTaxRightX, currentY + 14f, 40f, cellNumericPaint)
+                }
+                // Without tax, so that the lines add up to the Subtotal
+                val lineBase = CurrencyConfig.computeLineBaseAmount(item.quantity, item.rate)
+                drawAutoFitText(canvas, formatCurrency(lineBase, currency), colTotalRightX, currentY + 14f, 88f, amountPaint)
 
                 currentY += rowHeight
                 canvas.drawLine(margin, currentY, rightEdge, currentY, strokePaint)
@@ -956,22 +1020,100 @@ object PdfAndWhatsAppHelper {
             } else {
                 emptyList()
             }
-            val bankLines = if (!businessProfile?.bankDetails.isNullOrBlank()) {
-                wrapTextToLines(businessProfile!!.bankDetails, noteBodyPaint, notesMaxWidth)
+
+            // UPI QR: an invoice carries the open balance, a quotation carries no amount
+            val upiId = businessProfile?.upiId?.trim().orEmpty()
+            val showUpiQr = upiId.isNotEmpty() &&
+                FormValidators.validateUpiId(upiId).isValid &&
+                (!isInvoice || quotation.balanceDue() > 0.0)
+            val qrBmp = if (showUpiQr) {
+                UpiQr.bitmap(
+                    content = UpiQr.uri(
+                        upiId = upiId,
+                        payeeName = businessProfile?.businessName.orEmpty(),
+                        amount = if (isInvoice) quotation.balanceDue() else null,
+                        note = if (isInvoice) {
+                            "Invoice ${quotation.invoiceNumber.ifBlank { quotation.quoteNumber }}"
+                        } else {
+                            "Quotation ${quotation.quoteNumber}"
+                        }
+                    ),
+                    sizePx = 360
+                )
+            } else {
+                null
+            }
+            val upiIdPaint = Paint(regularPaint).apply {
+                textSize = 7.5f
+                color = navyColor
+            }
+            val upiIdLines = if (qrBmp != null) {
+                wrapTextToLines("UPI: $upiId", upiIdPaint, PDF_QR_COLUMN_WIDTH)
             } else {
                 emptyList()
             }
+            val qrBlockHeight = if (qrBmp != null) PDF_QR_SIZE + 2f + upiIdLines.size * 9f else 0f
+            val qrReservedWidth = if (qrBmp != null) PDF_QR_COLUMN_WIDTH + 10f else 0f
 
-            val totalsBlockHeight = if (quotation.discountAmount > 0.0) 96f else 82f
+            // Draws the QR with the UPI ID below it and returns the bottom edge.
+            fun drawUpiQr(left: Float, top: Float): Float {
+                if (qrBmp == null) return top
+                drawBitmapAspectFit(canvas, qrBmp, RectF(left, top, left + PDF_QR_SIZE, top + PDF_QR_SIZE))
+                upiIdLines.forEachIndexed { idx, line ->
+                    canvas.drawText(line, left, top + PDF_QR_SIZE + 8f + idx * 9f, upiIdPaint)
+                }
+                return top + qrBlockHeight
+            }
+
+            val bankDetailsText = businessProfile?.bankDetails.orEmpty()
+            val bankLines = wrapTextToLines(bankDetailsText, noteBodyPaint, notesMaxWidth - qrReservedWidth)
+            val hasPaymentBlock = bankLines.isNotEmpty() || qrBmp != null
+
+            val totalRows = buildList<Pair<String, String>> {
+                add("Subtotal:" to formatCurrency(quotation.subtotal, currency))
+                if (quotation.discountAmount > 0.0) {
+                    add("Discount:" to "- ${formatCurrency(quotation.discountAmount, currency)}")
+                }
+                if (showTaxColumn || quotation.taxAmount > 0.0) {
+                    add("Total Tax:" to formatCurrency(quotation.taxAmount, currency))
+                }
+                val roundOff = quotation.roundOffAmount()
+                if (roundOff != 0.0) {
+                    // formatCurrency prints a negative value as zero, so the sign is separate
+                    val sign = if (roundOff < 0.0) "-" else "+"
+                    add("Round Off:" to "$sign ${formatCurrency(kotlin.math.abs(roundOff), currency)}")
+                }
+            }
+            val paymentRows = if (isInvoice && quotation.amountReceived > 0.0) {
+                listOf(
+                    "Received:" to formatCurrency(quotation.amountReceived, currency),
+                    "Balance Due:" to formatCurrency(quotation.balanceDue(), currency)
+                )
+            } else {
+                emptyList()
+            }
+            val wordsPaint = Paint(regularPaint).apply {
+                textSize = 8.6f
+                color = slateColor
+            }
+            val amountWordLines = wrapTextToLines(
+                "Amount in words: ${AmountInWords.rupees(quotation.grandTotal)}",
+                wordsPaint,
+                rightEdge - labelX
+            )
+
+            // Same steps as the drawing code below, so the block is never cut at a page break
+            val totalsBlockHeight = 12f + totalRows.size * 15f + 24f + paymentRows.size * 15f +
+                4f + amountWordLines.size * 11f + 10f
             val estimatedNotesHeight =
                 (if (noteLines.isNotEmpty()) 16f + noteLines.size * 11.5f + 8f else 0f) +
-                (if (bankLines.isNotEmpty()) 16f + bankLines.size * 11.5f + 8f else 0f)
+                (if (hasPaymentBlock) 16f + maxOf(bankLines.size * 11.5f, qrBlockHeight) + 8f else 0f)
 
             // Ensure the Totals block never splits across pages
             startNewPageIfNeeded(totalsBlockHeight + 12f)
             val summaryStartY = currentY
 
-            // Right: Subtotal, Tax, Discount, Grand Total (always on summaryStartY page)
+            // Right: Subtotal, Discount, Tax, Round Off, Grand Total, Received, Balance (always on summaryStartY page)
             var totalsY = summaryStartY + 12f
             regularPaint.textSize = 9.5f
             regularPaint.color = slateColor
@@ -982,21 +1124,13 @@ object PdfAndWhatsAppHelper {
                 color = navyColor
             }
 
-            canvas.drawText("Subtotal:", labelX, totalsY, regularPaint)
-            drawAutoFitText(canvas, formatCurrency(quotation.subtotal, currency), rightEdge, totalsY, 120f, rightValPaint)
-            totalsY += 15f
-
-            canvas.drawText("Total Tax:", labelX, totalsY, regularPaint)
-            drawAutoFitText(canvas, formatCurrency(quotation.taxAmount, currency), rightEdge, totalsY, 120f, rightValPaint)
-            totalsY += 15f
-
-            if (quotation.discountAmount > 0.0) {
-                canvas.drawText("Discount:", labelX, totalsY, regularPaint)
-                drawAutoFitText(canvas, "- ${formatCurrency(quotation.discountAmount, currency)}", rightEdge, totalsY, 120f, rightValPaint)
+            for ((label, value) in totalRows) {
+                canvas.drawText(label, labelX, totalsY, regularPaint)
+                drawAutoFitText(canvas, value, rightEdge, totalsY, 120f, rightValPaint)
                 totalsY += 15f
             }
 
-            fillPaint.color = navyColor
+            fillPaint.color = accentColor
             val totalBox = RectF(labelX - 10f, totalsY - 4f, rightEdge, totalsY + 24f)
             canvas.drawRoundRect(totalBox, 6f, 6f, fillPaint)
 
@@ -1014,7 +1148,21 @@ object PdfAndWhatsAppHelper {
                 rightValPaint,
                 minTextSize = 7.5f
             )
-            val totalsEndY = totalsY + 34f
+            totalsY += 24f
+
+            rightValPaint.color = navyColor
+            rightValPaint.textSize = 9.5f
+            for ((label, value) in paymentRows) {
+                totalsY += 15f
+                canvas.drawText(label, labelX, totalsY, regularPaint)
+                drawAutoFitText(canvas, value, rightEdge, totalsY, 120f, rightValPaint)
+            }
+            totalsY += 4f
+            for (line in amountWordLines) {
+                totalsY += 11f
+                canvas.drawText(line, labelX, totalsY, wordsPaint)
+            }
+            val totalsEndY = totalsY + 10f
 
             // Left: Multi-line Notes & Bank Details — side-by-side when compact, paginated cleanly if long
             val notesCanFitSideBySide = (summaryStartY + estimatedNotesHeight) <= regularPageBottomLimit
@@ -1031,16 +1179,18 @@ object PdfAndWhatsAppHelper {
                     }
                     notesY += 6f
                 }
-                if (bankLines.isNotEmpty()) {
+                if (hasPaymentBlock) {
                     boldPaint.textSize = 9.5f
                     boldPaint.color = navyColor
                     canvas.drawText("Bank / Payment Info:", margin, notesY, boldPaint)
                     notesY += 13f
+                    val qrLeft = if (bankLines.isEmpty()) margin else margin + notesMaxWidth - PDF_QR_COLUMN_WIDTH
+                    val qrBottom = drawUpiQr(qrLeft, notesY - 8f)
                     for (line in bankLines) {
                         canvas.drawText(line, margin, notesY, noteBodyPaint)
                         notesY += 11.5f
                     }
-                    notesY += 6f
+                    notesY = maxOf(notesY, qrBottom) + 6f
                 }
                 currentY = maxOf(notesY, totalsEndY) + 10f
             } else {
@@ -1060,17 +1210,22 @@ object PdfAndWhatsAppHelper {
                     }
                     currentY += 8f
                 }
-                if (!businessProfile?.bankDetails.isNullOrBlank()) {
-                    startNewPageIfNeeded(28f)
+                if (hasPaymentBlock) {
+                    // The QR stays in one piece with its heading
+                    startNewPageIfNeeded(28f + qrBlockHeight)
                     boldPaint.textSize = 9.5f
                     boldPaint.color = navyColor
                     canvas.drawText("Bank / Payment Info:", margin, currentY, boldPaint)
                     currentY += 13f
-                    for (line in wrapTextToLines(businessProfile!!.bankDetails, noteBodyPaint, fullNotesWidth)) {
+                    val qrPageNumber = currentPageNumber
+                    val qrLeft = if (bankLines.isEmpty()) margin else rightEdge - PDF_QR_COLUMN_WIDTH
+                    val qrBottom = drawUpiQr(qrLeft, currentY - 8f)
+                    for (line in wrapTextToLines(bankDetailsText, noteBodyPaint, fullNotesWidth - qrReservedWidth)) {
                         startNewPageIfNeeded(14f)
                         canvas.drawText(line, margin, currentY, noteBodyPaint)
                         currentY += 11.5f
                     }
+                    if (currentPageNumber == qrPageNumber) currentY = maxOf(currentY, qrBottom)
                     currentY += 8f
                 }
             }
@@ -1274,6 +1429,71 @@ object PdfAndWhatsAppHelper {
     }
 
     /**
+     * Opens the system share sheet with the PDF. Mail apps use the subject and the e-mail address.
+     */
+    fun sharePdf(
+        context: Context,
+        exportResult: PdfExportResult,
+        subject: String,
+        body: String = "",
+        email: String = ""
+    ) {
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
+            if (subject.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, subject)
+            if (body.isNotBlank()) putExtra(Intent.EXTRA_TEXT, body)
+            if (email.isNotBlank()) putExtra(Intent.EXTRA_EMAIL, arrayOf(email.trim()))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Share PDF"))
+    }
+
+    /** Digits only. Adds the India code 91 to exactly 10 digits without a "+"; other numbers keep their own code. */
+    fun normalizeWhatsAppPhone(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return if (digits.length == 10 && !raw.trim().startsWith("+")) "91$digits" else digits
+    }
+
+    private fun sendPdfToWhatsApp(
+        context: Context,
+        exportResult: PdfExportResult,
+        phone: String,
+        messageBody: String,
+        chooserTitle: String,
+        fallbackSubject: String
+    ) {
+        val whatsAppPhone = normalizeWhatsAppPhone(phone)
+        val pm = context.packageManager
+        val whatsappPackage = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
+            try {
+                pm.getPackageInfo(pkg, 0)
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
+        try {
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "application/pdf"
+                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
+                putExtra(Intent.EXTRA_TEXT, messageBody)
+                if (whatsAppPhone.isNotBlank()) {
+                    putExtra("jid", "$whatsAppPhone@s.whatsapp.net")
+                }
+                if (whatsappPackage != null) {
+                    setPackage(whatsappPackage)
+                }
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(sendIntent, chooserTitle))
+        } catch (_: Exception) {
+            sharePdf(context, exportResult, subject = fallbackSubject, body = messageBody)
+        }
+    }
+
+    /**
      * Shares the generated Quotation PDF and summary directly to WhatsApp (or system share sheet fallback).
      */
     fun sendQuotationToWhatsApp(
@@ -1296,47 +1516,21 @@ object PdfAndWhatsAppHelper {
             append("• *Items:* ${quotation.items.size}\n")
             append("• *Grand Total:* ${formatCurrency(quotation.grandTotal, currency)}\n")
             if (isInvoice && quotation.invoiceDate.isNotBlank()) {
-                append("• *Invoice Date:* ${quotation.invoiceDate}\n")
+                append("• *Invoice Date:* ${FormValidators.formatDisplayDate(quotation.invoiceDate)}\n")
             } else if (quotation.validUntil.isNotBlank()) {
-                append("• *Valid Until:* ${quotation.validUntil}\n")
+                append("• *Valid Until:* ${FormValidators.formatDisplayDate(quotation.validUntil)}\n")
             }
             append("\nThank you for your business!")
         }
 
-        val cleanDigits = quotation.customerPhone.filter { it.isDigit() }
-        val pm = context.packageManager
-        val whatsappPackage = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
-            try {
-                pm.getPackageInfo(pkg, 0)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        try {
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
-                putExtra(Intent.EXTRA_TEXT, messageBody)
-                if (cleanDigits.isNotBlank()) {
-                    putExtra("jid", "$cleanDigits@s.whatsapp.net")
-                }
-                if (whatsappPackage != null) {
-                    setPackage(whatsappPackage)
-                }
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(sendIntent, "Send Quotation via WhatsApp"))
-        } catch (_: Exception) {
-            val fallbackShare = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
-                putExtra(Intent.EXTRA_TEXT, messageBody)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(fallbackShare, "Share Quotation PDF"))
-        }
+        sendPdfToWhatsApp(
+            context = context,
+            exportResult = exportResult,
+            phone = quotation.customerPhone,
+            messageBody = messageBody,
+            chooserTitle = "Send Quotation via WhatsApp",
+            fallbackSubject = if (isInvoice) "Invoice $invNo" else "Quotation ${quotation.quoteNumber}"
+        )
     }
 
     /**
@@ -1434,9 +1628,11 @@ object PdfAndWhatsAppHelper {
                 fitToSinglePage = fitToSinglePage
             )
 
-            val safeFileName = warranty.certificateNumber
-                .replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
-                .ifBlank { "Warranty_Certificate" } + ".pdf"
+            val safeFileName = buildPdfFileName(
+                number = warranty.certificateNumber,
+                customerName = warranty.customerName,
+                fallback = "Warranty_Certificate"
+            )
             val warrantiesDir = File(context.cacheDir, "quotations").apply { mkdirs() }
             val pdfFile = File(warrantiesDir, safeFileName)
             FileOutputStream(pdfFile).use { out ->
@@ -1495,6 +1691,7 @@ object PdfAndWhatsAppHelper {
         val rightEdge = pageWidth - margin
 
         val navyColor = Color.parseColor("#09090B")
+        val accentColor = accentColorOf(businessProfile)
         val emeraldColor = Color.parseColor("#047857")
         val slateColor = Color.parseColor("#52525B")
         val lightSlateBg = Color.parseColor("#F4F4F5")
@@ -1521,18 +1718,18 @@ object PdfAndWhatsAppHelper {
 
         val headerBmp = businessProfile?.headerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
         val footerBmp = businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToBitmap(it) }
-        val hasHeaderOrFooter = headerBmp != null || footerBmp != null
-        val onlyShowHeaderFooter = onlyShowHeaderFooterOverride ?: (businessProfile?.onlyShowHeaderFooter ?: true)
-        val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
+        // A header image that cannot be decoded prints nothing, so it must not hide the seller details.
+        val hideCompanyIdentity = headerBmp != null &&
+            businessProfile?.shouldHideCompanyIdentityBlock(onlyShowHeaderFooterOverride) == true
 
         val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
-        val issueDisplay = WarrantyDateHelper.formatDisplayDate(
+        val issueDisplay = FormValidators.formatDisplayDate(
             warranty.issueDate.ifBlank { WarrantyDateHelper.todayIsoIst() }
         )
-        val startDisplay = WarrantyDateHelper.formatDisplayDate(
+        val startDisplay = FormValidators.formatDisplayDate(
             warranty.startDate.ifBlank { warranty.issueDate }
         )
-        val expiryDisplay = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)
+        val expiryDisplay = FormValidators.formatDisplayDate(warranty.expiryDate)
         val statusLabel = warranty.effectiveStatus()
 
         val footerLayout = footerBmp?.let {
@@ -1607,7 +1804,7 @@ object PdfAndWhatsAppHelper {
             if (hideCompanyIdentity) {
                 val headingPaint = Paint(boldPaint).apply {
                     textSize = 17f
-                    color = navyColor
+                    color = accentColor
                 }
                 canvas.drawText("WARRANTY CERTIFICATE", margin, topBlockY + 16f, headingPaint)
 
@@ -1677,7 +1874,7 @@ object PdfAndWhatsAppHelper {
                 val rightTitlePaint = Paint(boldPaint).apply {
                     textAlign = Paint.Align.RIGHT
                     textSize = 15.5f
-                    color = navyColor
+                    color = accentColor
                 }
                 canvas.drawText("WARRANTY CERTIFICATE", rightEdge, topBlockY + 16f, rightTitlePaint)
 
@@ -1699,12 +1896,12 @@ object PdfAndWhatsAppHelper {
             // 3. Warranty Coverage Highlight Strip (Duration | Start Date | Expiry Date)
             val bandHeight = 52f
             startNewPageIfNeeded(bandHeight + 12f)
-            fillPaint.color = navyColor
+            fillPaint.color = accentColor
             canvas.drawRoundRect(RectF(margin, currentY, rightEdge, currentY + bandHeight), 8f, 8f, fillPaint)
 
             val colWidth = (rightEdge - margin) / 3f
             val bandLabelPaint = Paint(boldPaint).apply {
-                color = Color.parseColor("#A1A1AA")
+                color = Color.parseColor(if (accentColor == navyColor) "#A1A1AA" else "#E4E4E7")
                 textSize = 8f
             }
             val bandValuePaint = Paint(boldPaint).apply {
@@ -2027,8 +2224,8 @@ object PdfAndWhatsAppHelper {
         exportResult: PdfExportResult
     ) {
         val bizName = businessProfile?.businessName?.ifBlank { "BizQuote" } ?: "BizQuote"
-        val startDisplay = WarrantyDateHelper.formatDisplayDate(warranty.startDate)
-        val expiryDisplay = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate)
+        val startDisplay = FormValidators.formatDisplayDate(warranty.startDate)
+        val expiryDisplay = FormValidators.formatDisplayDate(warranty.expiryDate)
         val messageBody = buildString {
             append("Hello *${warranty.customerName}*,\n\n")
             append("Please find attached your official Warranty Certificate *${warranty.certificateNumber}* from *$bizName*.\n\n")
@@ -2039,47 +2236,33 @@ object PdfAndWhatsAppHelper {
             append("\nPlease keep this certificate safe for future warranty support.")
         }
 
-        val cleanDigits = warranty.customerPhone.filter { it.isDigit() }
-        val pm = context.packageManager
-        val whatsappPackage = listOf("com.whatsapp", "com.whatsapp.w4b").firstOrNull { pkg ->
-            try {
-                pm.getPackageInfo(pkg, 0)
-                true
-            } catch (_: Exception) {
-                false
-            }
-        }
-
-        try {
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
-                putExtra(Intent.EXTRA_TEXT, messageBody)
-                if (cleanDigits.isNotBlank()) {
-                    putExtra("jid", "$cleanDigits@s.whatsapp.net")
-                }
-                if (whatsappPackage != null) {
-                    setPackage(whatsappPackage)
-                }
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(sendIntent, "Send Warranty Certificate via WhatsApp"))
-        } catch (_: Exception) {
-            val fallbackShare = Intent(Intent.ACTION_SEND).apply {
-                type = "application/pdf"
-                putExtra(Intent.EXTRA_STREAM, exportResult.contentUri)
-                putExtra(Intent.EXTRA_TEXT, messageBody)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(fallbackShare, "Share Warranty Certificate PDF"))
-        }
+        sendPdfToWhatsApp(
+            context = context,
+            exportResult = exportResult,
+            phone = warranty.customerPhone,
+            messageBody = messageBody,
+            chooserTitle = "Send Warranty Certificate via WhatsApp",
+            fallbackSubject = "Warranty Certificate ${warranty.certificateNumber}"
+        )
     }
 
+    /** Indian digit grouping, for example ₹1,23,45,678.90. The JVM en-IN format does not group in lakh. */
     fun formatCurrency(amount: Double, currencySymbol: String = CurrencyConfig.SYMBOL_INR): String {
         val sym = CurrencyConfig.SYMBOL_INR
-        val rounded = CurrencyConfig.roundAmount(amount)
-        return String.format(Locale.US, "%s%,.2f", sym, rounded)
+        val plain = BigDecimal.valueOf(CurrencyConfig.roundAmount(amount))
+            .setScale(2, RoundingMode.HALF_UP)
+            .toPlainString()
+        val whole = plain.substringBefore('.')
+        val grouped = if (whole.length > 3) {
+            whole.dropLast(3).reversed().chunked(2).joinToString(",").reversed() + "," + whole.takeLast(3)
+        } else {
+            whole
+        }
+        return "$sym$grouped.${plain.substringAfter('.')}"
     }
+
+    /** Up to 4 decimals, the precision that is stored, without trailing zeros. */
+    fun formatQuantity(value: Double): String = WarrantyInvoiceResolver.formatQuantity(value)
 
     fun formatNumber(value: Double): String {
         return if (value % 1.0 == 0.0) {

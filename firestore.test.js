@@ -5,6 +5,8 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const firebase = require("firebase/compat/app").default;
+require("firebase/compat/firestore");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -36,6 +38,15 @@ beforeEach(async () => {
   if (testEnv) {
     await testEnv.clearFirestore();
   }
+});
+
+test("A token that outlives its deleted account cannot read or write data", async () => {
+  await testEnv.withSecurityRulesDisabled((ctx) =>
+    ctx.firestore().collection("deleted_accounts").doc(ALICE_UID).set({ deletedAt: new Date() })
+  );
+  const aliceUser = testEnv.authenticatedContext(ALICE_UID).firestore().collection("users").doc(ALICE_UID);
+  await assertFails(aliceUser.get());
+  await assertFails(aliceUser.collection("customers").get());
 });
 
 test("Unauthenticated users cannot read or write any BizQuote collections", async () => {
@@ -86,6 +97,28 @@ test("BusinessProfile: owner can create and partial-update; cross-user and shado
       currencySymbol: "₹",
       onlyShowHeaderFooter: true,
       logoBase64: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==",
+      updatedAt: updated,
+    })
+  );
+
+  // UPI ID and document accent colour: valid values pass, long or wrong values fail, removal passes
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      upiId: "apex@okhdfcbank",
+      accentColorHex: "#115E59",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({ upiId: "a".repeat(101), updatedAt: updated })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({ accentColorHex: "#115E59FFFF", updatedAt: updated })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      upiId: firebase.firestore.FieldValue.delete(),
+      accentColorHex: firebase.firestore.FieldValue.delete(),
       updatedAt: updated,
     })
   );
@@ -288,7 +321,35 @@ test("Quotation rules: direct client creation is denied (backend-only); owner ca
     })
   );
 
-  // Auto-rejection after 30 days status update succeeds
+  // Payment, due date, and customer GSTIN updates succeed; invalid values and other users fail
+  await assertSucceeds(
+    quoteRef.update({
+      customerTaxId: "27AABCU9603R1ZM",
+      amountReceived: 20000.5,
+      dueDate: "2026-12-31",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(quoteRef.update({ amountReceived: -1, updatedAt: updated }));
+  await assertFails(quoteRef.update({ amountReceived: "20000", updatedAt: updated }));
+  await assertFails(quoteRef.update({ dueDate: "x".repeat(41), updatedAt: updated }));
+  await assertFails(quoteRef.update({ customerTaxId: "x".repeat(61), updatedAt: updated }));
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("quotations").doc("quote_1").update({
+      amountReceived: 1,
+      updatedAt: updated,
+    })
+  );
+  await assertSucceeds(
+    quoteRef.update({
+      customerTaxId: firebase.firestore.FieldValue.delete(),
+      amountReceived: firebase.firestore.FieldValue.delete(),
+      dueDate: firebase.firestore.FieldValue.delete(),
+      updatedAt: updated,
+    })
+  );
+
+  // Owner can mark the quotation as rejected
   await assertSucceeds(
     quoteRef.update({
       status: "REJECTED",

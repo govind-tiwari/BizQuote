@@ -80,7 +80,7 @@ class WarrantyAndPremiumRobolectricTest {
                     requestedSection = "INFO",
                     openedDirectlyFromHome = true,
                     onReturnToHome = { returnedHome = true },
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = {}
                 )
             }
@@ -116,7 +116,7 @@ class WarrantyAndPremiumRobolectricTest {
                             WarrantyTerm(id = "wt1", title = "Parts Coverage", content = "Covers defects.")
                         )
                     ),
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = {}
                 )
             }

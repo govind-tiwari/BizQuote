@@ -99,7 +99,7 @@ class CriticalBugRegressionTest {
                     customersState = UiState.Success(emptyList()),
                     productsCount = 0,
                     isBusy = false,
-                    onSaveCustomer = { savedCustomer = it },
+                    onSaveCustomer = { customer, _, _ -> savedCustomer = customer },
                     onDeleteCustomer = {},
                     onSeedSampleData = {},
                     onSwitchToProducts = {}
@@ -173,7 +173,7 @@ class CriticalBugRegressionTest {
                     quotations = emptyList(),
                     requestedSection = "INFO",
                     openedDirectlyFromHome = true,
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = {}
                 )
             }
@@ -513,7 +513,7 @@ class CriticalBugRegressionTest {
 
     @Test
     fun `PDF formatting and generator handle 8-digit totals and unavailable native PdfDocument without crashing`() {
-        assertEquals("₹12,345,678.90", PdfAndWhatsAppHelper.formatCurrency(12345678.9))
+        assertEquals("₹1,23,45,678.90", PdfAndWhatsAppHelper.formatCurrency(12345678.9))
         assertEquals("₹0.00", PdfAndWhatsAppHelper.formatCurrency(0.0))
         assertEquals("12", PdfAndWhatsAppHelper.formatNumber(12.0))
         assertEquals("12.50", PdfAndWhatsAppHelper.formatNumber(12.5))

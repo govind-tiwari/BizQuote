@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Color as AndroidColor
@@ -33,11 +35,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountBalance
@@ -45,13 +49,17 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.QrCode
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.VerifiedUser
@@ -59,6 +67,8 @@ import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,11 +79,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,10 +110,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
+import com.example.data.AccentPalette
 import com.example.data.BusinessProfile
 import com.example.data.CloudBackupSnapshot
 import com.example.data.CurrencyConfig
@@ -128,6 +143,18 @@ import com.example.ui.theme.UserAppearanceState
 import com.example.util.AppErrorHandler
 import com.example.util.FormValidators
 import com.example.util.ImageBrandingHelper
+import com.example.util.PdfAndWhatsAppHelper
+
+private object SupportContact {
+    const val PHONE_DISPLAY = "+91 79036 03102"
+    const val PHONE_E164 = "+917903603102"
+    const val WHATSAPP_URL = "https://wa.me/917903603102"
+    const val EMAIL = "Govindtiwari1998@gmail.com"
+    const val PRIVACY_POLICY_URL = "https://quote.whishpertales.store/privacy-policy"
+}
+
+/** What the form shows when the account has no profile yet. */
+private val BLANK_PROFILE = BusinessProfile(quotePrefix = "BQ-")
 
 private enum class BrandingSlot(
     val displayTitle: String,
@@ -183,16 +210,21 @@ fun BusinessProfileScreen(
     onChangeFontScale: (Float) -> Unit = {},
     onResetAppearanceDefaults: () -> Unit = {},
     onRestartOnboardingTour: () -> Unit = {},
-    onCreateCloudBackup: (String) -> Unit = {},
+    onCreateCloudBackup: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, _ -> },
     onDeleteCloudBackup: (String) -> Unit = {},
-    onRestoreFromJson: (String) -> Unit = {},
+    onRestoreFromJson: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit = { _, _, _ -> },
     onShowMessage: (String) -> Unit = {},
-    onSaveProfile: (BusinessProfile) -> Unit,
+    onSaveProfile: (BusinessProfile, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onUnsavedChangesChanged: (Boolean) -> Unit = {},
+    isBackupDataLoaded: Boolean = true,
+    onDeleteAccount: ((onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     val semanticColors = LocalSemanticStatusColors.current
     val currentProfile = (profileState as? UiState.Success)?.data
+    // Success with null is a new account. In Loading and Error, a save could overwrite the real profile.
+    val isProfileLoaded = profileState is UiState.Success
 
     // Vertical Settings Hub (null = Hub Overview, non-null = focused sub-screen).
     // Synchronously seeded from requestedSection so direct Home -> Business Profile navigation
@@ -219,113 +251,86 @@ fun BusinessProfileScreen(
     var taxId by remember { mutableStateOf("") }
     var website by remember { mutableStateOf("") }
     var bankDetails by remember { mutableStateOf("") }
+    var upiId by remember { mutableStateOf("") }
     var quotePrefix by remember { mutableStateOf("BQ-") }
     var logoBase64 by remember { mutableStateOf("") }
     var signatureBase64 by remember { mutableStateOf("") }
     var headerBase64 by remember { mutableStateOf("") }
     var footerBase64 by remember { mutableStateOf("") }
     var onlyShowHeaderFooter by remember { mutableStateOf(true) }
+    var accentColorHex by remember { mutableStateOf("") }
 
     var activePickerSlot by rememberSaveable { mutableStateOf(BrandingSlot.LOGO) }
     var pendingCropBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var pendingClearSlot by remember { mutableStateOf<BrandingSlot?>(null) }
     var showSignaturePadDialog by remember { mutableStateOf(false) }
     var showSignOutConfirm by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var profileErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var brandingUploadError by remember { mutableStateOf<String?>(null) }
+    var profileSaveError by remember { mutableStateOf<String?>(null) }
 
-    var hasSyncedInitialProfile by remember { mutableStateOf(false) }
     var lastSyncedProfileSnapshot by remember { mutableStateOf<BusinessProfile?>(null) }
 
-    fun syncFieldsFromProfile(profile: BusinessProfile?) {
-        if (profile != null) {
-            businessName = profile.businessName
-            tagline = profile.tagline
-            email = profile.email
-            phone = profile.phone
-            address = profile.address
-            taxId = profile.taxId
-            website = profile.website
-            bankDetails = profile.bankDetails
-            quotePrefix = profile.quotePrefix.ifBlank { "BQ-" }
-            logoBase64 = profile.logoBase64
-            signatureBase64 = profile.signatureBase64
-            headerBase64 = profile.headerBase64
-            footerBase64 = profile.footerBase64
-            onlyShowHeaderFooter = profile.onlyShowHeaderFooter
-            lastSyncedProfileSnapshot = profile
-            hasSyncedInitialProfile = true
-        }
+    fun syncBrandingFromProfile(profile: BusinessProfile) {
+        logoBase64 = profile.logoBase64
+        signatureBase64 = profile.signatureBase64
+        headerBase64 = profile.headerBase64
+        footerBase64 = profile.footerBase64
+        onlyShowHeaderFooter = profile.onlyShowHeaderFooter
+        accentColorHex = profile.accentColorHex
+    }
+
+    fun syncFieldsFromProfile(profile: BusinessProfile) {
+        businessName = profile.businessName
+        tagline = profile.tagline
+        email = profile.email
+        phone = profile.phone
+        address = profile.address
+        taxId = profile.taxId
+        website = profile.website
+        bankDetails = profile.bankDetails
+        upiId = profile.upiId
+        quotePrefix = profile.quotePrefix.ifBlank { "BQ-" }
+        syncBrandingFromProfile(profile)
+        lastSyncedProfileSnapshot = profile
+    }
+
+    fun isFormTextChanged(): Boolean {
+        val base = lastSyncedProfileSnapshot ?: BLANK_PROFILE
+        return businessName != base.businessName ||
+            tagline != base.tagline ||
+            email != base.email ||
+            phone != base.phone ||
+            address != base.address ||
+            taxId != base.taxId ||
+            website != base.website ||
+            bankDetails != base.bankDetails ||
+            upiId != base.upiId ||
+            quotePrefix != base.quotePrefix.ifBlank { "BQ-" }
     }
 
     LaunchedEffect(currentProfile) {
         if (currentProfile == null) return@LaunchedEffect
-        val prev = lastSyncedProfileSnapshot
-        val userCurrentlyEditingText = hasSyncedInitialProfile && prev != null && (
-            businessName != prev.businessName ||
-                tagline != prev.tagline ||
-                email != prev.email ||
-                phone != prev.phone ||
-                address != prev.address ||
-                taxId != prev.taxId ||
-                website != prev.website ||
-                bankDetails != prev.bankDetails ||
-                quotePrefix != prev.quotePrefix.ifBlank { "BQ-" }
-            )
-        if (!userCurrentlyEditingText) {
+        if (isFormTextChanged()) {
+            // Keep unsaved text edits while the branding still follows the stored profile
+            syncBrandingFromProfile(currentProfile)
+        } else {
             syncFieldsFromProfile(currentProfile)
-        } else {
-            // Preserve unsaved text edits while still syncing branding & snapshot reference
-            logoBase64 = currentProfile.logoBase64
-            signatureBase64 = currentProfile.signatureBase64
-            headerBase64 = currentProfile.headerBase64
-            footerBase64 = currentProfile.footerBase64
-            onlyShowHeaderFooter = currentProfile.onlyShowHeaderFooter
         }
     }
 
-    val hasUnsavedInfoChanges = remember(
-        currentProfile,
-        businessName,
-        tagline,
-        email,
-        phone,
-        address,
-        taxId,
-        website,
-        bankDetails,
-        quotePrefix
-    ) {
-        val base = currentProfile
-        if (base == null) {
-            businessName.isNotBlank() ||
-                tagline.isNotBlank() ||
-                email.isNotBlank() ||
-                phone.isNotBlank() ||
-                address.isNotBlank() ||
-                taxId.isNotBlank() ||
-                website.isNotBlank() ||
-                bankDetails.isNotBlank()
-        } else {
-            businessName != base.businessName ||
-                tagline != base.tagline ||
-                email != base.email ||
-                phone != base.phone ||
-                address != base.address ||
-                taxId != base.taxId ||
-                website != base.website ||
-                bankDetails != base.bankDetails ||
-                quotePrefix != base.quotePrefix.ifBlank { "BQ-" }
-        }
+    val hasUnsavedInfoChanges = isFormTextChanged()
+
+    val currentOnUnsavedChangesChanged by rememberUpdatedState(onUnsavedChangesChanged)
+    LaunchedEffect(hasUnsavedInfoChanges) {
+        currentOnUnsavedChangesChanged(hasUnsavedInfoChanges)
+    }
+    DisposableEffect(Unit) {
+        onDispose { currentOnUnsavedChangesChanged(false) }
     }
 
-    fun buildProfilePayload(
-        overrideLogo: String = logoBase64,
-        overrideSignature: String = signatureBase64,
-        overrideHeader: String = headerBase64,
-        overrideFooter: String = footerBase64,
-        overrideOnlyHeaderFooter: Boolean = onlyShowHeaderFooter
-    ): BusinessProfile {
+    fun buildProfilePayload(): BusinessProfile {
         val effectiveName = businessName.trim()
             .ifBlank { currentProfile?.businessName?.ifBlank { "My Business" } ?: "My Business" }
         return BusinessProfile(
@@ -339,18 +344,37 @@ fun BusinessProfileScreen(
             taxId = taxId.trim(),
             website = website.trim(),
             bankDetails = bankDetails.trim(),
+            upiId = upiId.trim(),
             quotePrefix = quotePrefix.trim().ifBlank { "BQ-" },
             currency = CurrencyConfig.CODE_INR,
             currencySymbol = CurrencyConfig.SYMBOL_INR,
             passwordPin = currentProfile?.passwordPin.orEmpty(),
-            logoBase64 = overrideLogo,
-            signatureBase64 = overrideSignature,
-            headerBase64 = overrideHeader,
-            footerBase64 = overrideFooter,
-            onlyShowHeaderFooter = overrideOnlyHeaderFooter,
+            logoBase64 = logoBase64,
+            signatureBase64 = signatureBase64,
+            headerBase64 = headerBase64,
+            footerBase64 = footerBase64,
+            onlyShowHeaderFooter = onlyShowHeaderFooter,
+            accentColorHex = accentColorHex,
             subscriptionPlan = currentProfile?.subscriptionPlan ?: "FREE",
             subscriptionExpiresAtMillis = currentProfile?.subscriptionExpiresAtMillis ?: 0L,
             paidQuotationCredits = currentProfile?.paidQuotationCredits ?: 0
+        )
+    }
+
+    fun saveBusinessInfo() {
+        profileSaveError = null
+        val submitted = buildProfilePayload()
+        onSaveProfile(
+            submitted,
+            {
+                if (buildProfilePayload() == submitted) {
+                    syncFieldsFromProfile(submitted)
+                } else {
+                    // The user typed during the save, so that text stays unsaved
+                    lastSyncedProfileSnapshot = submitted
+                }
+            },
+            { message -> profileSaveError = message }
         )
     }
 
@@ -360,23 +384,43 @@ fun BusinessProfileScreen(
         newHeader: String = headerBase64,
         newFooter: String = footerBase64,
         newOnlyHeaderFooter: Boolean = onlyShowHeaderFooter,
+        newAccentColor: String = accentColorHex,
         feedback: String
     ) {
-        logoBase64 = newLogo
-        signatureBase64 = newSignature
-        headerBase64 = newHeader
-        footerBase64 = newFooter
-        onlyShowHeaderFooter = newOnlyHeaderFooter
-        onSaveProfile(
-            buildProfilePayload(
-                overrideLogo = newLogo,
-                overrideSignature = newSignature,
-                overrideHeader = newHeader,
-                overrideFooter = newFooter,
-                overrideOnlyHeaderFooter = newOnlyHeaderFooter
-            )
+        if (!isProfileLoaded) {
+            brandingUploadError = "Your business profile has not loaded yet, so the change was not saved. Try again in a moment."
+            return
+        }
+        brandingUploadError = null
+        val previous = buildProfilePayload()
+        // Start from the stored profile: unsaved text edits are not validated and must not be saved here
+        val base = currentProfile ?: BLANK_PROFILE.copy(userId = userId, businessName = "My Business")
+        val updated = base.copy(
+            quotePrefix = base.quotePrefix.ifBlank { "BQ-" },
+            logoBase64 = newLogo,
+            signatureBase64 = newSignature,
+            headerBase64 = newHeader,
+            footerBase64 = newFooter,
+            onlyShowHeaderFooter = newOnlyHeaderFooter,
+            accentColorHex = newAccentColor
         )
-        onShowMessage(feedback)
+        syncBrandingFromProfile(updated)
+        onSaveProfile(
+            updated,
+            { onShowMessage(feedback) },
+            { message ->
+                syncBrandingFromProfile(previous)
+                brandingUploadError = message
+            }
+        )
+    }
+
+    fun openExternalApp(action: String, uri: String, messageIfMissing: String) {
+        try {
+            context.startActivity(Intent(action, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: ActivityNotFoundException) {
+            onShowMessage(messageIfMissing)
+        }
     }
 
     fun handlePickedImageUri(uri: Uri?) {
@@ -458,6 +502,9 @@ fun BusinessProfileScreen(
     BackHandler(enabled = activeSubTab != null) {
         requestNavigateBack()
     }
+
+    // A blank form must not look like the real data, so it stays hidden until the first load
+    val canShowProfileForms = isProfileLoaded || lastSyncedProfileSnapshot != null
 
     val subScreenTitle = when (activeSubTab) {
         "INFO" -> "Business Profile"
@@ -630,7 +677,11 @@ fun BusinessProfileScreen(
                         SettingsHubRow(
                             icon = Icons.Default.CloudUpload,
                             title = "Backup & Restore",
-                            subtitle = "Cloud sync active · ${cloudBackups.size} cloud snapshot(s)",
+                            subtitle = if (cloudBackups.isEmpty()) {
+                                "Save or restore a copy of your data"
+                            } else {
+                                "${cloudBackups.size} cloud snapshot(s) saved"
+                            },
                             testTagValue = "settings_subtab_backup",
                             onClick = { requestNavigateToSubTab("BACKUP") }
                         )
@@ -643,6 +694,74 @@ fun BusinessProfileScreen(
                             subtitle = planSummary,
                             testTagValue = "settings_subtab_billing",
                             onClick = { requestNavigateToSubTab("BILLING") }
+                        )
+                    }
+
+                    SettingsGroupSection(title = "Help & About") {
+                        SettingsHubRow(
+                            icon = Icons.AutoMirrored.Filled.Chat,
+                            title = "WhatsApp Support",
+                            subtitle = SupportContact.PHONE_DISPLAY,
+                            testTagValue = "settings_support_whatsapp",
+                            onClick = {
+                                openExternalApp(
+                                    Intent.ACTION_VIEW,
+                                    "${SupportContact.WHATSAPP_URL}?text=" +
+                                        Uri.encode("BizQuote app version ${BuildConfig.VERSION_NAME}: "),
+                                    "WhatsApp could not be opened. Message us at ${SupportContact.PHONE_DISPLAY}."
+                                )
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsHubRow(
+                            icon = Icons.Default.Phone,
+                            title = "Call Support",
+                            subtitle = SupportContact.PHONE_DISPLAY,
+                            testTagValue = "settings_support_call",
+                            onClick = {
+                                openExternalApp(
+                                    Intent.ACTION_DIAL,
+                                    "tel:${SupportContact.PHONE_E164}",
+                                    "No phone app was found. Call us at ${SupportContact.PHONE_DISPLAY}."
+                                )
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsHubRow(
+                            icon = Icons.Default.Email,
+                            title = "Email Support",
+                            subtitle = SupportContact.EMAIL,
+                            testTagValue = "settings_support_email",
+                            onClick = {
+                                openExternalApp(
+                                    Intent.ACTION_SENDTO,
+                                    "mailto:${SupportContact.EMAIL}?subject=" +
+                                        Uri.encode("BizQuote support (version ${BuildConfig.VERSION_NAME})"),
+                                    "No email app was found. Write to ${SupportContact.EMAIL}."
+                                )
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsHubRow(
+                            icon = Icons.Default.PrivacyTip,
+                            title = "Privacy Policy",
+                            subtitle = "How BizQuote handles your data",
+                            testTagValue = "settings_privacy_policy",
+                            onClick = {
+                                openExternalApp(
+                                    Intent.ACTION_VIEW,
+                                    SupportContact.PRIVACY_POLICY_URL,
+                                    "No browser was found. Open ${SupportContact.PRIVACY_POLICY_URL}"
+                                )
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsHubRow(
+                            icon = Icons.Default.Info,
+                            title = "App Version",
+                            subtitle = BuildConfig.VERSION_NAME,
+                            testTagValue = "settings_app_version",
+                            onClick = null
                         )
                     }
 
@@ -678,6 +797,54 @@ fun BusinessProfileScreen(
                             )
                         }
                     }
+
+                    if (onDeleteAccount != null) {
+                        SettingsGroupSection(title = "Danger Zone") {
+                            SettingsHubRow(
+                                icon = Icons.Default.DeleteForever,
+                                title = "Delete Account",
+                                subtitle = "Permanently delete your account and business data",
+                                testTagValue = "settings_delete_account",
+                                tint = MaterialTheme.colorScheme.error,
+                                onClick = { showDeleteAccountDialog = true }
+                            )
+                        }
+                    }
+                }
+
+                if (!isProfileLoaded && (activeSubTab == "INFO" || activeSubTab == "BRANDING")) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = semanticColors.infoContainer,
+                        border = BorderStroke(1.dp, semanticColors.infoBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_not_loaded_notice")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (profileState is UiState.Error) {
+                                    "Your business profile could not be loaded. You can save changes after it loads."
+                                } else {
+                                    "Loading your business profile. You can save changes after it loads."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semanticColors.onInfoContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onRetrySync,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("profile_retry_button")
+                            ) {
+                                Text("Retry")
+                            }
+                        }
+                    }
                 }
 
                 if (!brandingUploadError.isNullOrBlank()) {
@@ -690,7 +857,7 @@ fun BusinessProfileScreen(
             // ================================================================
             // TAB 1: BUSINESS INFO
             // ================================================================
-            if (activeSubTab == "INFO") {
+            if (activeSubTab == "INFO" && canShowProfileForms) {
                 if (hasUnsavedInfoChanges) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -745,7 +912,7 @@ fun BusinessProfileScreen(
                                 }
                             }
                             Text(
-                                text = "Contact details are optional. When 'Only Show Header & Footer' is active in Branding, Company Name text is hidden whenever a Header banner is uploaded.",
+                                text = "Contact details are optional. When 'Only Show Header & Footer' is on in Branding and a header image exists, the image replaces these details. An invoice still prints your name, GSTIN, address and phone in one line.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -917,6 +1084,16 @@ fun BusinessProfileScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 FieldErrorText(profileErrors["taxId"])
+                                if (!profileErrors.containsKey("taxId")) {
+                                    FormValidators.gstinWarning(taxId)?.let { warning ->
+                                        Text(
+                                            text = warning,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("business_gstin_warning")
+                                        )
+                                    }
+                                }
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 OutlinedTextField(
@@ -944,7 +1121,7 @@ fun BusinessProfileScreen(
                                     bankDetails = it
                                     profileErrors = profileErrors - "bankDetails"
                                 },
-                                label = { Text("Bank Account / UPI Details (Optional)") },
+                                label = { Text("Bank Account Details (Optional)") },
                                 leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
                                 isError = profileErrors.containsKey("bankDetails"),
                                 maxLines = 3,
@@ -952,6 +1129,30 @@ fun BusinessProfileScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             FieldErrorText(profileErrors["bankDetails"])
+                        }
+
+                        Column {
+                            OutlinedTextField(
+                                value = upiId,
+                                onValueChange = {
+                                    upiId = it
+                                    profileErrors = profileErrors - "upiId"
+                                },
+                                label = { Text("UPI ID (Optional)") },
+                                placeholder = { Text("yourshop@okhdfcbank") },
+                                supportingText = {
+                                    Text("Customers pay this ID when they scan the QR code on your documents. Check it carefully.")
+                                },
+                                leadingIcon = { Icon(Icons.Default.QrCode, contentDescription = null) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                isError = profileErrors.containsKey("upiId"),
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("business_upi_id_input")
+                            )
+                            FieldErrorText(profileErrors["upiId"], testTagValue = "business_upi_id_error")
                         }
 
                         // Quick Authorized Signature Upload / Draw Card right inside Business Profile
@@ -1139,6 +1340,11 @@ fun BusinessProfileScreen(
                             }
                         }
 
+                        ValidationErrorBanner(
+                            message = profileSaveError,
+                            testTagValue = "business_profile_save_error"
+                        )
+
                         Button(
                             onClick = {
                                 val effectiveBusinessName = businessName.trim().ifBlank { "My Business" }
@@ -1153,13 +1359,15 @@ fun BusinessProfileScreen(
                                     bankDetails = bankDetails,
                                     quotePrefix = quotePrefix,
                                     currencySymbol = CurrencyConfig.SYMBOL_INR
+                                ) + listOfNotNull(
+                                    FormValidators.validateUpiId(upiId).errorMessage?.let { "upiId" to it }
                                 )
                                 profileErrors = validationErrors
                                 if (validationErrors.isEmpty()) {
-                                    onSaveProfile(buildProfilePayload())
+                                    saveBusinessInfo()
                                 }
                             },
-                            enabled = !isBusy,
+                            enabled = !isBusy && isProfileLoaded,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
@@ -1184,7 +1392,7 @@ fun BusinessProfileScreen(
             // ================================================================
             // TAB 2: BRANDING ASSETS (Auto-Saved Immediately to Workspace)
             // ================================================================
-            if (activeSubTab == "BRANDING") {
+            if (activeSubTab == "BRANDING" && canShowProfileForms) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = semanticColors.successContainer,
@@ -1205,7 +1413,7 @@ fun BusinessProfileScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = "Branding changes auto-save immediately to your workspace.",
+                            text = "Each branding change is saved automatically. A message confirms when it is saved.",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Medium,
                             color = semanticColors.onSuccessContainer
@@ -1775,6 +1983,61 @@ fun BusinessProfileScreen(
                     }
                 }
 
+                // Document Accent Colour (Auto-Saved)
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Document Accent Colour",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Used for the title and the coloured bands on your PDF documents.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            (listOf("Default" to "") + AccentPalette.colors).forEach { (name, hex) ->
+                                val isSelected = accentColorHex.trim().equals(hex, ignoreCase = true)
+                                val swatch = Color(PdfAndWhatsAppHelper.accentColorOf(BusinessProfile(accentColorHex = hex)))
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        if (!isSelected) {
+                                            autoSaveBranding(
+                                                newAccentColor = hex,
+                                                feedback = "Document accent colour saved: $name."
+                                            )
+                                        }
+                                    },
+                                    label = { Text(name) },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch)
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("accent_color_${name.lowercase()}")
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Header/Footer Display Mode Toggle (Auto-Saved)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -1802,9 +2065,9 @@ fun BusinessProfileScreen(
                             )
                             Text(
                                 text = if (onlyShowHeaderFooter) {
-                                    "Active: Company name & contact text are hidden on PDFs when a Header/Footer banner is uploaded."
+                                    "On: a header image replaces your business details on the document. An invoice still prints one line with your business name, GSTIN, address and phone. A footer image alone hides nothing."
                                 } else {
-                                    "Off: Company name & contact text appear below the Header banner."
+                                    "Off: your business details print below the header image."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1816,9 +2079,9 @@ fun BusinessProfileScreen(
                                 autoSaveBranding(
                                     newOnlyHeaderFooter = checked,
                                     feedback = if (checked) {
-                                        "PDF header mode saved: showing uploaded banners only."
+                                        "Saved: a header image replaces your business details."
                                     } else {
-                                        "PDF header mode saved: showing company text with banners."
+                                        "Saved: your business details print below the header image."
                                     }
                                 )
                             },
@@ -1863,7 +2126,9 @@ fun BusinessProfileScreen(
                     onCreateCloudBackup = onCreateCloudBackup,
                     onDeleteCloudBackup = onDeleteCloudBackup,
                     onRestoreFromJson = onRestoreFromJson,
-                    onShowMessage = onShowMessage
+                    onShowMessage = onShowMessage,
+                    warrantyTerms = (warrantyTermsState as? UiState.Success)?.data.orEmpty(),
+                    isDataLoaded = isBackupDataLoaded
                 )
             }
 
@@ -1929,8 +2194,9 @@ fun BusinessProfileScreen(
             confirmButtonText = "Discard & Leave",
             cancelButtonText = "Keep Editing",
             onConfirm = {
-                syncFieldsFromProfile(currentProfile)
+                syncFieldsFromProfile(currentProfile ?: lastSyncedProfileSnapshot ?: BLANK_PROFILE)
                 profileErrors = emptyMap()
+                profileSaveError = null
                 pendingSubTabSwitch = null
                 if (targetTab == "HOME") {
                     activeSubTab = null
@@ -1976,6 +2242,126 @@ fun BusinessProfileScreen(
             onDismiss = { showSignOutConfirm = false }
         )
     }
+
+    if (showDeleteAccountDialog && onDeleteAccount != null) {
+        DeleteAccountDialog(
+            accountLabel = userEmailOrPhone,
+            onDeleteAccount = onDeleteAccount,
+            onDismiss = { showDeleteAccountDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun DeleteAccountDialog(
+    accountLabel: String,
+    onDeleteAccount: (onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var confirmText by remember { mutableStateOf("") }
+    var isDeleting by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = { if (!isDeleting) onDismiss() },
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("delete_account_dialog"),
+        title = { Text("Delete account permanently?", color = MaterialTheme.colorScheme.onSurface) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (accountLabel.isNotBlank()) {
+                    Text(
+                        text = accountLabel,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = "This deletes:\n" +
+                        "• your business profile, logo, signature and banners\n" +
+                        "• customers and products\n" +
+                        "• quotations, invoices and warranty certificates\n" +
+                        "• terms and warranty terms\n" +
+                        "• cloud backups and the backups in app storage\n" +
+                        "• your sign-in account",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Payment records are kept.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "An active Premium plan and unused credits are lost without a refund. You cannot undo this.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error
+                )
+                OutlinedTextField(
+                    value = confirmText,
+                    onValueChange = { confirmText = it },
+                    label = { Text("Type DELETE to confirm") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    enabled = !isDeleting,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delete_account_confirm_input")
+                )
+                ValidationErrorBanner(message = errorMessage, testTagValue = "delete_account_error")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    errorMessage = null
+                    isDeleting = true
+                    onDeleteAccount(
+                        {
+                            isDeleting = false
+                            onDismiss()
+                        },
+                        { message ->
+                            isDeleting = false
+                            errorMessage = message
+                        }
+                    )
+                },
+                enabled = !isDeleting && confirmText.trim() == "DELETE",
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("delete_account_confirm_button")
+            ) {
+                if (isDeleting) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                }
+                Text(if (isDeleting) "Deleting..." else "Delete Account")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !isDeleting,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -2010,13 +2396,14 @@ private fun SettingsHubRow(
     title: String,
     subtitle: String,
     testTagValue: String,
-    onClick: () -> Unit
+    tint: Color = MaterialTheme.colorScheme.primary,
+    onClick: (() -> Unit)?
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 64.dp)
-            .clickable(onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp)
             .testTag(testTagValue),
         verticalAlignment = Alignment.CenterVertically,
@@ -2032,7 +2419,7 @@ private fun SettingsHubRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = tint,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -2051,12 +2438,14 @@ private fun SettingsHubRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = "Open $title",
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(20.dp)
-        )
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = "Open $title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -2226,20 +2615,20 @@ private fun SignaturePadDialog(
                         strokeCap = AndroidPaint.Cap.ROUND
                         strokeJoin = AndroidPaint.Join.ROUND
                     }
-                    val scaleX = if (canvasSize.width > 0) 420f / canvasSize.width.toFloat() else 1f
-                    val scaleY = if (canvasSize.height > 0) 180f / canvasSize.height.toFloat() else 1f
+                    val padWidth = canvasSize.width.coerceAtLeast(1).toFloat()
+                    val padHeight = canvasSize.height.coerceAtLeast(1).toFloat()
+                    // One scale factor keeps the proportions of the drawn signature
+                    val scale = minOf(420f / padWidth, 180f / padHeight)
+                    val offsetX = (420f - padWidth * scale) / 2f
+                    val offsetY = (180f - padHeight * scale) / 2f
+                    fun outX(x: Float) = x.coerceIn(0f, padWidth) * scale + offsetX
+                    fun outY(y: Float) = y.coerceIn(0f, padHeight) * scale + offsetY
                     strokes.forEach { pts ->
                         if (pts.size > 1) {
                             val p = AndroidPath().apply {
-                                moveTo(
-                                    (pts.first().x * scaleX).coerceIn(0f, 420f),
-                                    (pts.first().y * scaleY).coerceIn(0f, 180f)
-                                )
+                                moveTo(outX(pts.first().x), outY(pts.first().y))
                                 for (i in 1 until pts.size) {
-                                    lineTo(
-                                        (pts[i].x * scaleX).coerceIn(0f, 420f),
-                                        (pts[i].y * scaleY).coerceIn(0f, 180f)
-                                    )
+                                    lineTo(outX(pts[i].x), outY(pts[i].y))
                                 }
                             }
                             androidCanvas.drawPath(p, paint)

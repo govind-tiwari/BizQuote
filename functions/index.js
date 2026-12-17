@@ -8,6 +8,7 @@ const { defineSecret } = require("firebase-functions/params");
 const { createPaymentService } = require("./src/paymentService");
 const { createEntitlementService } = require("./src/entitlementService");
 const { createFirestorePaymentStore } = require("./src/firestoreStore");
+const { createAccountService } = require("./src/accountService");
 const { createHttpHandler } = require("./src/httpRouter");
 
 if (!admin.apps.length) {
@@ -54,6 +55,7 @@ function getOrCreateCachedHandler() {
   cachedHandler = createHttpHandler({
     paymentService,
     entitlementService,
+    accountService: createAccountService({ store, deleteAuthUser: (uid) => auth.deleteUser(uid) }),
     verifyIdToken: (token) => auth.verifyIdToken(token),
   });
   cachedConfigSignature = signature;

@@ -4,11 +4,13 @@ import { getFirestore } from "firebase-admin/firestore";
 import httpRouterModule from "../src/httpRouter.js";
 import paymentServiceModule from "../src/paymentService.js";
 import entitlementServiceModule from "../src/entitlementService.js";
+import accountServiceModule from "../src/accountService.js";
 import firestoreStoreModule from "../src/firestoreStore.js";
 
 const { createHttpHandler } = httpRouterModule;
 const { createPaymentService, PaymentHttpError } = paymentServiceModule;
 const { createEntitlementService } = entitlementServiceModule;
+const { createAccountService } = accountServiceModule;
 const { createFirestorePaymentStore } = firestoreStoreModule;
 
 export const MAX_REQUEST_BODY_BYTES = 1024 * 1024; // 1 MiB cap to prevent memory-exhaustion DoS
@@ -20,7 +22,7 @@ export const config = {
   api: {
     bodyParser: false,
   },
-  maxDuration: 10,
+  maxDuration: 60, // account deletion can take longer than the other routes
 };
 
 /**
@@ -199,6 +201,7 @@ export function createVercelHandler({
   getFirestoreImpl = getFirestore,
   store = null,
   verifyIdToken = null,
+  deleteAuthUser = (uid) => ensureFirebaseAdmin(adminSdk, env).auth().deleteUser(uid),
   razorpayClient = null,
   env = process.env,
   nowMs,
@@ -244,6 +247,7 @@ export function createVercelHandler({
     const httpHandler = createHttpHandler({
       paymentService,
       entitlementService,
+      accountService: createAccountService({ store: resolvedStore, deleteAuthUser }),
       verifyIdToken: resolvedVerifyIdToken,
     });
 

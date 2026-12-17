@@ -357,7 +357,7 @@ class PreviewCurrencyThemeNavRobolectricTest {
                     ),
                     userEmailOrPhone = "owner@induscrafts.in",
                     requestedSection = "INFO",
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = {}
                 )
             }
@@ -432,7 +432,7 @@ class PreviewCurrencyThemeNavRobolectricTest {
                     hubResetSignal = hubResetSignal,
                     onSectionConsumed = { requestedSection = null },
                     onReturnToHome = { returnToHomeCalls++ },
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = {}
                 )
             }

@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.drawable.ColorDrawable
+import android.net.Uri
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -43,6 +48,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,23 +59,30 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -87,8 +100,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -102,6 +117,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -114,11 +130,6 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.window.DialogWindowProvider
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import com.example.ui.components.QuotationCustomerPickerDialog
-import com.example.data.CurrencyConfig
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -130,19 +141,43 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import com.example.data.BusinessProfile
+import com.example.data.CurrencyConfig
 import com.example.data.Customer
+import com.example.data.DocumentNumbering
 import com.example.data.EntitlementSummary
+import com.example.data.PaymentStatus
 import com.example.data.Product
-import com.example.data.Quotation
-import com.example.data.QuoteLineItem
 import com.example.data.QuotaPolicyHelper
 import com.example.data.QuotaUsageStatus
+import com.example.data.Quotation
+import com.example.data.QuoteLineItem
 import com.example.data.TermCondition
 import com.example.data.TermStyleHelper
 import com.example.data.UiState
 import com.example.data.WarrantyCertificate
+import com.example.data.WarrantyDateHelper
 import com.example.data.WarrantyInvoiceResolver
+import com.example.ui.components.ActionableErrorCard
+import com.example.ui.components.AsyncExportProgressBanner
+import com.example.ui.components.CompanyIdentityAvatar
+import com.example.ui.components.DashboardPlanStatusStrip
+import com.example.ui.components.DestructiveConfirmationDialog
+import com.example.ui.components.DueDatePickerField
+import com.example.ui.components.FieldErrorText
+import com.example.ui.components.KeyboardSafeFormDialog
+import com.example.ui.components.PremiumExpiredBadge
+import com.example.ui.components.PremiumIdentityBadge
+import com.example.ui.components.ProductPickerDialog
+import com.example.ui.components.QuotationCustomerPickerDialog
+import com.example.ui.components.RecordPaymentDialog
+import com.example.ui.components.SkeletonCardList
+import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.components.bizQuoteOutlinedTextFieldColors
+import com.example.ui.components.rememberIsImeVisible
 import com.example.ui.theme.Ink100
 import com.example.ui.theme.Ink200
 import com.example.ui.theme.Ink400
@@ -154,28 +189,91 @@ import com.example.ui.theme.Ink900
 import com.example.ui.theme.Ink950
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.ui.theme.PureWhite
-import com.example.ui.components.ActionableErrorCard
-import com.example.ui.components.AsyncExportProgressBanner
-import com.example.ui.components.CompanyIdentityAvatar
-import com.example.ui.components.DashboardPlanStatusStrip
-import com.example.ui.components.DestructiveConfirmationDialog
-import com.example.ui.components.FieldErrorText
-import com.example.ui.components.PremiumExpiredBadge
-import com.example.ui.components.PremiumIdentityBadge
-import com.example.ui.components.SkeletonCardList
-import com.example.ui.components.ValidationErrorBanner
-import com.example.ui.components.bizQuoteOutlinedTextFieldColors
-import com.example.ui.components.rememberIsImeVisible
+import com.example.util.AmountInWords
 import com.example.util.AppErrorHandler
+import com.example.util.DataBackupHelper
 import com.example.util.FormValidators
 import com.example.util.ImageBrandingHelper
 import com.example.util.PdfAndWhatsAppHelper
 import com.example.util.ProductAnalytics
+import com.example.util.QuotationCsvExporter
+import com.example.util.UpiQr
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val dashboardDatePresets = listOf(
+    "ALL" to "All dates",
+    "THIS_MONTH" to "This month",
+    "LAST_MONTH" to "Last month",
+    "LAST_30_DAYS" to "Last 30 days",
+    "THIS_FY" to "This financial year"
+)
+
+private val dashboardSortOptions = listOf(
+    "NEWEST" to "Newest first",
+    "HIGHEST" to "Highest amount"
+)
+
+/** Days covered by a date preset in local time, or null when all dates match. */
+internal fun dashboardDateRange(preset: String, nowMillis: Long = System.currentTimeMillis()): LongRange? {
+    val start = Calendar.getInstance().apply {
+        timeInMillis = nowMillis
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val end = start.clone() as Calendar
+    when (preset) {
+        "THIS_MONTH", "LAST_MONTH" -> {
+            start.set(Calendar.DAY_OF_MONTH, 1)
+            if (preset == "LAST_MONTH") start.add(Calendar.MONTH, -1)
+            end.timeInMillis = start.timeInMillis
+            end.add(Calendar.MONTH, 1)
+        }
+        "LAST_30_DAYS" -> {
+            start.add(Calendar.DAY_OF_YEAR, -29)
+            end.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        "THIS_FY" -> {
+            start.set(Calendar.DAY_OF_MONTH, 1)
+            if (start.get(Calendar.MONTH) < Calendar.APRIL) start.add(Calendar.YEAR, -1)
+            start.set(Calendar.MONTH, Calendar.APRIL)
+            end.timeInMillis = start.timeInMillis
+            end.add(Calendar.YEAR, 1)
+        }
+        else -> return null
+    }
+    return start.timeInMillis until end.timeInMillis
+}
+
+// An invoice counts in the period of its invoice date, because that is the date on the tax document.
+private fun Quotation.documentDateMillis(): Long {
+    val invoiceMillis = if (isConvertedToInvoice()) FormValidators.parseFlexibleDateMillis(invoiceDate) else null
+    return invoiceMillis ?: createdAt?.toDate()?.time ?: System.currentTimeMillis()
+}
+
+private fun Quotation.customerFilterKey(): String =
+    // "custom_client" is the stored placeholder of every quotation without a saved customer
+    customerId.takeUnless { it.isBlank() || it == "custom_client" } ?: "name:${customerName.trim().lowercase()}"
+
+private fun Quotation.matchesSearch(rawQuery: String): Boolean {
+    val query = rawQuery.trim()
+    if (query.isEmpty()) return true
+    val phoneDigits = query.filter { it.isDigit() }
+    val isPhoneQuery = phoneDigits.length >= 3 && query.all { it.isDigit() || it in "+-() " }
+    return quoteNumber.contains(query, ignoreCase = true) ||
+        invoiceNumber.contains(query, ignoreCase = true) ||
+        customerName.contains(query, ignoreCase = true) || // also holds the company name
+        customerPhone.contains(query, ignoreCase = true) ||
+        (isPhoneQuery && customerPhone.filter { it.isDigit() }.contains(phoneDigits)) ||
+        items.any { it.productName.contains(query, ignoreCase = true) }
+}
 
 // ============================================================================
 // ARTBOARD 03: DASHBOARD & QUOTATIONS LIST SCREEN
@@ -213,7 +311,27 @@ fun QuotationsDashboardScreen(
     onEditWarranty: (WarrantyCertificate) -> Unit = {},
     onDeleteWarranty: (String, (Result<Unit>) -> Unit) -> Unit = { _, done -> done(Result.success(Unit)) },
     onOpenQuotationPreview: ((Quotation, Boolean, (Quotation) -> Unit) -> Unit)? = null,
-    onOpenWarrantyPreview: ((WarrantyCertificate) -> Unit)? = null
+    onOpenWarrantyPreview: ((WarrantyCertificate) -> Unit)? = null,
+    customerFilterId: String? = null,
+    onClearCustomerFilter: () -> Unit = {},
+    onConvertToInvoiceWithDetails: ((
+        quotation: Quotation,
+        invoiceNumber: String,
+        invoiceDate: String,
+        invoiceTerms: List<String>,
+        dueDate: String,
+        onConverted: (Quotation) -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    onRecordPayment: ((
+        quotationId: String,
+        amountReceived: Double,
+        dueDate: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit)? = null,
+    quotationToConvert: Quotation? = null,
+    onQuotationToConvertConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -221,6 +339,15 @@ fun QuotationsDashboardScreen(
     val statusColors = LocalSemanticStatusColors.current
     var searchQuery by remember { mutableStateOf("") }
     var selectedStatusFilter by remember { mutableStateOf("ALL") }
+    var selectedDatePreset by remember { mutableStateOf("ALL") }
+    var selectedSort by remember { mutableStateOf("NEWEST") }
+    var pickedCustomerKey by remember { mutableStateOf<String?>(null) }
+    var showCustomerFilterDialog by remember { mutableStateOf(false) }
+    val activeCustomerKey = customerFilterId?.ifBlank { null } ?: pickedCustomerKey
+    var convertError by remember { mutableStateOf<String?>(null) }
+    var quotationForPayment by remember { mutableStateOf<Quotation?>(null) }
+    var paymentError by remember { mutableStateOf<String?>(null) }
+    var quotationsToExport by remember { mutableStateOf<List<Quotation>>(emptyList()) }
     var previewQuotation by remember { mutableStateOf<Quotation?>(null) }
     var previewAsInvoice by remember { mutableStateOf(false) }
     var previewWarranty by remember { mutableStateOf<WarrantyCertificate?>(null) }
@@ -228,10 +355,56 @@ fun QuotationsDashboardScreen(
     var quotationPendingDelete by remember { mutableStateOf<Quotation?>(null) }
     var exportingPdfLabel by remember { mutableStateOf<String?>(null) }
 
+    fun applyCustomerFilter(key: String?) {
+        pickedCustomerKey = key
+        if (customerFilterId != null) onClearCustomerFilter()
+    }
+
+    val csvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val rows = quotationsToExport
+        quotationsToExport = emptyList()
+        if (uri != null) {
+            if (rows.isEmpty()) {
+                onShowMessage("The CSV export was interrupted. Export the list again.")
+            } else {
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        DataBackupHelper.writeBackupToDocumentUri(context, uri, QuotationCsvExporter.buildCsv(rows))
+                    }.onSuccess {
+                        onShowMessage("CSV saved with ${rows.size} ${if (rows.size == 1) "document" else "documents"}.")
+                    }.onFailure { err ->
+                        onShowMessage(AppErrorHandler.mapException(err, "export CSV").userSummary)
+                    }
+                }
+            }
+        }
+    }
+
+    fun exportCsv(rows: List<Quotation>) {
+        quotationsToExport = rows
+        try {
+            csvLauncher.launch(QuotationCsvExporter.buildFileName())
+        } catch (_: ActivityNotFoundException) {
+            quotationsToExport = emptyList()
+            onShowMessage("No app on this device can save the file.")
+        }
+    }
+
+    fun callCustomer(phone: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone.trim(), null)))
+        } catch (_: ActivityNotFoundException) {
+            onShowMessage("No phone app found on this device.")
+        }
+    }
+
     fun exportWarrantyAsync(
         warranty: WarrantyCertificate,
         shareToWhatsApp: Boolean,
-        fitToSinglePage: Boolean = false
+        fitToSinglePage: Boolean = false,
+        shareToOtherApps: Boolean = false
     ) {
         if (exportingPdfLabel != null) return
         exportingPdfLabel = "Preparing Warranty Certificate PDF..."
@@ -263,8 +436,17 @@ fun QuotationsDashboardScreen(
                         name = ProductAnalytics.Event.WARRANTY_PDF_EXPORTED,
                         stage = ProductAnalytics.Stage.CORE_WORKFLOW
                     )
-                    onShowMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
-                    PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                    if (shareToOtherApps) {
+                        PdfAndWhatsAppHelper.sharePdf(
+                            context = context,
+                            exportResult = export,
+                            subject = "Warranty Certificate ${warranty.certificateNumber}",
+                            email = warranty.customerEmail
+                        )
+                    } else {
+                        onShowMessage("Warranty Certificate PDF saved to ${export.savedToDownloadsPath}")
+                        PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                    }
                 }
             }.onFailure { err ->
                 val action = if (shareToWhatsApp) "share warranty via WhatsApp" else "export warranty PDF"
@@ -278,7 +460,8 @@ fun QuotationsDashboardScreen(
         isInvoice: Boolean,
         shareToWhatsApp: Boolean,
         onlyShowHeaderFooterOverride: Boolean? = null,
-        fitToSinglePage: Boolean = false
+        fitToSinglePage: Boolean = false,
+        shareToOtherApps: Boolean = false
     ) {
         if (exportingPdfLabel != null) return
         exportingPdfLabel = if (isInvoice) "Preparing Invoice PDF..." else "Preparing Quotation PDF..."
@@ -312,8 +495,19 @@ fun QuotationsDashboardScreen(
                         stage = ProductAnalytics.Stage.CORE_WORKFLOW,
                         params = mapOf("is_invoice" to isInvoice.toString())
                     )
-                    onShowMessage("${if (isInvoice) "Invoice" else "Quotation"} PDF saved to ${export.savedToDownloadsPath}")
-                    PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                    if (shareToOtherApps) {
+                        val docName = if (isInvoice) "Invoice ${quotation.invoiceNumber}" else "Quotation ${quotation.quoteNumber}"
+                        val sender = businessProfile?.businessName?.trim().orEmpty()
+                        PdfAndWhatsAppHelper.sharePdf(
+                            context = context,
+                            exportResult = export,
+                            subject = if (sender.isBlank()) docName else "$docName from $sender",
+                            email = quotation.customerEmail
+                        )
+                    } else {
+                        onShowMessage("${if (isInvoice) "Invoice" else "Quotation"} PDF saved to ${export.savedToDownloadsPath}")
+                        PdfAndWhatsAppHelper.openOrSharePdf(context, export)
+                    }
                 }
             }.onFailure { err ->
                 val action = if (shareToWhatsApp) "share via WhatsApp" else "export PDF"
@@ -330,6 +524,7 @@ fun QuotationsDashboardScreen(
             val eff = q.effectiveStatus()
             counts[eff] = (counts[eff] ?: 0) + 1
         }
+        counts["UNPAID"] = allQuotations.count { it.isConvertedToInvoice() && it.balanceDue() > 0.0 }
         counts.toMap()
     }
 
@@ -340,6 +535,7 @@ fun QuotationsDashboardScreen(
         "SENT" to "Sent",
         "ACCEPTED" to "Approved",
         "INVOICED" to "Invoiced",
+        "UNPAID" to "Unpaid",
         "REJECTED" to "Declined"
     )
 
@@ -348,24 +544,38 @@ fun QuotationsDashboardScreen(
     }
 
     val handleStartConvertToInvoice: (Quotation) -> Unit = { targetQuote ->
+        convertError = null
         convertingQuotation = targetQuote
     }
 
+    LaunchedEffect(quotationToConvert) {
+        quotationToConvert?.let {
+            handleStartConvertToInvoice(it)
+            onQuotationToConvertConsumed()
+        }
+    }
+
     if (convertingQuotation != null) {
-        val allQuotes = (quotationsState as? UiState.Success)?.data ?: emptyList()
-        val existingInvCount = allQuotes.count { it.isConvertedToInvoice() }
+        val existingInvoiceNumbers = remember(allQuotations, convertingQuotation!!.id) {
+            allQuotations
+                .filter { it.invoiceNumber.isNotBlank() && it.id != convertingQuotation!!.id }
+                .sortedByDescending { it.documentDateMillis() }
+                .map { it.invoiceNumber }
+        }
         ConvertToInvoiceWorkspaceScreen(
             quotation = convertingQuotation!!,
             invoiceTermsCatalog = terms.filter { it.isInvoiceTerm() },
-            existingInvoicesCount = existingInvCount,
+            existingInvoiceNumbers = existingInvoiceNumbers,
             currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹",
             isBusy = isBusy,
+            submitError = convertError,
             onQuickAddInvoiceTerm = onQuickAddTerm,
             onBack = { convertingQuotation = null },
-            onConfirmConvert = { invNo, invDate, selectedInvTerms, afterConvertMode ->
+            onConfirmConvert = { invNo, invDate, dueDate, selectedInvTerms, afterConvertMode ->
                 val targetQuote = convertingQuotation!!
-                convertingQuotation = null
-                onConvertToInvoice(targetQuote, invNo, invDate, selectedInvTerms) { converted ->
+                convertError = null
+                val handleConverted: (Quotation) -> Unit = { converted ->
+                    if (convertingQuotation?.id == targetQuote.id) convertingQuotation = null
                     when (afterConvertMode) {
                         "PREVIEW" -> {
                             previewAsInvoice = true
@@ -386,6 +596,18 @@ fun QuotationsDashboardScreen(
                             )
                         }
                     }
+                }
+                if (onConvertToInvoiceWithDetails != null) {
+                    onConvertToInvoiceWithDetails(
+                        targetQuote,
+                        invNo,
+                        invDate,
+                        selectedInvTerms,
+                        dueDate,
+                        handleConverted
+                    ) { message -> convertError = message }
+                } else {
+                    onConvertToInvoice(targetQuote, invNo, invDate, selectedInvTerms, handleConverted)
                 }
             }
         )
@@ -600,20 +822,29 @@ fun QuotationsDashboardScreen(
             }
         } else {
 
-        val filteredQuotations = remember(allQuotations, selectedStatusFilter, searchQuery) {
-            allQuotations.filter { q ->
+        val filteredQuotations = remember(
+            allQuotations,
+            selectedStatusFilter,
+            searchQuery,
+            selectedDatePreset,
+            activeCustomerKey,
+            selectedSort
+        ) {
+            val dateRange = dashboardDateRange(selectedDatePreset)
+            val matching = allQuotations.filter { q ->
                 val effStatus = q.effectiveStatus()
                 val matchesStatus = when (selectedStatusFilter) {
                     "ALL" -> true
                     "APPROVED_OR_INVOICED" -> effStatus == "ACCEPTED" || effStatus == "INVOICED"
+                    "UNPAID" -> q.isConvertedToInvoice() && q.balanceDue() > 0.0
                     else -> effStatus == selectedStatusFilter
                 }
                 matchesStatus &&
-                    (searchQuery.isBlank() ||
-                        q.quoteNumber.contains(searchQuery, ignoreCase = true) ||
-                        q.invoiceNumber.contains(searchQuery, ignoreCase = true) ||
-                        q.customerName.contains(searchQuery, ignoreCase = true))
+                    (activeCustomerKey == null || q.customerFilterKey() == activeCustomerKey) &&
+                    (dateRange == null || q.documentDateMillis() in dateRange) &&
+                    q.matchesSearch(searchQuery)
             }
+            if (selectedSort == "HIGHEST") matching.sortedByDescending { it.grandTotal } else matching
         }
 
         val showDataChrome = quotationsState !is UiState.Success || allQuotations.isNotEmpty()
@@ -632,6 +863,15 @@ fun QuotationsDashboardScreen(
                 item(key = "quick_start_checklist") {
                     QuickStartChecklistCard(
                         profileDone = profileConfigured,
+                        missingProfileItems = businessProfile?.let { profile ->
+                            listOfNotNull(
+                                "GSTIN".takeIf { profile.taxId.isBlank() },
+                                "address".takeIf { profile.address.isBlank() },
+                                "phone".takeIf { profile.phone.isBlank() },
+                                "bank details or UPI ID".takeIf { profile.bankDetails.isBlank() && profile.upiId.isBlank() },
+                                "signature".takeIf { profile.signatureBase64.isBlank() }
+                            )
+                        }.orEmpty(),
                         firstQuoteDone = hasAnyQuotation,
                         sharedDone = hasSharedOrProgressedQuote,
                         onOpenProfile = onOpenBusinessProfile,
@@ -654,7 +894,8 @@ fun QuotationsDashboardScreen(
                 // Interactive 2-Column KPI Summary Row (shown once user has quotations)
                 item(key = "dashboard_kpi_row") {
                     val kpiSummary = remember(allQuotations) {
-                        val totalValue = allQuotations.sumOf { it.grandTotal }
+                        val quotedDocuments = allQuotations.filter { it.effectiveStatus() !in setOf("DRAFT", "REJECTED") }
+                        val totalValue = quotedDocuments.sumOf { it.grandTotal }
                         val invoicedCount = allQuotations.count { it.isConvertedToInvoice() }
                         val approvedOrInvoicedCount = allQuotations.count {
                             val eff = it.effectiveStatus()
@@ -666,13 +907,14 @@ fun QuotationsDashboardScreen(
                         } else {
                             0
                         }
-                        listOf(totalValue, invoicedCount, approvedOrInvoicedCount, rejectedCount, conversionPct)
+                        listOf(totalValue, invoicedCount, approvedOrInvoicedCount, rejectedCount, conversionPct, quotedDocuments.size)
                     }
                     val totalValue = kpiSummary[0] as Double
                     val invoicedCount = kpiSummary[1] as Int
                     val approvedOrInvoicedCount = kpiSummary[2] as Int
                     val rejectedCount = kpiSummary[3] as Int
                     val conversionPct = kpiSummary[4] as Int
+                    val quotedCount = kpiSummary[5] as Int
                     val currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹"
                     val isApprovedFilterActive = selectedStatusFilter == "APPROVED_OR_INVOICED"
 
@@ -709,7 +951,7 @@ fun QuotationsDashboardScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "${allQuotations.size} quotations · $rejectedCount declined",
+                                    text = "$quotedCount quotations · without drafts and $rejectedCount declined",
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -757,6 +999,52 @@ fun QuotationsDashboardScreen(
                             }
                         }
                     }
+
+                    if (invoicedCount > 0) {
+                        val unpaidInvoices = remember(allQuotations) {
+                            allQuotations.filter { it.isConvertedToInvoice() && it.balanceDue() > 0.0 }
+                        }
+                        val overdueCount = unpaidInvoices.count { it.isOverdue() }
+                        val isUnpaidFilterActive = selectedStatusFilter == "UNPAID"
+                        Spacer(Modifier.height(12.dp))
+                        Surface(
+                            onClick = { selectedStatusFilter = if (isUnpaidFilterActive) "ALL" else "UNPAID" },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isUnpaidFilterActive) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                width = if (isUnpaidFilterActive) 1.5.dp else 1.dp,
+                                color = if (isUnpaidFilterActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("kpi_outstanding_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (isUnpaidFilterActive) "Outstanding on invoices · Filtered" else "Outstanding on invoices",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = PdfAndWhatsAppHelper.formatCurrency(unpaidInvoices.sumOf { it.balanceDue() }, currencySymbol),
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFeatureSettings = "tnum"
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "${unpaidInvoices.size} unpaid · $overdueCount overdue",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                    color = if (overdueCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
 
                 // Search Input + Status Filter Pills
@@ -766,7 +1054,7 @@ fun QuotationsDashboardScreen(
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                text = "Search quote # or customer...",
+                                text = "Search number, customer, phone or item...",
                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -845,6 +1133,79 @@ fun QuotationsDashboardScreen(
                             }
                         }
                     }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (activeCustomerKey != null) {
+                            val activeCustomerName = allQuotations
+                                .firstOrNull { it.customerFilterKey() == activeCustomerKey }
+                                ?.customerName ?: "Selected customer"
+                            FilterChip(
+                                selected = true,
+                                onClick = { applyCustomerFilter(null) },
+                                label = {
+                                    Text(
+                                        text = activeCustomerName,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 200.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "Clear customer filter",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("customer_filter_chip")
+                            )
+                        } else {
+                            FilterChip(
+                                selected = false,
+                                onClick = { showCustomerFilterDialog = true },
+                                label = { Text("All customers ▾") },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("customer_filter_button")
+                            )
+                        }
+                        DashboardOptionMenu(
+                            options = dashboardDatePresets,
+                            selectedKey = selectedDatePreset,
+                            onSelect = { selectedDatePreset = it },
+                            testTagValue = "date_filter_button"
+                        )
+                        DashboardOptionMenu(
+                            options = dashboardSortOptions,
+                            selectedKey = selectedSort,
+                            onSelect = { selectedSort = it },
+                            testTagValue = "sort_button"
+                        )
+                        FilterChip(
+                            selected = false,
+                            enabled = filteredQuotations.isNotEmpty(),
+                            onClick = { exportCsv(filteredQuotations) },
+                            label = { Text("Export CSV") },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("export_csv_button")
+                        )
+                    }
                 }
             }
 
@@ -870,7 +1231,8 @@ fun QuotationsDashboardScreen(
                     val filtered = filteredQuotations
 
                     if (filtered.isEmpty()) {
-                        val hasActiveFilters = searchQuery.isNotBlank() || selectedStatusFilter != "ALL"
+                        val hasActiveFilters = searchQuery.isNotBlank() || selectedStatusFilter != "ALL" ||
+                            selectedDatePreset != "ALL" || activeCustomerKey != null
                         val isTrulyEmpty = quotationsState.data.isEmpty()
                         item {
                             Surface(
@@ -915,7 +1277,7 @@ fun QuotationsDashboardScreen(
                                     Spacer(Modifier.height(6.dp))
                                     Text(
                                         text = if (!isTrulyEmpty && hasActiveFilters) {
-                                            "No quotations match your current search or status filter."
+                                            "No quotations match your current search and filters."
                                         } else {
                                             "Pick a customer, add items with automatic GST totals, and share a branded PDF or WhatsApp quote in seconds."
                                         },
@@ -929,6 +1291,8 @@ fun QuotationsDashboardScreen(
                                             onClick = {
                                                 searchQuery = ""
                                                 selectedStatusFilter = "ALL"
+                                                selectedDatePreset = "ALL"
+                                                applyCustomerFilter(null)
                                             },
                                             shape = RoundedCornerShape(12.dp),
                                             colors = ButtonDefaults.buttonColors(
@@ -1018,8 +1382,28 @@ fun QuotationsDashboardScreen(
                                         shareToWhatsApp = true
                                     )
                                 },
+                                onSharePdf = {
+                                    exportQuotationAsync(
+                                        quotation = quotation,
+                                        isInvoice = isConverted,
+                                        shareToWhatsApp = false,
+                                        shareToOtherApps = true
+                                    )
+                                },
+                                onCallCustomer = { callCustomer(quotation.customerPhone) },
+                                onRecordPayment = if (isConverted && onRecordPayment != null) {
+                                    {
+                                        paymentError = null
+                                        quotationForPayment = quotation
+                                    }
+                                } else {
+                                    null
+                                },
                                 onSelectStatus = { newStatus ->
-                                    if (quotation.effectiveStatus() != "INVOICED" && newStatus != quotation.effectiveStatus()) {
+                                    // An expired quotation already counts as declined, but the owner can still record a real refusal.
+                                    if (quotation.effectiveStatus() != "INVOICED" &&
+                                        (quotation.isAutoExpired() || newStatus != quotation.effectiveStatus())
+                                    ) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onUpdateStatus(quotation.id, newStatus)
                                     }
@@ -1052,6 +1436,14 @@ fun QuotationsDashboardScreen(
             onEditWarranty = {
                 previewWarranty = null
                 onEditWarranty(targetWarranty)
+            },
+            onShare = { fitOnePage ->
+                exportWarrantyAsync(
+                    targetWarranty,
+                    shareToWhatsApp = false,
+                    fitToSinglePage = fitOnePage,
+                    shareToOtherApps = true
+                )
             }
         )
     }
@@ -1099,7 +1491,53 @@ fun QuotationsDashboardScreen(
                     onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
                     fitToSinglePage = fitOnePage
                 )
+            },
+            onShare = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                exportQuotationAsync(
+                    quotation = q,
+                    isInvoice = asInvoice,
+                    shareToWhatsApp = false,
+                    onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
+                    fitToSinglePage = fitOnePage,
+                    shareToOtherApps = true
+                )
             }
+        )
+    }
+
+    quotationForPayment?.let { target ->
+        RecordPaymentDialog(
+            quotation = target,
+            currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹",
+            isBusy = isBusy,
+            errorMessage = paymentError,
+            onSave = { amountReceived, dueDate ->
+                paymentError = null
+                onRecordPayment?.invoke(
+                    target.id,
+                    amountReceived,
+                    dueDate,
+                    { if (quotationForPayment?.id == target.id) quotationForPayment = null },
+                    { message -> paymentError = message }
+                )
+            },
+            onDismiss = { quotationForPayment = null }
+        )
+    }
+
+    if (showCustomerFilterDialog) {
+        CustomerFilterDialog(
+            customers = remember(allQuotations) {
+                allQuotations
+                    .distinctBy { it.customerFilterKey() }
+                    .map { it.customerFilterKey() to it.customerName }
+                    .sortedBy { it.second.lowercase() }
+            },
+            onSelect = { key ->
+                applyCustomerFilter(key)
+                showCustomerFilterDialog = false
+            },
+            onDismiss = { showCustomerFilterDialog = false }
         )
     }
 
@@ -1127,12 +1565,110 @@ fun QuotationsDashboardScreen(
     }
 }
 
+@Composable
+private fun DashboardOptionMenu(
+    options: List<Pair<String, String>>,
+    selectedKey: String,
+    onSelect: (String) -> Unit,
+    testTagValue: String
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = selectedKey != options.first().first,
+            onClick = { expanded = true },
+            label = { Text("${options.first { it.first == selectedKey }.second} ▾") },
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag(testTagValue)
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (key, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    trailingIcon = {
+                        if (key == selectedKey) {
+                            Icon(
+                                Icons.Default.Check,
+                                contentDescription = "Selected",
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(key)
+                    },
+                    modifier = Modifier.testTag("${testTagValue}_$key")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomerFilterDialog(
+    customers: List<Pair<String, String>>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val matches = customers.filter { it.second.contains(query.trim(), ignoreCase = true) }
+    // shortcut: shows 50 rows because the dialog body is not lazy; the search reaches the rest
+    val visibleMatches = matches.take(50)
+    KeyboardSafeFormDialog(
+        title = "Filter by Customer",
+        subtitle = if (matches.size > visibleMatches.size) "Showing 50 of ${matches.size}. Search to find more." else null,
+        onDismissRequest = onDismiss,
+        testTagValue = "customer_filter_dialog",
+        dismissButton = {},
+        confirmButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+        }
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search customer...") },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = bizQuoteOutlinedTextFieldColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("customer_filter_search_input")
+        )
+        if (visibleMatches.isEmpty()) {
+            Text(
+                text = "No customer matches.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        visibleMatches.forEach { (key, name) ->
+            TextButton(
+                onClick = { onSelect(key) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("customer_filter_option_$key")
+            ) {
+                Text(
+                    text = name,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
 // ============================================================================
 // INLINE DISMISSIBLE QUICK START CHECKLIST (REPLACES BLOCKING ONBOARDING MODAL)
 // ============================================================================
 @Composable
 private fun QuickStartChecklistCard(
     profileDone: Boolean,
+    missingProfileItems: List<String>,
     firstQuoteDone: Boolean,
     sharedDone: Boolean,
     onOpenProfile: () -> Unit,
@@ -1224,6 +1760,16 @@ private fun QuickStartChecklistCard(
                 testTagValue = "quick_start_step_profile",
                 successTint = statusColors.onSuccessContainer
             )
+            if (missingProfileItems.isNotEmpty()) {
+                Text(
+                    text = "Missing on your PDF: ${missingProfileItems.joinToString(", ")}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(start = 34.dp)
+                        .testTag("quick_start_missing_profile_items")
+                )
+            }
             QuickStartStepRow(
                 label = "Create your first GST-ready quotation",
                 completed = firstQuoteDone,
@@ -1318,17 +1864,21 @@ private fun QuotationListCard(
     onConvertToInvoice: () -> Unit,
     onDownloadPdf: () -> Unit,
     onSendWhatsApp: () -> Unit,
+    onSharePdf: () -> Unit,
+    onCallCustomer: () -> Unit,
+    onRecordPayment: (() -> Unit)?,
     onSelectStatus: (String) -> Unit,
     onDelete: () -> Unit
 ) {
     val statusColors = LocalSemanticStatusColors.current
     val dateStr = remember(quotation.createdAt) {
-        SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(
+        SimpleDateFormat("dd MMM yyyy", Locale.US).format(
             quotation.createdAt?.toDate() ?: Date()
         )
     }
     val effectiveStatus = quotation.effectiveStatus()
     val isInvoiced = quotation.isConvertedToInvoice()
+    val isExpired = quotation.isAutoExpired()
     val daysLeft = quotation.daysRemainingToInvoice()
     var overflowMenuExpanded by remember { mutableStateOf(false) }
 
@@ -1375,6 +1925,7 @@ private fun QuotationListCard(
                         StatusBadge(
                             quotationId = quotation.id,
                             status = effectiveStatus,
+                            isExpired = isExpired,
                             onSelectStatus = onSelectStatus
                         )
 
@@ -1391,6 +1942,10 @@ private fun QuotationListCard(
                                 )
                             }
                         }
+
+                        if (isInvoiced) {
+                            PaymentBadge(quotation)
+                        }
                     }
 
                     Text(
@@ -1405,8 +1960,13 @@ private fun QuotationListCard(
                     )
 
                     val statusHint = when {
-                        isInvoiced -> "Converted to Invoice ${quotation.invoiceNumber}"
-                        effectiveStatus == "REJECTED" && quotation.isAutoRejectedBy30DayRule() -> "Auto-declined (>30 days)"
+                        isInvoiced -> "Converted to Invoice ${quotation.invoiceNumber}" +
+                            if (quotation.invoiceDate.isNotBlank()) {
+                                " on ${FormValidators.formatDisplayDate(quotation.invoiceDate)}"
+                            } else {
+                                ""
+                            }
+                        isExpired -> "Validity has ended"
                         daysLeft != null -> "${daysLeft}d left to convert"
                         else -> null
                     }
@@ -1425,6 +1985,24 @@ private fun QuotationListCard(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
+
+                    if (isInvoiced && quotation.balanceDue() > 0.0) {
+                        Text(
+                            text = buildString {
+                                append("Balance ${PdfAndWhatsAppHelper.formatCurrency(quotation.balanceDue(), currencySymbol)}")
+                                if (quotation.dueDate.isNotBlank()) {
+                                    append(" · Due ${FormValidators.formatDisplayDate(quotation.dueDate)}")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                            color = if (quotation.isOverdue()) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.testTag("balance_due_${quotation.id}")
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1487,9 +2065,26 @@ private fun QuotationListCard(
                                 },
                                 modifier = Modifier.testTag("duplicate_quotation_button_${quotation.id}")
                             )
+                            if (isInvoiced) {
+                                DropdownMenuItem(
+                                    text = { Text("View Tax Invoice") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Visibility,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onPreview()
+                                    },
+                                    modifier = Modifier.testTag("view_invoice_${quotation.id}")
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
-                                    Text(if (isInvoiced) "View Tax Invoice" else "Convert to Tax Invoice")
+                                    Text(if (isInvoiced) "Edit invoice details" else "Convert to Tax Invoice")
                                 },
                                 leadingIcon = {
                                     Icon(
@@ -1504,6 +2099,55 @@ private fun QuotationListCard(
                                 },
                                 modifier = Modifier.testTag("convert_to_invoice_${quotation.id}")
                             )
+                            if (onRecordPayment != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Record payment") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Payments,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onRecordPayment()
+                                    },
+                                    modifier = Modifier.testTag("record_payment_${quotation.id}")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Share PDF") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                onClick = {
+                                    overflowMenuExpanded = false
+                                    onSharePdf()
+                                },
+                                modifier = Modifier.testTag("share_pdf_${quotation.id}")
+                            )
+                            if (quotation.customerPhone.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Call customer") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Call,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onCallCustomer()
+                                    },
+                                    modifier = Modifier.testTag("call_customer_${quotation.id}")
+                                )
+                            }
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                             DropdownMenuItem(
                                 text = {
@@ -1614,16 +2258,44 @@ private fun QuotationListCard(
 }
 
 @Composable
+private fun PaymentBadge(quotation: Quotation) {
+    val statusColors = LocalSemanticStatusColors.current
+    val paymentStatus = quotation.paymentStatus()
+    val isOverdue = quotation.isOverdue()
+    val (bg, fg, stroke) = when {
+        isOverdue -> Triple(statusColors.dangerContainer, statusColors.onDangerContainer, statusColors.dangerBorder)
+        paymentStatus == PaymentStatus.PAID -> Triple(statusColors.successContainer, statusColors.onSuccessContainer, statusColors.successBorder)
+        else -> Triple(statusColors.neutralContainer, statusColors.onNeutralContainer, statusColors.neutralBorder)
+    }
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(1.dp, stroke)
+    ) {
+        Text(
+            text = QuotationCsvExporter.paymentLabel(paymentStatus) + if (isOverdue) " · Overdue" else "",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+            color = fg,
+            modifier = Modifier
+                .padding(horizontal = 8.dp, vertical = 2.dp)
+                .testTag("payment_badge_${quotation.id}")
+        )
+    }
+}
+
+@Composable
 private fun StatusBadge(
     quotationId: String,
     status: String,
+    isExpired: Boolean,
     onSelectStatus: (String) -> Unit
 ) {
     val statusColors = LocalSemanticStatusColors.current
     val isEditable = status != "INVOICED"
     var menuExpanded by remember { mutableStateOf(false) }
 
-    val (bg, fg, stroke, displayLabel) = when (status) {
+    val (bg, fg, stroke, displayLabel) = when (if (isExpired) "EXPIRED" else status) {
+        "EXPIRED" -> Quadruple(statusColors.neutralContainer, statusColors.onNeutralContainer, statusColors.neutralBorder, "Expired")
         "ACCEPTED" -> Quadruple(statusColors.successContainer, statusColors.onSuccessContainer, statusColors.successBorder, "Approved")
         "INVOICED" -> Quadruple(statusColors.successContainer, statusColors.onSuccessContainer, statusColors.successBorder, "Invoiced")
         "REJECTED", "DECLINED" -> Quadruple(statusColors.dangerContainer, statusColors.onDangerContainer, statusColors.dangerBorder, "Declined")
@@ -1674,7 +2346,8 @@ private fun StatusBadge(
             onDismissRequest = { menuExpanded = false }
         ) {
             statusChoices.forEach { (statusKey, statusLabel) ->
-                val isCurrent = status == statusKey || (statusKey == "REJECTED" && status == "DECLINED")
+                val isCurrent = !isExpired &&
+                    (status == statusKey || (statusKey == "REJECTED" && status == "DECLINED"))
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -1720,37 +2393,41 @@ private data class Quadruple<A, B, C, D>(
 fun ConvertToInvoiceWorkspaceScreen(
     quotation: Quotation,
     invoiceTermsCatalog: List<TermCondition>,
-    existingInvoicesCount: Int,
+    existingInvoiceNumbers: List<String>,
     currencySymbol: String,
     isBusy: Boolean = false,
+    submitError: String? = null,
     onQuickAddInvoiceTerm: (TermCondition) -> Unit,
     onBack: () -> Unit,
-    onConfirmConvert: (invoiceNumber: String, invoiceDate: String, invoiceTerms: List<String>, afterConvertMode: String) -> Unit
+    onConfirmConvert: (
+        invoiceNumber: String,
+        invoiceDate: String,
+        dueDate: String,
+        invoiceTerms: List<String>,
+        afterConvertMode: String
+    ) -> Unit
 ) {
     BackHandler { onBack() }
 
-    val defaultInvNo = remember(quotation.invoiceNumber, quotation.quoteNumber, existingInvoicesCount) {
-        if (quotation.invoiceNumber.isNotBlank()) {
-            quotation.invoiceNumber
-        } else {
-            val suffix = quotation.quoteNumber
-                .removePrefix("QT-")
-                .removePrefix("BQ-")
-                .ifBlank {
-                    val year = Calendar.getInstance().get(Calendar.YEAR)
-                    "$year-${(existingInvoicesCount + 1).toString().padStart(3, '0')}"
-                }
-            "INV-$suffix"
+    val isExistingInvoice = quotation.isConvertedToInvoice()
+    val defaultInvNo = remember(quotation.invoiceNumber, existingInvoiceNumbers) {
+        quotation.invoiceNumber.ifBlank {
+            DocumentNumbering.next(existingInvoiceNumbers, "INV-", Calendar.getInstance().get(Calendar.YEAR))
         }
     }
     val todayFormatted = remember(quotation.invoiceDate) {
         quotation.invoiceDate.ifBlank {
-            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+            SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date())
         }
     }
 
-    var invoiceNumber by remember { mutableStateOf(defaultInvNo) }
+    // The default follows the invoice list until the user types a number.
+    var typedInvoiceNumber by remember { mutableStateOf<String?>(null) }
+    val invoiceNumber = typedInvoiceNumber ?: defaultInvNo
+    val isDuplicateNumber = invoiceNumber.isNotBlank() &&
+        DocumentNumbering.isDuplicate(invoiceNumber, existingInvoiceNumbers)
     var invoiceDate by remember { mutableStateOf(todayFormatted) }
+    var dueDate by remember { mutableStateOf(quotation.dueDate) }
     var invoiceErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     val selectedInvoiceTerms = remember { mutableStateListOf<String>() }
     var initializedTerms by remember { mutableStateOf(false) }
@@ -1766,6 +2443,7 @@ fun ConvertToInvoiceWorkspaceScreen(
             onConfirmConvert(
                 invoiceNumber.trim(),
                 invoiceDate.trim(),
+                dueDate,
                 selectedInvoiceTerms.toList(),
                 mode
             )
@@ -1829,7 +2507,7 @@ fun ConvertToInvoiceWorkspaceScreen(
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Convert to Tax Invoice",
+                        text = if (isExistingInvoice) "Edit Invoice Details" else "Convert to Tax Invoice",
                         style = MaterialTheme.typography.titleMedium.copy(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1885,7 +2563,7 @@ fun ConvertToInvoiceWorkspaceScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "1. Invoice Number & Date",
+                        text = "1. Invoice Number & Dates",
                         style = MaterialTheme.typography.labelMedium.copy(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1897,7 +2575,7 @@ fun ConvertToInvoiceWorkspaceScreen(
                             OutlinedTextField(
                                 value = invoiceNumber,
                                 onValueChange = {
-                                    invoiceNumber = it
+                                    typedInvoiceNumber = it
                                     invoiceErrors = invoiceErrors - "invoiceNumber"
                                 },
                                 label = { Text("Invoice Number *") },
@@ -1928,6 +2606,13 @@ fun ConvertToInvoiceWorkspaceScreen(
                             FieldErrorText(invoiceErrors["invoiceDate"], testTagValue = "invoice_date_error")
                         }
                     }
+                    if (isDuplicateNumber) {
+                        FieldErrorText(
+                            "Another invoice already uses this number. Use a different number unless this is intended.",
+                            testTagValue = "invoice_number_duplicate_warning"
+                        )
+                    }
+                    DueDatePickerField(dueDate = dueDate, onDueDateChange = { dueDate = it })
                 }
             }
 
@@ -2076,6 +2761,45 @@ fun ConvertToInvoiceWorkspaceScreen(
                             .testTag("invoice_conversion_terms_scroll_list"),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val libraryTexts = invoiceTermsCatalog.map { TermStyleHelper.plainClauseText(it).trim() }.toSet()
+                        selectedInvoiceTerms
+                            .filter { TermStyleHelper.parseStyledTerm(it).text !in libraryTexts }
+                            .forEach { clause ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("unlisted_invoice_term")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = TermStyleHelper.parseStyledTerm(clause).text,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = "Not in your library now, but it prints on this invoice.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { selectedInvoiceTerms.remove(clause) },
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("remove_unlisted_invoice_term")
+                                        ) {
+                                            Text("Remove")
+                                        }
+                                    }
+                                }
+                            }
                         invoiceTermsCatalog.forEach { term ->
                             val serialized = TermStyleHelper.serializeTerm(term)
                             val plain = TermStyleHelper.plainClauseText(term)
@@ -2114,6 +2838,7 @@ fun ConvertToInvoiceWorkspaceScreen(
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            ValidationErrorBanner(submitError, testTagValue = "convert_invoice_error")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -2148,7 +2873,11 @@ fun ConvertToInvoiceWorkspaceScreen(
                         .testTag("confirm_convert_to_invoice_button")
                 ) {
                     Text(
-                        text = if (isBusy) "Converting..." else "Generate Invoice →",
+                        text = when {
+                            isBusy -> "Saving..."
+                            isExistingInvoice -> "Save Invoice →"
+                            else -> "Generate Invoice →"
+                        },
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
@@ -2204,41 +2933,45 @@ fun QuotationBuilderScreen(
     initialQuotation: Quotation? = null,
     duplicateFromQuotation: Quotation? = null,
     preselectedCustomerId: String? = null,
-    onQuickAddCustomer: (Customer) -> Unit,
-    onQuickAddProduct: (Product) -> Unit,
+    onQuickAddCustomer: (Customer, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onQuickAddProduct: (Product, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onQuickAddTerm: (TermCondition) -> Unit,
     onSaveQuotation: (Quotation, afterSaveAction: (Quotation) -> Unit) -> Unit,
     onBack: () -> Unit,
-    onShowMessage: (String) -> Unit
+    onShowMessage: (String) -> Unit,
+    existingQuotations: List<Quotation> = emptyList(),
+    onSaveAndCreateInvoice: ((Quotation) -> Unit)? = null,
+    isRetryOfFailedCreate: (Quotation) -> Boolean = { false }
 ) {
     val context = LocalContext.current
     val statusColors = LocalSemanticStatusColors.current
     val sourceQuote = initialQuotation ?: duplicateFromQuotation
     val isEditMode = initialQuotation != null
     val isDuplicateMode = !isEditMode && duplicateFromQuotation != null
+    val isInvoiceEdit = initialQuotation?.isConvertedToInvoice() == true
     val builderKey = remember(initialQuotation?.id, duplicateFromQuotation?.id, preselectedCustomerId) {
         "${initialQuotation?.id.orEmpty()}_${duplicateFromQuotation?.id.orEmpty()}_${preselectedCustomerId.orEmpty()}"
     }
 
     val prefix = businessProfile?.quotePrefix?.ifBlank { "BQ-" } ?: "BQ-"
-    val defaultQuoteNo = remember(existingQuotesCount, prefix) {
-        val year = Calendar.getInstance().get(Calendar.YEAR)
-        val seq = (existingQuotesCount + 1).toString().padStart(3, '0')
-        "${prefix}${year}-$seq"
+    val defaultQuoteNo = remember(existingQuotations, prefix) {
+        DocumentNumbering.next(
+            existingQuotations.map { it.quoteNumber },
+            prefix,
+            Calendar.getInstance().get(Calendar.YEAR)
+        )
     }
     val todayFormatted = remember {
-        SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+        SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date())
     }
     val defaultValidUntil = remember {
         val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 15) }
-        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(cal.time)
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
     }
 
-    val initialQuoteNumber = remember(builderKey, defaultQuoteNo) {
-        if (isEditMode) initialQuotation!!.quoteNumber.ifBlank { defaultQuoteNo } else defaultQuoteNo
-    }
+    val initialQuoteNumber = initialQuotation?.quoteNumber?.ifBlank { defaultQuoteNo } ?: defaultQuoteNo
     val initialValidUntil = remember(builderKey, defaultValidUntil) {
-        sourceQuote?.validUntil?.ifBlank { defaultValidUntil } ?: defaultValidUntil
+        initialQuotation?.validUntil?.ifBlank { defaultValidUntil } ?: defaultValidUntil
     }
     val initialDiscountText = remember(builderKey) {
         sourceQuote?.discountAmount?.takeIf { it > 0.0 }?.let { PdfAndWhatsAppHelper.formatNumber(it) } ?: "0"
@@ -2253,27 +2986,38 @@ fun QuotationBuilderScreen(
             customers.firstOrNull { it.id == preselectedCustomerId }?.let { return it }
         }
         if (sourceQuote != null) {
-            customers.firstOrNull {
-                (sourceQuote.customerId.isNotBlank() && it.id == sourceQuote.customerId) ||
-                    it.name.equals(sourceQuote.customerName, ignoreCase = true)
-            }?.let { return it }
+            val storedCustomer = customers.firstOrNull { sourceQuote.customerId.isNotBlank() && it.id == sourceQuote.customerId }
+                ?: customers.firstOrNull { it.name.equals(sourceQuote.customerName, ignoreCase = true) }
+            if (storedCustomer != null) return storedCustomer
             if (sourceQuote.customerName.isNotBlank()) {
                 return Customer(
                     id = sourceQuote.customerId,
                     name = sourceQuote.customerName,
                     phone = sourceQuote.customerPhone,
                     email = sourceQuote.customerEmail,
-                    address = sourceQuote.customerAddress
+                    address = sourceQuote.customerAddress,
+                    taxId = sourceQuote.customerTaxId
                 )
             }
         }
-        return customers.firstOrNull()
+        return null
     }
 
     val initialCustomerSnapshot = remember(builderKey) { resolveInitialCustomer() }
     val initialItemsSnapshot = remember(builderKey) { sourceQuote?.items.orEmpty() }
 
-    var quoteNumber by remember(builderKey) { mutableStateOf(initialQuoteNumber) }
+    // null until the user edits the number, so the default follows the list while it loads
+    var editedQuoteNumber by remember(builderKey) { mutableStateOf<String?>(null) }
+    var submittedQuoteNumber by remember(builderKey) { mutableStateOf<String?>(null) }
+    val quoteNumber = editedQuoteNumber ?: initialQuoteNumber
+    val isQuoteNumberTaken = remember(existingQuotations, quoteNumber, initialQuotation?.id) {
+        quoteNumber.isNotBlank() && DocumentNumbering.isDuplicate(
+            quoteNumber,
+            existingQuotations.filter { it.id != initialQuotation?.id }.map { it.quoteNumber }
+        )
+    }
+    val quoteNumberTakenMessage =
+        "Number ${quoteNumber.trim()} is already used by another document. Enter a different number."
     var validUntil by remember(builderKey) { mutableStateOf(initialValidUntil) }
 
     // Step 1: Select Customer
@@ -2288,8 +3032,6 @@ fun QuotationBuilderScreen(
                 selectedCustomer = matched
                 appliedPreselectedCustomerId = preselectedCustomerId
             }
-        } else if (selectedCustomer == null && customers.isNotEmpty()) {
-            selectedCustomer = customers.first()
         } else {
             val current = selectedCustomer
             if (current != null && customers.isNotEmpty()) {
@@ -2312,23 +3054,25 @@ fun QuotationBuilderScreen(
     val currencySymbol = CurrencyConfig.SYMBOL_INR
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    var selectedCatalogProduct by remember { mutableStateOf<Product?>(products.firstOrNull()) }
-    var productDropdownExpanded by remember { mutableStateOf(false) }
+    var selectedCatalogProduct by remember { mutableStateOf<Product?>(null) }
+    var showProductPickerDialog by remember { mutableStateOf(false) }
     var itemQtyText by remember { mutableStateOf("1") }
-    var itemUnitText by remember { mutableStateOf(products.firstOrNull()?.unit?.ifBlank { "sq/ft" } ?: "sq/ft") }
-    var itemRateText by remember { mutableStateOf(products.firstOrNull()?.let { PdfAndWhatsAppHelper.formatNumber(it.rate) } ?: "") }
-    var itemTaxText by remember { mutableStateOf(products.firstOrNull()?.let { PdfAndWhatsAppHelper.formatNumber(it.taxPercent) } ?: "18") }
+    var itemUnitText by remember { mutableStateOf("sq/ft") }
+    var itemRateText by remember { mutableStateOf("") }
+    var itemTaxText by remember { mutableStateOf("18") }
     var editingLineItemIndex by remember { mutableStateOf<Int?>(null) }
+    var lineItemErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showAddProductDialog by remember { mutableStateOf(false) }
+    var quickAddError by remember { mutableStateOf<String?>(null) }
+    var showOneOffItemDialog by remember { mutableStateOf(false) }
     val builderUnitOptions = listOf("sq/ft", "kg", "hrs", "pcs", "sq.m", "rft", "mtr", "box", "service", "project")
 
-    LaunchedEffect(products) {
-        if (selectedCatalogProduct == null && products.isNotEmpty()) {
-            selectedCatalogProduct = products.first()
-            itemUnitText = products.first().unit.ifBlank { "sq/ft" }
-            itemRateText = PdfAndWhatsAppHelper.formatNumber(products.first().rate)
-            itemTaxText = PdfAndWhatsAppHelper.formatNumber(products.first().taxPercent)
-        }
+    fun applyProductToItemForm(product: Product) {
+        selectedCatalogProduct = product
+        itemUnitText = product.unit.ifBlank { "sq/ft" }
+        itemRateText = PdfAndWhatsAppHelper.formatNumber(product.rate)
+        itemTaxText = PdfAndWhatsAppHelper.formatNumber(product.taxPercent)
+        lineItemErrors = emptyMap()
     }
 
     val lineItems = remember(builderKey) {
@@ -2374,29 +3118,53 @@ fun QuotationBuilderScreen(
     }
 
     var discountText by remember(builderKey) { mutableStateOf(initialDiscountText) }
+    // While this is not blank, the discount is a percentage of the live subtotal
+    var discountPercentText by remember(builderKey) { mutableStateOf("") }
+    val initialRoundToRupee = remember(builderKey) {
+        sourceQuote != null && sourceQuote.roundOffAmount() != 0.0
+    }
+    var roundToRupee by remember(builderKey) { mutableStateOf(initialRoundToRupee) }
     var notes by remember(builderKey) { mutableStateOf(initialNotesText) }
 
     // Real-time financial calculations (BigDecimal 2-decimal HALF_UP precision in INR)
+    val discountPercent = discountPercentText.trim().toDoubleOrNull()?.takeIf { it in 0.0..100.0 }
+    val effectiveDiscountText = if (discountPercentText.isBlank()) {
+        discountText
+    } else {
+        val liveSubtotal = CurrencyConfig.computeQuotationTotals(lineItems).subtotal
+        PdfAndWhatsAppHelper.formatNumber(
+            CurrencyConfig.roundAmount(liveSubtotal * (discountPercent ?: 0.0) / 100.0)
+        )
+    }
     val computedTotals = CurrencyConfig.computeQuotationTotals(
         items = lineItems,
-        rawDiscount = (discountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+        rawDiscount = (effectiveDiscountText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0),
+        roundToRupee = roundToRupee
     )
     val subtotal = computedTotals.subtotal
     val taxTotal = computedTotals.taxAmount
     val discountAmount = computedTotals.discountAmount
     val grandTotal = computedTotals.grandTotal
+    val roundOff = Quotation(
+        subtotal = subtotal,
+        taxAmount = taxTotal,
+        discountAmount = discountAmount,
+        grandTotal = grandTotal
+    ).roundOffAmount()
 
     var createdQuotationForExport by remember { mutableStateOf<Quotation?>(null) }
     var quoteErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var lineItemErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var showValidUntilDatePicker by remember { mutableStateOf(false) }
+    var invoiceEditConfirmed by remember(builderKey) { mutableStateOf(!isInvoiceEdit) }
 
     val hasUnsavedChanges =
         quoteNumber.trim() != initialQuoteNumber.trim() ||
             validUntil.trim() != initialValidUntil.trim() ||
             selectedCustomer?.id != initialCustomerSnapshot?.id ||
             lineItems.toList() != initialItemsSnapshot ||
-            discountText.trim() != initialDiscountText.trim() ||
+            effectiveDiscountText.trim() != initialDiscountText.trim() ||
+            roundToRupee != initialRoundToRupee ||
             notes.trim() != initialNotesText.trim() ||
             (sourceQuote != null && (
                 selectedTermContents.toList() != sourceQuote.selectedTerms ||
@@ -2415,41 +3183,58 @@ fun QuotationBuilderScreen(
 
     fun buildQuotationModel(targetStatus: String = "PRIMARY"): Quotation? {
         val validationErrors = FormValidators.validateQuotationForm(
-            hasCustomer = selectedCustomer != null,
-            quoteNumber = quoteNumber,
-            validUntil = validUntil,
-            itemsCount = lineItems.size,
-            discountText = discountText,
-            subtotalPlusTax = subtotal + taxTotal,
-            notes = notes
-        )
+            selectedCustomer != null,
+            quoteNumber,
+            validUntil,
+            lineItems.size,
+            effectiveDiscountText,
+            subtotal,
+            notes
+        ).toMutableMap()
+        if (discountPercentText.isNotBlank() && discountPercent == null) {
+            validationErrors["discount"] = "Discount % must be a number between 0 and 100."
+        }
         quoteErrors = validationErrors
         if (validationErrors.isNotEmpty()) {
             onShowMessage(validationErrors.values.first())
             return null
         }
         val cust = selectedCustomer ?: return null
+        // Read the live copy, so a payment or conversion saved after this screen opened is not overwritten
+        val storedQuotation = initialQuotation?.let { opened ->
+            existingQuotations.firstOrNull { it.id == opened.id } ?: opened
+        }
+        val isStoredInvoice = storedQuotation?.isConvertedToInvoice() == true
         val resolvedStatus = when {
+            isStoredInvoice -> "INVOICED"
             targetStatus == "DRAFT" -> "DRAFT"
-            isEditMode && initialQuotation!!.status !in listOf("", "DRAFT") -> initialQuotation.status
+            storedQuotation != null && storedQuotation.status !in listOf("", "DRAFT") -> storedQuotation.status
             else -> "SENT"
+        }
+        val storedTaxId = storedQuotation
+            ?.takeIf { cust.id.isNotBlank() && cust.id == initialCustomerSnapshot?.id }
+            ?.customerTaxId.orEmpty()
+        // An issued invoice keeps the GSTIN that was entered at conversion
+        val resolvedTaxId = if (isStoredInvoice) {
+            storedTaxId.ifBlank { cust.taxId.trim() }
+        } else {
+            cust.taxId.trim().ifBlank { if (customers.any { it.id == cust.id }) "" else storedTaxId }
         }
         val resolvedCustomerName = if (cust.companyName.isNotBlank() && !cust.name.contains(" · ")) {
             "${cust.name} · ${cust.companyName}"
         } else {
             cust.name
         }
-        return Quotation(
-            id = if (isEditMode) initialQuotation!!.id else "",
-            userId = if (isEditMode) initialQuotation!!.userId else "",
+        // Keeps the number of the first save attempt, so a retry cannot create a second document
+        editedQuoteNumber = quoteNumber
+        val model = (storedQuotation ?: Quotation()).copy(
             quoteNumber = quoteNumber.trim(),
-            invoiceNumber = if (isEditMode) initialQuotation!!.invoiceNumber else "",
-            invoiceDate = if (isEditMode) initialQuotation!!.invoiceDate else "",
             customerId = cust.id,
             customerName = resolvedCustomerName,
             customerPhone = cust.phone,
             customerEmail = cust.email,
             customerAddress = cust.address,
+            customerTaxId = resolvedTaxId,
             status = resolvedStatus,
             validUntil = validUntil.trim(),
             items = lineItems.toList(),
@@ -2460,15 +3245,50 @@ fun QuotationBuilderScreen(
             taxAmount = taxTotal,
             discountAmount = discountAmount,
             grandTotal = grandTotal,
-            notes = notes.trim(),
-            createdAt = if (isEditMode) initialQuotation!!.createdAt else null
+            notes = notes.trim()
         )
+        // Allowed: an unchanged number on an old document, and the retry of a create whose reply was lost
+        if (isQuoteNumberTaken && model.quoteNumber != initialQuotation?.quoteNumber?.trim() && !isRetryOfFailedCreate(model)) {
+            quoteErrors = mapOf("quoteNumber" to quoteNumberTakenMessage)
+            onShowMessage(quoteNumberTakenMessage)
+            return null
+        }
+        submittedQuoteNumber = model.quoteNumber
+        return model
     }
 
     val builderScope = rememberCoroutineScope()
     val builderHaptic = LocalHapticFeedback.current
     var exportingBuilderPdfLabel by remember { mutableStateOf<String?>(null) }
     val isImeVisible = rememberIsImeVisible()
+
+    fun saveAndExport(
+        progressLabel: String,
+        failedAction: String,
+        onExported: (Quotation, PdfAndWhatsAppHelper.PdfExportResult) -> Unit
+    ) {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        val draft = buildQuotationModel("PRIMARY") ?: return
+        onSaveQuotation(draft) { saved ->
+            exportingBuilderPdfLabel = progressLabel
+            builderScope.launch {
+                val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
+                    context = context,
+                    quotation = saved,
+                    businessProfile = businessProfile,
+                    isInvoice = saved.isConvertedToInvoice()
+                )
+                exportingBuilderPdfLabel = null
+                res.onSuccess { export ->
+                    onExported(saved, export)
+                }.onFailure { err ->
+                    onShowMessage(AppErrorHandler.mapException(err, failedAction).userSummary)
+                }
+                onBack()
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -2515,6 +3335,7 @@ fun QuotationBuilderScreen(
                     ) {
                         Text(
                             text = when {
+                                isInvoiceEdit -> "Edit Invoice"
                                 isEditMode -> "Edit Quotation"
                                 isDuplicateMode -> "Duplicate Quotation"
                                 else -> "New Quotation"
@@ -2789,7 +3610,7 @@ fun QuotationBuilderScreen(
                             OutlinedTextField(
                                 value = quoteNumber,
                                 onValueChange = {
-                                    quoteNumber = it
+                                    editedQuoteNumber = it
                                     quoteErrors = quoteErrors - "quoteNumber"
                                 },
                                 label = { Text("Quotation # *") },
@@ -2800,7 +3621,13 @@ fun QuotationBuilderScreen(
                                     .fillMaxWidth()
                                     .testTag("quote_number_input")
                             )
-                            FieldErrorText(quoteErrors["quoteNumber"], testTagValue = "quote_number_error")
+                            FieldErrorText(
+                                quoteErrors["quoteNumber"] ?: quoteNumberTakenMessage.takeIf {
+                                    isQuoteNumberTaken && quoteNumber.trim() != submittedQuoteNumber &&
+                                        !isBusy && exportingBuilderPdfLabel == null
+                                },
+                                testTagValue = "quote_number_error"
+                            )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             OutlinedTextField(
@@ -2835,7 +3662,7 @@ fun QuotationBuilderScreen(
                         listOf(7, 15, 30).forEach { days ->
                             val targetDate = remember(days) {
                                 val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, days) }
-                                SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(cal.time)
+                                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
                             }
                             val isSelected = validUntil.trim() == targetDate
                             Surface(
@@ -2862,6 +3689,23 @@ fun QuotationBuilderScreen(
                                         color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                     )
                                 }
+                            }
+                        }
+                        Surface(
+                            onClick = { showValidUntilDatePicker = true },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("validity_date_picker_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.DateRange,
+                                    contentDescription = "Pick validity date",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
                     }
@@ -2931,57 +3775,66 @@ fun QuotationBuilderScreen(
                             modifier = Modifier.padding(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            ExposedDropdownMenuBox(
-                                expanded = productDropdownExpanded,
-                                onExpandedChange = { productDropdownExpanded = !productDropdownExpanded }
+                            Surface(
+                                onClick = { showProductPickerDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (lineItemErrors.containsKey("productName")) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .testTag("select_product_dropdown")
                             ) {
-                                OutlinedTextField(
-                                    value = selectedCatalogProduct?.name ?: "Tap to choose product...",
-                                    onValueChange = {},
-                                    readOnly = true,
-                                    label = { Text("Select Product / Service") },
-                                    trailingIcon = {
-                                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = productDropdownExpanded)
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                                    ),
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                                        .testTag("select_product_dropdown")
-                                )
-
-                                ExposedDropdownMenu(
-                                    expanded = productDropdownExpanded,
-                                    onDismissRequest = { productDropdownExpanded = false }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    products.forEach { prod ->
-                                        DropdownMenuItem(
-                                            text = {
-                                                Column {
-                                                    Text(prod.name, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                                                    Text(
-                                                        "Rate: ${PdfAndWhatsAppHelper.formatCurrency(prod.rate, currencySymbol)} / ${prod.unit} · GST ${PdfAndWhatsAppHelper.formatNumber(prod.taxPercent)}%",
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
-                                                }
-                                            },
-                                            onClick = {
-                                                selectedCatalogProduct = prod
-                                                itemUnitText = prod.unit.ifBlank { "sq/ft" }
-                                                itemRateText = PdfAndWhatsAppHelper.formatNumber(prod.rate)
-                                                itemTaxText = PdfAndWhatsAppHelper.formatNumber(prod.taxPercent)
-                                                productDropdownExpanded = false
-                                            }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Select Product / Service",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = selectedCatalogProduct?.name ?: "Tap to choose product...",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Text(
+                                        text = "▾",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = { showOneOffItemDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("one_off_item_button")
+                            ) {
+                                Text(
+                                    text = "One-off item or charge",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
                             }
 
                             // Unit Preset Pills (sq/ft, kg, hrs, pcs...)
@@ -3133,9 +3986,15 @@ fun QuotationBuilderScreen(
 
                                 Button(
                                     onClick = {
+                                        if (editingLineItemIndex == null && lineItems.size >= FormValidators.MAX_LINE_ITEMS) {
+                                            val limitMessage = "A document can have up to ${FormValidators.MAX_LINE_ITEMS} items. Remove an item before you add a new one."
+                                            quoteErrors = quoteErrors + ("items" to limitMessage)
+                                            onShowMessage(limitMessage)
+                                            return@Button
+                                        }
                                         val prod = selectedCatalogProduct
                                         if (prod == null) {
-                                            lineItemErrors = mapOf("productName" to "Please select a product from the list or tap '+ New Product' to add one.")
+                                            lineItemErrors = mapOf("productName" to "Please select a product from the list, tap '+ New Product', or add a one-off item.")
                                             return@Button
                                         }
                                         val effectiveRateStr = itemRateText.ifBlank { PdfAndWhatsAppHelper.formatNumber(prod.rate) }
@@ -3240,23 +4099,22 @@ fun QuotationBuilderScreen(
                                     ) {
                                         Surface(
                                             onClick = {
-                                                val matchedProd = products.firstOrNull {
-                                                    (item.productId.isNotBlank() && it.id == item.productId) ||
-                                                        it.name.equals(item.productName, ignoreCase = true)
-                                                } ?: Product(
-                                                    id = item.productId,
-                                                    name = item.productName,
-                                                    description = item.description,
-                                                    unit = item.unit,
-                                                    rate = item.rate,
-                                                    taxPercent = item.taxPercent
+                                                // Use the line's own data, so an edit cannot pull in changed catalogue text
+                                                applyProductToItemForm(
+                                                    Product(
+                                                        id = item.productId.ifBlank {
+                                                            products.firstOrNull {
+                                                                it.name.equals(item.productName, ignoreCase = true)
+                                                            }?.id.orEmpty()
+                                                        },
+                                                        name = item.productName,
+                                                        description = item.description,
+                                                        unit = item.unit,
+                                                        rate = item.rate,
+                                                        taxPercent = item.taxPercent
+                                                    )
                                                 )
-                                                selectedCatalogProduct = matchedProd
-                                                itemQtyText = PdfAndWhatsAppHelper.formatNumber(item.quantity)
-                                                itemUnitText = item.unit.ifBlank { "sq/ft" }
-                                                itemRateText = PdfAndWhatsAppHelper.formatNumber(item.rate)
-                                                itemTaxText = PdfAndWhatsAppHelper.formatNumber(item.taxPercent)
-                                                lineItemErrors = emptyMap()
+                                                itemQtyText = PdfAndWhatsAppHelper.formatQuantity(item.quantity)
                                                 editingLineItemIndex = index
                                             },
                                             shape = RoundedCornerShape(8.dp),
@@ -3283,6 +4141,7 @@ fun QuotationBuilderScreen(
                                         Surface(
                                             onClick = {
                                                 lineItems.removeAt(index)
+                                                quoteErrors = quoteErrors - "items"
                                                 editingLineItemIndex = when {
                                                     editingLineItemIndex == index -> null
                                                     editingLineItemIndex != null && editingLineItemIndex!! > index -> editingLineItemIndex!! - 1
@@ -3330,7 +4189,7 @@ fun QuotationBuilderScreen(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
-                                                text = PdfAndWhatsAppHelper.formatNumber(item.quantity),
+                                                text = PdfAndWhatsAppHelper.formatQuantity(item.quantity),
                                                 style = MaterialTheme.typography.titleSmall.copy(
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.SemiBold
@@ -3371,12 +4230,15 @@ fun QuotationBuilderScreen(
                                     ) {
                                         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
                                             Text(
-                                                text = "Total",
+                                                text = "Amount",
                                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
-                                                text = PdfAndWhatsAppHelper.formatCurrency(item.amount, currencySymbol),
+                                                text = PdfAndWhatsAppHelper.formatCurrency(
+                                                    CurrencyConfig.computeLineBaseAmount(item.quantity, item.rate),
+                                                    currencySymbol
+                                                ),
                                                 style = MaterialTheme.typography.titleSmall.copy(
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.Bold
@@ -3591,6 +4453,11 @@ fun QuotationBuilderScreen(
                         )
                     }
 
+                    val libraryClauses = activeTermsList.map { TermStyleHelper.plainClauseText(it) }
+                    val unlistedClauses = activeSelectedList.filter {
+                        TermStyleHelper.parseStyledTerm(it).text !in libraryClauses
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3599,6 +4466,45 @@ fun QuotationBuilderScreen(
                             .testTag("builder_terms_scroll_list"),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        unlistedClauses.forEachIndexed { index, rawClause ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("unlisted_term_$index")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = TermStyleHelper.parseStyledTerm(rawClause).text,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Not in your saved terms. It still prints on this document.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { activeSelectedList.remove(rawClause) },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("remove_unlisted_term_$index")
+                                    ) {
+                                        Text("Remove", color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
                         activeTermsList.forEach { term ->
                             val serializedClause = TermStyleHelper.serializeTerm(term)
                             val plainClause = TermStyleHelper.plainClauseText(term)
@@ -3641,13 +4547,8 @@ fun QuotationBuilderScreen(
                         listOf(0 to "None", 5 to "5%", 10 to "10%").forEach { (pct, label) ->
                             Surface(
                                 onClick = {
-                                    val baseTotal = subtotal + taxTotal
-                                    discountText = if (pct == 0 || baseTotal <= 0.0) {
-                                        "0"
-                                    } else {
-                                        val computed = Math.round(baseTotal * (pct / 100.0) * 100.0) / 100.0
-                                        PdfAndWhatsAppHelper.formatNumber(computed)
-                                    }
+                                    discountText = "0"
+                                    discountPercentText = if (pct == 0) "" else pct.toString()
                                     quoteErrors = quoteErrors - "discount"
                                 },
                                 shape = RoundedCornerShape(8.dp),
@@ -3674,43 +4575,79 @@ fun QuotationBuilderScreen(
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(modifier = Modifier.weight(0.85f)) {
-                            OutlinedTextField(
-                                value = discountText,
-                                onValueChange = {
-                                    discountText = it
-                                    quoteErrors = quoteErrors - "discount"
-                                },
-                                label = { Text("Discount ($currencySymbol)") },
-                                isError = quoteErrors.containsKey("discount"),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("quote_discount_input")
-                            )
-                            FieldErrorText(quoteErrors["discount"], testTagValue = "quote_discount_error")
-                        }
-                        Column(modifier = Modifier.weight(1.35f)) {
-                            OutlinedTextField(
-                                value = notes,
-                                onValueChange = {
-                                    notes = it
-                                    quoteErrors = quoteErrors - "notes"
-                                },
-                                label = { Text("Customer Note") },
-                                isError = quoteErrors.containsKey("notes"),
-                                minLines = 1,
-                                maxLines = 4,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("quote_notes_input")
-                            )
-                            FieldErrorText(quoteErrors["notes"], testTagValue = "quote_notes_error")
-                        }
+                        OutlinedTextField(
+                            value = effectiveDiscountText,
+                            onValueChange = {
+                                discountText = it
+                                discountPercentText = ""
+                                quoteErrors = quoteErrors - "discount"
+                            },
+                            label = { Text("Discount ($currencySymbol)") },
+                            isError = quoteErrors.containsKey("discount"),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quote_discount_input")
+                        )
+                        OutlinedTextField(
+                            value = discountPercentText,
+                            onValueChange = {
+                                discountText = "0"
+                                discountPercentText = it
+                                quoteErrors = quoteErrors - "discount"
+                            },
+                            label = { Text("Discount %") },
+                            isError = quoteErrors.containsKey("discount"),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quote_discount_percent_input")
+                        )
                     }
+                    FieldErrorText(quoteErrors["discount"], testTagValue = "quote_discount_error")
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = roundToRupee,
+                                role = Role.Switch,
+                                onValueChange = { roundToRupee = it }
+                            )
+                            .testTag("round_off_switch"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Round off to whole rupee",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(checked = roundToRupee, onCheckedChange = null)
+                    }
+
+                    OutlinedTextField(
+                        value = notes,
+                        onValueChange = {
+                            notes = it
+                            quoteErrors = quoteErrors - "notes"
+                        },
+                        label = { Text("Customer Note") },
+                        isError = quoteErrors.containsKey("notes"),
+                        minLines = 1,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("quote_notes_input")
+                    )
+                    FieldErrorText(quoteErrors["notes"], testTagValue = "quote_notes_error")
                 }
             }
         }
@@ -3736,14 +4673,18 @@ fun QuotationBuilderScreen(
                 Text(
                     text = buildString {
                         append("Subtotal ${PdfAndWhatsAppHelper.formatCurrency(subtotal, currencySymbol)}")
-                        append(" · GST ${PdfAndWhatsAppHelper.formatCurrency(taxTotal, currencySymbol)}")
                         if (discountAmount > 0.0) {
                             append(" · Disc -${PdfAndWhatsAppHelper.formatCurrency(discountAmount, currencySymbol)}")
+                        }
+                        append(" · GST ${PdfAndWhatsAppHelper.formatCurrency(taxTotal, currencySymbol)}")
+                        if (roundOff != 0.0) {
+                            val sign = if (roundOff < 0.0) "-" else "+"
+                            append(" · Round off $sign${PdfAndWhatsAppHelper.formatCurrency(kotlin.math.abs(roundOff), currencySymbol)}")
                         }
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("builder_price_breakdown")
                 )
@@ -3794,6 +4735,7 @@ fun QuotationBuilderScreen(
                     Text(
                         text = when {
                             isBusy -> "Saving..."
+                            isInvoiceEdit -> "Update Invoice →"
                             isEditMode -> "Update Quote →"
                             else -> "Create Quote →"
                         },
@@ -3810,56 +4752,44 @@ fun QuotationBuilderScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                OutlinedButton(
-                    onClick = {
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        val draft = buildQuotationModel("DRAFT") ?: return@OutlinedButton
-                        builderHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onSaveQuotation(draft) {
-                            onBack()
-                        }
-                    },
-                    enabled = secondaryEnabled,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .heightIn(min = 48.dp)
-                        .testTag("save_draft_quotation_button")
-                ) {
-                    Text(
-                        text = "Save Draft",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                if (!isInvoiceEdit) {
+                    OutlinedButton(
+                        onClick = {
+                            focusManager.clearFocus(force = true)
+                            keyboardController?.hide()
+                            val draft = buildQuotationModel("DRAFT") ?: return@OutlinedButton
+                            builderHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSaveQuotation(draft) {
+                                onBack()
+                            }
+                        },
+                        enabled = secondaryEnabled,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .heightIn(min = 48.dp)
+                            .testTag("save_draft_quotation_button")
+                    ) {
+                        Text(
+                            text = "Save Draft",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
                 OutlinedButton(
                     onClick = {
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        val draft = buildQuotationModel("PRIMARY") ?: return@OutlinedButton
-                        onSaveQuotation(draft) { saved ->
-                            exportingBuilderPdfLabel = "Generating Quotation PDF..."
-                            builderScope.launch {
-                                val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
-                                    context = context,
-                                    quotation = saved,
-                                    businessProfile = businessProfile
-                                )
-                                exportingBuilderPdfLabel = null
-                                res.onSuccess { export ->
-                                    onShowMessage("PDF saved to ${export.savedToDownloadsPath}")
-                                    PdfAndWhatsAppHelper.openOrSharePdf(context, export)
-                                }.onFailure { err ->
-                                    onShowMessage(AppErrorHandler.mapException(err, "export PDF").userSummary)
-                                }
-                                onBack()
-                            }
+                        saveAndExport(
+                            progressLabel = if (isInvoiceEdit) "Generating Tax Invoice PDF..." else "Generating Quotation PDF...",
+                            failedAction = "export PDF"
+                        ) { _, export ->
+                            onShowMessage("PDF saved to ${export.savedToDownloadsPath}")
+                            PdfAndWhatsAppHelper.openOrSharePdf(context, export)
                         }
                     },
                     enabled = secondaryEnabled,
@@ -3884,30 +4814,14 @@ fun QuotationBuilderScreen(
 
                 Button(
                     onClick = {
-                        focusManager.clearFocus(force = true)
-                        keyboardController?.hide()
-                        val draft = buildQuotationModel("PRIMARY") ?: return@Button
-                        onSaveQuotation(draft) { saved ->
-                            exportingBuilderPdfLabel = "Preparing WhatsApp PDF..."
-                            builderScope.launch {
-                                val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
-                                    context = context,
-                                    quotation = saved,
-                                    businessProfile = businessProfile
-                                )
-                                exportingBuilderPdfLabel = null
-                                res.onSuccess { export ->
-                                    PdfAndWhatsAppHelper.sendQuotationToWhatsApp(
-                                        context,
-                                        saved,
-                                        businessProfile,
-                                        export
-                                    )
-                                }.onFailure { err ->
-                                    onShowMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
-                                }
-                                onBack()
-                            }
+                        saveAndExport("Preparing WhatsApp PDF...", "share via WhatsApp") { saved, export ->
+                            PdfAndWhatsAppHelper.sendQuotationToWhatsApp(
+                                context,
+                                saved,
+                                businessProfile,
+                                export,
+                                isInvoice = saved.isConvertedToInvoice()
+                            )
                         }
                     },
                     enabled = secondaryEnabled,
@@ -3932,17 +4846,96 @@ fun QuotationBuilderScreen(
                     )
                 }
             }
+
+            if (!isImeVisible) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            saveAndExport("Preparing PDF to share...", "share PDF") { saved, export ->
+                                PdfAndWhatsAppHelper.sharePdf(
+                                    context = context,
+                                    exportResult = export,
+                                    subject = if (saved.isConvertedToInvoice()) {
+                                        "Tax Invoice ${saved.invoiceNumber.ifBlank { saved.quoteNumber }}"
+                                    } else {
+                                        "Quotation ${saved.quoteNumber}"
+                                    },
+                                    email = saved.customerEmail
+                                )
+                            }
+                        },
+                        enabled = secondaryEnabled,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("create_and_share_button")
+                    ) {
+                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Save & Share",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (onSaveAndCreateInvoice != null && !isInvoiceEdit) {
+                        OutlinedButton(
+                            onClick = {
+                                focusManager.clearFocus(force = true)
+                                keyboardController?.hide()
+                                val draft = buildQuotationModel("PRIMARY") ?: return@OutlinedButton
+                                onSaveQuotation(draft) { saved -> onSaveAndCreateInvoice(saved) }
+                            },
+                            enabled = secondaryEnabled,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .heightIn(min = 48.dp)
+                                .testTag("save_and_create_invoice_button")
+                        ) {
+                            Text(
+                                text = "Save & Create Invoice",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
     if (showAddCustomerDialog) {
         CustomerEditorDialog(
             initial = Customer(),
-            onDismiss = { showAddCustomerDialog = false },
-            onSave = { newCust ->
-                onQuickAddCustomer(newCust)
-                selectedCustomer = newCust
+            isSubmitting = isBusy,
+            saveError = quickAddError,
+            onDismiss = {
                 showAddCustomerDialog = false
+                quickAddError = null
+            },
+            onSave = { newCust ->
+                quickAddError = null
+                onQuickAddCustomer(
+                    newCust,
+                    {
+                        selectedCustomer = newCust
+                        showAddCustomerDialog = false
+                    },
+                    { message -> quickAddError = message }
+                )
             }
         )
     }
@@ -3951,28 +4944,94 @@ fun QuotationBuilderScreen(
         ProductEditorDialog(
             initial = Product(unit = "sq/ft"),
             currencySymbol = currencySymbol,
-            onDismiss = { showAddProductDialog = false },
-            onSave = { newProd ->
-                onQuickAddProduct(newProd)
-                selectedCatalogProduct = newProd
-                itemUnitText = newProd.unit.ifBlank { "sq/ft" }
-                itemRateText = PdfAndWhatsAppHelper.formatNumber(newProd.rate)
-                itemTaxText = PdfAndWhatsAppHelper.formatNumber(newProd.taxPercent)
+            isSubmitting = isBusy,
+            saveError = quickAddError,
+            onDismiss = {
                 showAddProductDialog = false
+                quickAddError = null
+            },
+            onSave = { newProd ->
+                quickAddError = null
+                onQuickAddProduct(
+                    newProd,
+                    {
+                        applyProductToItemForm(newProd)
+                        showAddProductDialog = false
+                    },
+                    { message -> quickAddError = message }
+                )
             }
         )
+    }
+
+    if (showOneOffItemDialog) {
+        ProductEditorDialog(
+            initial = Product(unit = "service"),
+            currencySymbol = currencySymbol,
+            title = "One-off item or charge",
+            confirmText = "Use Item",
+            onDismiss = { showOneOffItemDialog = false },
+            onSave = { oneOff ->
+                applyProductToItemForm(oneOff.copy(id = "custom"))
+                itemQtyText = "1"
+                showOneOffItemDialog = false
+            }
+        )
+    }
+
+    if (showProductPickerDialog) {
+        ProductPickerDialog(
+            products = products,
+            selectedProductId = selectedCatalogProduct?.id,
+            currencySymbol = currencySymbol,
+            onSelectProduct = { prod ->
+                applyProductToItemForm(prod)
+                showProductPickerDialog = false
+            },
+            onAddNewProduct = { showAddProductDialog = true },
+            onDismiss = { showProductPickerDialog = false }
+        )
+    }
+
+    if (showValidUntilDatePicker) {
+        // A typed year such as 31/12/26 is outside the picker range and would crash it
+        val initialIso = FormValidators.parseFlexibleDateMillis(validUntil)
+            ?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
+            ?.takeIf { it.take(4).toInt() in DatePickerDefaults.YearRange }
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialIso?.let { WarrantyDateHelper.isoToUtcMillis(it) }
+        )
+        DatePickerDialog(
+            onDismissRequest = { showValidUntilDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            validUntil = WarrantyDateHelper.utcMillisToIso(millis)
+                            quoteErrors = quoteErrors - "validUntil"
+                        }
+                        showValidUntilDatePicker = false
+                    }
+                ) { Text("Select") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showValidUntilDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
     }
 
     if (createdQuotationForExport != null) {
         QuotationDetailPreviewDialog(
             quotation = createdQuotationForExport!!,
             businessProfile = businessProfile,
-            initialShowAsInvoice = false,
+            initialShowAsInvoice = createdQuotationForExport!!.isConvertedToInvoice(),
             onDismiss = {
                 createdQuotationForExport = null
                 onBack()
             },
-            onConvertToInvoice = null,
+            onConvertToInvoice = onSaveAndCreateInvoice,
             onDownloadPdf = { q, asInvoice, onlyShowHeaderFooter ->
                 exportingBuilderPdfLabel = if (asInvoice) "Generating Tax Invoice PDF..." else "Generating Quotation PDF..."
                 builderScope.launch {
@@ -4048,14 +5107,55 @@ fun QuotationBuilderScreen(
                         onShowMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
                     }
                 }
+            },
+            onShare = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                exportingBuilderPdfLabel = "Preparing PDF to share..."
+                builderScope.launch {
+                    val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
+                        context = context,
+                        quotation = q,
+                        businessProfile = businessProfile,
+                        isInvoice = asInvoice,
+                        onlyShowHeaderFooterOverride = onlyShowHeaderFooter,
+                        fitToSinglePage = fitOnePage
+                    )
+                    exportingBuilderPdfLabel = null
+                    res.onSuccess { export ->
+                        PdfAndWhatsAppHelper.sharePdf(
+                            context = context,
+                            exportResult = export,
+                            subject = if (asInvoice) {
+                                "Tax Invoice ${q.invoiceNumber.ifBlank { q.quoteNumber }}"
+                            } else {
+                                "Quotation ${q.quoteNumber}"
+                            },
+                            email = q.customerEmail
+                        )
+                    }.onFailure { err ->
+                        onShowMessage(AppErrorHandler.mapException(err, "share PDF").userSummary)
+                    }
+                }
             }
+        )
+    }
+
+    if (!invoiceEditConfirmed) {
+        DestructiveConfirmationDialog(
+            title = "Edit issued invoice?",
+            message = "This invoice is already issued. Your changes replace the saved invoice, and the total is calculated again with GST after the discount. Your customer can have an earlier copy.",
+            affectedItemLabel = initialQuotation?.let { it.invoiceNumber.ifBlank { it.quoteNumber } },
+            confirmButtonText = "Edit Invoice",
+            cancelButtonText = "Go Back",
+            isDestructive = false,
+            onConfirm = { invoiceEditConfirmed = true },
+            onDismiss = onBack
         )
     }
 
     if (showDiscardDialog) {
         DestructiveConfirmationDialog(
             title = "Discard unsaved changes?",
-            message = "You have unsaved changes in this quotation. Leaving now will discard them.",
+            message = "You have unsaved changes in this ${if (isInvoiceEdit) "invoice" else "quotation"}. Leaving now will discard them.",
             affectedItemLabel = quoteNumber.trim().ifBlank { null },
             confirmButtonText = "Discard",
             cancelButtonText = "Keep Editing",
@@ -4083,7 +5183,8 @@ fun QuotationDetailPreviewDialog(
     onSendWhatsApp: (Quotation, Boolean, Boolean) -> Unit,
     useDialogWindow: Boolean = false,
     onDownloadPdfWithPageMode: ((Quotation, Boolean, Boolean, Boolean) -> Unit)? = null,
-    onSendWhatsAppWithPageMode: ((Quotation, Boolean, Boolean, Boolean) -> Unit)? = null
+    onSendWhatsAppWithPageMode: ((Quotation, Boolean, Boolean, Boolean) -> Unit)? = null,
+    onShare: ((Quotation, Boolean, Boolean, Boolean) -> Unit)? = null
 ) {
     val isConverted = quotation.isConvertedToInvoice()
     var showAsInvoice by remember(quotation.id, isConverted, initialShowAsInvoice) {
@@ -4103,11 +5204,11 @@ fun QuotationDetailPreviewDialog(
         businessProfile?.footerBase64?.let { ImageBrandingHelper.base64ToImageBitmap(it) }
     }
 
-    val hasHeaderOrFooter = headerImg != null || footerImg != null
-    var onlyShowHeaderFooter by remember(businessProfile?.onlyShowHeaderFooter, hasHeaderOrFooter) {
+    var onlyShowHeaderFooter by remember(businessProfile?.onlyShowHeaderFooter, headerImg != null) {
         mutableStateOf(businessProfile?.onlyShowHeaderFooter ?: true)
     }
-    val hideCompanyIdentity = hasHeaderOrFooter && onlyShowHeaderFooter
+    val hideCompanyIdentity = headerImg != null &&
+        businessProfile?.shouldHideCompanyIdentityBlock(onlyShowHeaderFooter) == true
     val layoutMetrics = remember(quotation, businessProfile, showAsInvoice, onlyShowHeaderFooter) {
         PdfAndWhatsAppHelper.measureQuotationLayout(
             quotation = quotation,
@@ -4119,20 +5220,37 @@ fun QuotationDetailPreviewDialog(
     var fitToSinglePage by remember(quotation.id, showAsInvoice) { mutableStateOf(false) }
 
     val docNumber = if (showAsInvoice) {
-        quotation.invoiceNumber.ifBlank { quotation.quoteNumber }
+        quotation.invoiceNumber.ifBlank { "INV-${quotation.quoteNumber.removePrefix("QT-")}" }
     } else {
         quotation.quoteNumber
     }
     val dateStr = remember(quotation.createdAt, quotation.invoiceDate, showAsInvoice) {
         if (showAsInvoice && quotation.invoiceDate.isNotBlank()) {
-            quotation.invoiceDate
+            FormValidators.formatDisplayDate(quotation.invoiceDate)
         } else {
-            SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(
+            SimpleDateFormat("dd MMM yyyy", Locale.US).format(
                 quotation.createdAt?.toDate() ?: Date()
             )
         }
     }
     val currencySymbol = CurrencyConfig.SYMBOL_INR
+    val bizName = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio"
+    val accentColor = Color(PdfAndWhatsAppHelper.accentColorOf(businessProfile))
+    val hasTax = quotation.items.any { it.taxPercent > 0.0 }
+    val upiId = businessProfile?.upiId.orEmpty().trim()
+    val upiQrImage = remember(upiId, businessProfile?.businessName, quotation, showAsInvoice) {
+        val balance = if (showAsInvoice) quotation.balanceDue() else null
+        if (upiId.isEmpty() || !FormValidators.validateUpiId(upiId).isValid || (balance != null && balance <= 0.0)) {
+            null
+        } else {
+            val note = if (showAsInvoice) {
+                "Invoice ${quotation.invoiceNumber.ifBlank { quotation.quoteNumber }}"
+            } else {
+                "Quotation ${quotation.quoteNumber}"
+            }
+            UpiQr.bitmap(UpiQr.uri(upiId, businessProfile?.businessName.orEmpty(), balance, note), 360)?.asImageBitmap()
+        }
+    }
     val statusColors = LocalSemanticStatusColors.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -4239,7 +5357,7 @@ fun QuotationDetailPreviewDialog(
                             }
 
                             // Optional Document Mode & Header/Footer Mode Chips
-                            if (isConverted || hasHeaderOrFooter) {
+                            if (isConverted || headerImg != null) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -4260,7 +5378,7 @@ fun QuotationDetailPreviewDialog(
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         )
                                     }
-                                    if (hasHeaderOrFooter) {
+                                    if (headerImg != null) {
                                         FilterChip(
                                             selected = onlyShowHeaderFooter,
                                             onClick = { onlyShowHeaderFooter = true },
@@ -4370,7 +5488,7 @@ fun QuotationDetailPreviewDialog(
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = pdfLabel,
+                                            text = if (onShare != null && !stackVertically && availableWidth < 345.dp) "PDF" else pdfLabel,
                                             style = MaterialTheme.typography.labelLarge.copy(
                                                 fontSize = 13.5.sp,
                                                 lineHeight = 18.sp,
@@ -4427,13 +5545,41 @@ fun QuotationDetailPreviewDialog(
                                     }
                                 }
 
+                                val pdfAndShare: @Composable (Modifier) -> Unit = { pdfModifier ->
+                                    pdfButton(pdfModifier)
+                                    if (onShare != null) {
+                                        OutlinedButton(
+                                            onClick = { onShare(quotation, showAsInvoice, onlyShowHeaderFooter, fitToSinglePage) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            contentPadding = PaddingValues(0.dp),
+                                            modifier = Modifier
+                                                .size(50.dp)
+                                                .testTag("modal_share_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Share,
+                                                contentDescription = "Share PDF",
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
                                 if (stackVertically) {
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         whatsappButton(Modifier.fillMaxWidth())
-                                        pdfButton(Modifier.fillMaxWidth())
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            pdfAndShare(Modifier.weight(1f))
+                                        }
                                     }
                                 } else {
                                     Row(
@@ -4441,7 +5587,7 @@ fun QuotationDetailPreviewDialog(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        pdfButton(Modifier.weight(1f))
+                                        pdfAndShare(Modifier.weight(1f))
                                         whatsappButton(Modifier.weight(1f))
                                     }
                                 }
@@ -4562,36 +5708,12 @@ fun QuotationDetailPreviewDialog(
                                     .aspectRatio(bannerAspect)
                             )
                         } else {
-                            Row(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 40.dp)
+                                    .height(8.dp)
                                     .background(Ink950)
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = businessProfile?.businessName?.ifBlank { "OFFICIAL COMMERCIAL DOCUMENT" }?.uppercase()
-                                        ?: "OFFICIAL COMMERCIAL DOCUMENT",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 10.sp,
-                                        letterSpacing = 1.2.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = PureWhite,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                )
-                                Text(
-                                    text = if (showAsInvoice) "TAX INVOICE" else "QUOTATION",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                                    color = PureWhite.copy(alpha = 0.75f),
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
+                            )
                         }
 
                         // A4 Sheet Inner Body
@@ -4601,13 +5723,23 @@ fun QuotationDetailPreviewDialog(
                                 .padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            // Business Logo & Details + Quotation Number/Date
-                            if (!hideCompanyIdentity) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.Top
-                                ) {
+                            // Business identity (or only the title in banner mode) + document number and dates
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                if (hideCompanyIdentity) {
+                                    Text(
+                                        text = if (showAsInvoice) "TAX INVOICE" else "QUOTATION",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
+                                        ),
+                                        color = accentColor,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    )
+                                } else {
                                     Row(
                                         modifier = Modifier.weight(1f).padding(end = 8.dp),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -4622,85 +5754,97 @@ fun QuotationDetailPreviewDialog(
                                                     .size(38.dp)
                                                     .clip(RoundedCornerShape(8.dp))
                                             )
-                                        } else {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Ink950,
-                                                modifier = Modifier.size(38.dp)
-                                            ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = (businessProfile?.businessName?.take(4)?.ifBlank { "BQ" } ?: "BQ").uppercase(),
-                                                        style = MaterialTheme.typography.labelSmall.copy(
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold
-                                                        ),
-                                                        color = PureWhite
-                                                    )
-                                                }
-                                            }
                                         }
 
                                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Text(
-                                                text = businessProfile?.businessName?.ifBlank { "My Business" }
-                                                    ?: "My Business",
+                                                text = bizName,
                                                 style = MaterialTheme.typography.titleSmall.copy(
                                                     fontSize = 13.sp,
                                                     fontWeight = FontWeight.Bold
                                                 ),
                                                 color = Ink950
                                             )
-                                            val contactLine = listOfNotNull(
-                                                businessProfile?.address?.takeIf { it.isNotBlank() },
-                                                businessProfile?.phone?.takeIf { it.isNotBlank() },
-                                                businessProfile?.email?.takeIf { it.isNotBlank() }
-                                            ).joinToString(" · ")
-                                            if (contactLine.isNotBlank()) {
+                                            listOf(
+                                                businessProfile?.tagline.orEmpty(),
+                                                businessProfile?.address.orEmpty(),
+                                                listOf(businessProfile?.phone, businessProfile?.email, businessProfile?.website)
+                                                    .filterNot { it.isNullOrBlank() }
+                                                    .joinToString(" · "),
+                                                businessProfile?.taxId.orEmpty().let { if (it.isBlank()) "" else "GSTIN: $it" }
+                                            ).filter { it.isNotBlank() }.forEach { line ->
                                                 Text(
-                                                    text = contactLine,
+                                                    text = line,
                                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
                                                     color = Ink600
                                                 )
                                             }
-                                            if (!businessProfile?.taxId.isNullOrBlank()) {
-                                                Text(
-                                                    text = "GSTIN: ${businessProfile?.taxId}",
-                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                                    color = Ink500
-                                                )
-                                            }
                                         }
-                                    }
-
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = if (showAsInvoice) "TAX INVOICE" else "QUOTATION",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
-                                                letterSpacing = 0.8.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = Ink500
-                                        )
-                                        Text(
-                                            text = docNumber,
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = Ink950
-                                        )
-                                        Text(
-                                            text = dateStr,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                            color = Ink500
-                                        )
                                     }
                                 }
 
-                                HorizontalDivider(color = Ink100, thickness = 1.dp)
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    modifier = Modifier
+                                        .widthIn(max = 160.dp)
+                                        .testTag("quotation_preview_document_meta")
+                                ) {
+                                    if (!hideCompanyIdentity) {
+                                        Text(
+                                            text = if (showAsInvoice) "TAX INVOICE" else "QUOTATION",
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = accentColor
+                                        )
+                                    }
+                                    val metaLines = buildList {
+                                        if (showAsInvoice) {
+                                            add("Invoice #: $docNumber")
+                                            add("Ref Quote #: ${quotation.quoteNumber}")
+                                            add("Invoice Date: $dateStr")
+                                            if (quotation.dueDate.isNotBlank()) {
+                                                add("Due Date: ${FormValidators.formatDisplayDate(quotation.dueDate)}")
+                                            }
+                                        } else {
+                                            add("Quote #: $docNumber")
+                                            add("Date: $dateStr")
+                                            if (quotation.validUntil.isNotBlank()) {
+                                                add("Valid Until: ${FormValidators.formatDisplayDate(quotation.validUntil)}")
+                                            }
+                                        }
+                                    }
+                                    metaLines.forEach { line ->
+                                        Text(
+                                            text = line,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                            color = Ink800,
+                                            textAlign = TextAlign.End
+                                        )
+                                    }
+                                }
                             }
+
+                            // A tax invoice must name the seller even when the banner replaces the identity block
+                            if (hideCompanyIdentity && showAsInvoice) {
+                                val sellerLine = listOf(
+                                    businessProfile?.businessName.orEmpty(),
+                                    businessProfile?.taxId.orEmpty().let { if (it.isBlank()) "" else "GSTIN: $it" },
+                                    businessProfile?.address.orEmpty(),
+                                    businessProfile?.phone.orEmpty()
+                                ).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (sellerLine.isNotBlank()) {
+                                    Text(
+                                        text = sellerLine,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                        color = Ink600,
+                                        modifier = Modifier.testTag("quotation_preview_seller_line")
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(color = Ink100, thickness = 1.dp)
 
                             // Bill To Box
                             Surface(
@@ -4708,61 +5852,39 @@ fun QuotationDetailPreviewDialog(
                                 color = Ink50,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .padding(12.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = if (showAsInvoice) "INVOICE BILLED TO" else "QUOTATION PREPARED FOR",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.sp,
+                                            letterSpacing = 0.8.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Ink500
+                                    )
+                                    Text(
+                                        text = quotation.customerName.ifBlank { "Valued Customer" },
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Ink950
+                                    )
+                                    listOf(
+                                        listOf(quotation.customerPhone, quotation.customerEmail)
+                                            .filter { it.isNotBlank() }
+                                            .joinToString(" · "),
+                                        quotation.customerAddress.trim(),
+                                        quotation.customerTaxId.trim().let { if (it.isEmpty()) "" else "GSTIN: $it" }
+                                    ).filter { it.isNotBlank() }.forEach { line ->
                                         Text(
-                                            text = if (showAsInvoice) "INVOICE FOR" else "QUOTATION FOR",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
-                                                letterSpacing = 0.8.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = Ink500
-                                        )
-                                        Text(
-                                            text = quotation.customerName,
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                            color = Ink950
-                                        )
-                                        val custSub = listOfNotNull(
-                                            quotation.customerPhone.takeIf { it.isNotBlank() },
-                                            quotation.customerEmail.takeIf { it.isNotBlank() },
-                                            quotation.customerAddress.takeIf { it.isNotBlank() }
-                                        ).joinToString(" · ")
-                                        if (custSub.isNotBlank()) {
-                                            Text(
-                                                text = custSub,
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                                color = Ink600
-                                            )
-                                        }
-                                    }
-
-                                    Column(horizontalAlignment = Alignment.End) {
-                                        Text(
-                                            text = "TOTAL (INR)",
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 9.sp,
-                                                letterSpacing = 0.8.sp
-                                            ),
-                                            color = Ink500
-                                        )
-                                        Text(
-                                            text = PdfAndWhatsAppHelper.formatCurrency(quotation.grandTotal, currencySymbol),
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = Ink950
+                                            text = line,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                            color = Ink600
                                         )
                                     }
                                 }
@@ -4773,40 +5895,52 @@ fun QuotationDetailPreviewDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(bottom = 4.dp),
+                                        .background(accentColor, RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
                                         text = "ITEM",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
+                                            fontSize = 9.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Ink500,
-                                        modifier = Modifier.weight(0.52f)
+                                        color = PureWhite,
+                                        modifier = Modifier.weight(0.42f)
                                     )
                                     Text(
                                         text = "QTY",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
+                                            fontSize = 9.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Ink500,
+                                        color = PureWhite,
                                         textAlign = TextAlign.End,
-                                        modifier = Modifier.weight(0.20f)
+                                        modifier = Modifier.weight(0.17f)
                                     )
+                                    if (hasTax) {
+                                        Text(
+                                            text = "TAX %",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 9.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = PureWhite,
+                                            textAlign = TextAlign.End,
+                                            modifier = Modifier.weight(0.13f)
+                                        )
+                                    }
                                     Text(
                                         text = "AMOUNT",
                                         style = MaterialTheme.typography.labelSmall.copy(
-                                            fontSize = 10.sp,
+                                            fontSize = 9.sp,
                                             fontWeight = FontWeight.SemiBold
                                         ),
-                                        color = Ink500,
+                                        color = PureWhite,
                                         textAlign = TextAlign.End,
-                                        modifier = Modifier.weight(0.28f)
+                                        modifier = Modifier.weight(0.30f)
                                     )
                                 }
-                                HorizontalDivider(color = Ink900, thickness = 1.dp)
 
                                 quotation.items.forEachIndexed { idx, item ->
                                     if (idx > 0) {
@@ -4815,13 +5949,13 @@ fun QuotationDetailPreviewDialog(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 4.dp),
+                                            .padding(horizontal = 4.dp, vertical = 4.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column(modifier = Modifier.weight(0.52f).padding(end = 6.dp)) {
+                                        Column(modifier = Modifier.weight(0.42f).padding(end = 6.dp)) {
                                             Text(
-                                                text = item.productName,
+                                                text = item.productName.ifBlank { "Item ${idx + 1}" },
                                                 style = MaterialTheme.typography.bodySmall.copy(
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Medium
@@ -4842,109 +5976,171 @@ fun QuotationDetailPreviewDialog(
                                             )
                                         }
                                         Text(
-                                            text = "${PdfAndWhatsAppHelper.formatNumber(item.quantity)} ${item.unit}",
+                                            text = "${PdfAndWhatsAppHelper.formatQuantity(item.quantity)} ${item.unit}".trim(),
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
                                             color = Ink800,
                                             textAlign = TextAlign.End,
-                                            modifier = Modifier.weight(0.20f)
+                                            modifier = Modifier.weight(0.17f)
                                         )
+                                        if (hasTax) {
+                                            Text(
+                                                text = "${PdfAndWhatsAppHelper.formatNumber(item.taxPercent)}%",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                color = Ink800,
+                                                textAlign = TextAlign.End,
+                                                modifier = Modifier.weight(0.13f)
+                                            )
+                                        }
                                         Text(
-                                            text = PdfAndWhatsAppHelper.formatCurrency(item.amount, currencySymbol),
+                                            text = PdfAndWhatsAppHelper.formatCurrency(
+                                                CurrencyConfig.computeLineBaseAmount(item.quantity, item.rate),
+                                                currencySymbol
+                                            ),
                                             style = MaterialTheme.typography.bodySmall.copy(
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.SemiBold
                                             ),
                                             color = Ink950,
                                             textAlign = TextAlign.End,
-                                            modifier = Modifier.weight(0.28f)
+                                            modifier = Modifier.weight(0.30f)
                                         )
                                     }
                                 }
+                                HorizontalDivider(color = Ink200, thickness = 1.dp)
                             }
 
                             // Totals & Notes / Bank Info Block
-                            HorizontalDivider(color = Ink200, thickness = 1.dp)
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.End,
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .widthIn(max = 260.dp),
                                     verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Text(
-                                        text = "Subtotal: ${PdfAndWhatsAppHelper.formatCurrency(quotation.subtotal, currencySymbol)}  ·  GST: ${PdfAndWhatsAppHelper.formatCurrency(quotation.taxAmount, currencySymbol)}",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
-                                        color = Ink600,
-                                        textAlign = TextAlign.End
-                                    )
+                                    PreviewTotalRow("Subtotal:", PdfAndWhatsAppHelper.formatCurrency(quotation.subtotal, currencySymbol))
                                     if (quotation.discountAmount > 0.0) {
-                                        Text(
-                                            text = "Discount: -${PdfAndWhatsAppHelper.formatCurrency(quotation.discountAmount, currencySymbol)}",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
-                                            color = Ink600
+                                        PreviewTotalRow("Discount:", "- ${PdfAndWhatsAppHelper.formatCurrency(quotation.discountAmount, currencySymbol)}")
+                                    }
+                                    if (hasTax || quotation.taxAmount > 0.0) {
+                                        PreviewTotalRow("Total Tax:", PdfAndWhatsAppHelper.formatCurrency(quotation.taxAmount, currencySymbol))
+                                    }
+                                    val roundOff = quotation.roundOffAmount()
+                                    if (roundOff != 0.0) {
+                                        // formatCurrency clamps negative amounts to zero, so the sign is added here
+                                        PreviewTotalRow(
+                                            "Round Off:",
+                                            "${if (roundOff < 0.0) "-" else "+"} ${PdfAndWhatsAppHelper.formatCurrency(kotlin.math.abs(roundOff), currencySymbol)}"
                                         )
                                     }
-                                    Text(
-                                        text = "Grand Total: ${PdfAndWhatsAppHelper.formatCurrency(quotation.grandTotal, currencySymbol)}",
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        ),
-                                        color = Ink950
-                                    )
-                                }
-
-                                if (quotation.notes.isNotBlank() || !businessProfile?.bankDetails.isNullOrBlank()) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(accentColor, RoundedCornerShape(6.dp))
+                                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (quotation.notes.isNotBlank()) {
-                                            Text(
-                                                text = "Notes: ${quotation.notes}",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                                color = Ink600
-                                            )
+                                        Text(
+                                            text = "GRAND TOTAL",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = PureWhite
+                                        )
+                                        Text(
+                                            text = PdfAndWhatsAppHelper.formatCurrency(quotation.grandTotal, currencySymbol),
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = PureWhite
+                                        )
+                                    }
+                                    if (showAsInvoice && quotation.amountReceived > 0.0) {
+                                        PreviewTotalRow("Received:", PdfAndWhatsAppHelper.formatCurrency(quotation.amountReceived, currencySymbol))
+                                        PreviewTotalRow("Balance Due:", PdfAndWhatsAppHelper.formatCurrency(quotation.balanceDue(), currencySymbol), bold = true)
+                                    }
+                                }
+                                Text(
+                                    text = "Amount in words: ${AmountInWords.rupees(quotation.grandTotal)}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                    color = Ink800
+                                )
+
+                                val bankDetails = businessProfile?.bankDetails.orEmpty()
+                                if (quotation.notes.isNotBlank() || bankDetails.isNotBlank() || upiQrImage != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            if (quotation.notes.isNotBlank()) {
+                                                Text(
+                                                    text = "Notes: ${quotation.notes}",
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                    color = Ink600
+                                                )
+                                            }
+                                            if (bankDetails.isNotBlank()) {
+                                                Text(
+                                                    text = "Bank / Payment Info: $bankDetails",
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
+                                                    color = Ink600
+                                                )
+                                            }
                                         }
-                                        if (!businessProfile?.bankDetails.isNullOrBlank()) {
-                                            Text(
-                                                text = "Bank / Payment: ${businessProfile?.bankDetails}",
-                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                                color = Ink600
-                                            )
+                                        if (upiQrImage != null) {
+                                            Column(
+                                                modifier = Modifier.width(96.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Image(
+                                                    bitmap = upiQrImage,
+                                                    contentDescription = "UPI payment QR code",
+                                                    modifier = Modifier
+                                                        .size(88.dp)
+                                                        .testTag("quotation_preview_upi_qr")
+                                                )
+                                                Text(
+                                                    text = "UPI: $upiId",
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                                    color = Ink800,
+                                                    textAlign = TextAlign.Center
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
 
                             // Terms & Conditions Section
-                            HorizontalDivider(color = Ink100, thickness = 1.dp)
                             val activeTerms = if (showAsInvoice && quotation.invoiceTerms.isNotEmpty()) {
                                 quotation.invoiceTerms
                             } else {
                                 quotation.selectedTerms
                             }
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = if (showAsInvoice) "INVOICE TERMS & CONDITIONS" else "TERMS & CONDITIONS",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 9.5.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    ),
-                                    color = Ink800
-                                )
-                                if (activeTerms.isEmpty()) {
+                            if (activeTerms.isNotEmpty()) {
+                                HorizontalDivider(color = Ink100, thickness = 1.dp)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Text(
-                                        text = "Standard commercial terms apply.",
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.sp),
-                                        color = Ink600
+                                        text = if (showAsInvoice) "INVOICE TERMS & CONDITIONS" else "TERMS & CONDITIONS",
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        color = Ink800
                                     )
-                                } else {
                                     activeTerms.forEachIndexed { idx, rawClause ->
                                         val parsed = TermStyleHelper.parseStyledTerm(rawClause)
                                         Text(
@@ -4968,7 +6164,6 @@ fun QuotationDetailPreviewDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                val bizDisplayName = businessProfile?.businessName?.ifBlank { "My Business" } ?: "My Business"
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
@@ -4991,7 +6186,7 @@ fun QuotationDetailPreviewDialog(
                                     )
                                     if (!hideCompanyIdentity) {
                                         Text(
-                                            text = "Warm regards, $bizDisplayName",
+                                            text = "Warm regards, $bizName",
                                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
                                             color = Ink600
                                         )
@@ -5001,7 +6196,7 @@ fun QuotationDetailPreviewDialog(
                                 Column(horizontalAlignment = Alignment.End) {
                                     if (!hideCompanyIdentity) {
                                         Text(
-                                            text = "For $bizDisplayName",
+                                            text = "For $bizName",
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.SemiBold
@@ -5031,7 +6226,35 @@ fun QuotationDetailPreviewDialog(
                             }
                         }
 
-                        // Custom Footer Banner Image Strip — full-width edge-to-edge matching exported PDF
+                        // Last-page footer: banner image, or the same text line as the exported PDF
+                        val pageCount = if (fitToSinglePage) 1 else layoutMetrics.standardPageCount
+                        if (footerImg == null || pageCount > 1) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = when {
+                                        footerImg != null -> ""
+                                        hideCompanyIdentity -> "Generated via BizQuote"
+                                        else -> "Generated via BizQuote  •  $bizName"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                    color = Ink600,
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                )
+                                if (pageCount > 1) {
+                                    Text(
+                                        text = "Page $pageCount of $pageCount",
+                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.sp),
+                                        color = Ink600
+                                    )
+                                }
+                            }
+                        }
                         if (footerImg != null) {
                             val footerAspect = (
                                 footerImg.width.toFloat() / footerImg.height.toFloat().coerceAtLeast(1f)
@@ -5044,33 +6267,6 @@ fun QuotationDetailPreviewDialog(
                                     .fillMaxWidth()
                                     .aspectRatio(footerAspect)
                             )
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 32.dp)
-                                    .background(Ink100)
-                                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = businessProfile?.tagline?.ifBlank { "Thank you for your business" }
-                                        ?: "Thank you for your business",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
-                                    color = Ink600,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                )
-                                Text(
-                                    text = businessProfile?.website?.ifBlank { businessProfile.email } ?: "",
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 9.5.sp),
-                                    color = Ink600,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
                         }
                     }
                 }
@@ -5113,5 +6309,27 @@ fun QuotationDetailPreviewDialog(
         ) {
             previewScaffold()
         }
+    }
+}
+
+@Composable
+private fun PreviewTotalRow(label: String, value: String, bold: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+            color = if (bold) Ink950 else Ink600
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 10.5.sp),
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
+            color = Ink950,
+            textAlign = TextAlign.End
+        )
     }
 }

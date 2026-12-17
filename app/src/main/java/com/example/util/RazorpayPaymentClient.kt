@@ -186,13 +186,15 @@ class RazorpayPaymentClient(
 
     suspend fun createAuthorizedQuotation(
         firebaseIdToken: String,
-        quotation: Quotation
+        quotation: Quotation,
+        idempotencyKey: String = ""
     ): Result<CreateQuotationApiResponse> = withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = validateApiBaseUrl(baseUrlProvider())
             if (firebaseIdToken.isBlank()) {
                 throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again before creating a quotation.")
             }
+            val cleanKey = idempotencyKey.trim().replace(Regex("[^a-zA-Z0-9_-]"), "").take(80)
 
             val itemsArray = JSONArray()
             quotation.items.take(50).forEach { item ->
@@ -244,17 +246,33 @@ class RazorpayPaymentClient(
                 put("discountAmount", CurrencyConfig.roundAmount(quotation.discountAmount))
                 put("grandTotal", CurrencyConfig.roundAmount(quotation.grandTotal))
                 put("notes", quotation.notes.trim().take(500))
+                if (quotation.customerTaxId.isNotBlank()) {
+                    put("customerTaxId", quotation.customerTaxId.trim().take(60))
+                }
+                if (quotation.amountReceived > 0.0) {
+                    put("amountReceived", CurrencyConfig.roundAmount(quotation.amountReceived))
+                }
+                if (quotation.dueDate.isNotBlank()) {
+                    put("dueDate", quotation.dueDate.trim().take(40))
+                }
             }
 
             val reqJson = JSONObject().apply {
                 put("quotation", quoteJson)
+                if (cleanKey.isNotBlank()) {
+                    put("idempotencyKey", cleanKey)
+                }
             }
 
-            val request = Request.Builder()
+            val reqBuilder = Request.Builder()
                 .url("$baseUrl/api/quotations")
                 .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
                 .addHeader("Accept", ACCEPT_HEADER)
                 .addHeader("User-Agent", USER_AGENT_HEADER)
+            if (cleanKey.isNotBlank()) {
+                reqBuilder.addHeader("X-Idempotency-Key", cleanKey)
+            }
+            val request = reqBuilder
                 .post(reqJson.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
@@ -327,6 +345,10 @@ class RazorpayPaymentClient(
                     discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(savedObj.opt("discountAmount"), quotation.discountAmount)),
                     grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(savedObj.opt("grandTotal"), quotation.grandTotal)),
                     notes = savedObj.optString("notes", quotation.notes),
+                    // No fallback to the request: an older backend drops these, and restore must see that
+                    customerTaxId = savedObj.optString("customerTaxId", ""),
+                    amountReceived = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(savedObj.opt("amountReceived"), 0.0)),
+                    dueDate = savedObj.optString("dueDate", ""),
                     entitlementType = savedObj.optString("entitlementType", json.optString("entitlementTypeUsed")),
                     entitlementPeriodId = savedObj.optString("entitlementPeriodId"),
                     createdAt = createdTs,
@@ -882,6 +904,35 @@ class RazorpayPaymentClient(
         }
     }
 
+    /**
+     * Permanently deletes the signed-in account and its data (`POST /api/account/delete`).
+     * The server call is safe to repeat after a lost response.
+     */
+    suspend fun deleteAccount(firebaseIdToken: String): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val baseUrl = validateApiBaseUrl(baseUrlProvider())
+            if (firebaseIdToken.isBlank()) {
+                throw RazorpayApiException(401, "UNAUTHENTICATED", "Please sign in again before deleting your account.")
+            }
+            val reqJson = JSONObject().apply { put("confirm", "DELETE") }
+            val request = Request.Builder()
+                .url("$baseUrl/api/account/delete")
+                .addHeader("Authorization", "Bearer ${firebaseIdToken.trim()}")
+                .addHeader("Accept", ACCEPT_HEADER)
+                .addHeader("User-Agent", USER_AGENT_HEADER)
+                .post(reqJson.toString().toByteArray(Charsets.UTF_8).toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+
+            // A large workspace takes longer to delete than the normal 20 s read timeout
+            val patientClient = httpClient.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
+            executeJsonRequest(request, patientClient) { json ->
+                if (!json.optBoolean("deleted", false)) {
+                    throw RazorpayApiException(502, "ACCOUNT_DELETE_NOT_CONFIRMED", "The server did not confirm the deletion. Please try again.")
+                }
+            }
+        }
+    }
+
     private fun parseVerifyResponseJson(
         json: JSONObject,
         fallbackOrderId: String,
@@ -935,9 +986,13 @@ class RazorpayPaymentClient(
         )
     }
 
-    private fun <T> executeJsonRequest(request: Request, parser: (JSONObject) -> T): T {
+    private fun <T> executeJsonRequest(
+        request: Request,
+        client: OkHttpClient = httpClient,
+        parser: (JSONObject) -> T
+    ): T {
         val response = try {
-            httpClient.newCall(request).execute()
+            client.newCall(request).execute()
         } catch (ioe: IOException) {
             throw RazorpayApiException(
                 0,

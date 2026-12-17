@@ -14,7 +14,9 @@ service cloud.firestore {
     }
 
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      // A token stays valid for up to an hour after the account is deleted
+      return isSignedIn() && request.auth.uid == userId
+        && !exists(/databases/$(database)/documents/deleted_accounts/$(userId));
     }
 
     function isValidId(id) {
@@ -49,6 +51,8 @@ service cloud.firestore {
              (!('headerBase64' in data) || (data.headerBase64 is string && data.headerBase64.size() <= 120000)) &&
              (!('footerBase64' in data) || (data.footerBase64 is string && data.footerBase64.size() <= 120000)) &&
              (!('onlyShowHeaderFooter' in data) || data.onlyShowHeaderFooter is bool) &&
+             (!('upiId' in data) || (data.upiId is string && data.upiId.size() <= 100)) &&
+             (!('accentColorHex' in data) || (data.accentColorHex is string && data.accentColorHex.size() <= 9)) &&
              (!('subscriptionPlan' in data) || (data.subscriptionPlan is string && data.subscriptionPlan in ['FREE', 'MONTHLY_PREMIUM', 'PER_QUOTATION'])) &&
              (!('subscriptionStartedAtMillis' in data) || (data.subscriptionStartedAtMillis is number && data.subscriptionStartedAtMillis >= 0)) &&
              (!('subscriptionExpiresAtMillis' in data) || (data.subscriptionExpiresAtMillis is number && data.subscriptionExpiresAtMillis >= 0)) &&
@@ -176,6 +180,9 @@ service cloud.firestore {
              data.discountAmount is number && data.discountAmount >= 0 &&
              data.grandTotal is number && data.grandTotal >= 0 &&
              (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+             (!('customerTaxId' in data) || (data.customerTaxId is string && data.customerTaxId.size() <= 60)) &&
+             (!('amountReceived' in data) || (data.amountReceived is number && data.amountReceived >= 0)) &&
+             (!('dueDate' in data) || (data.dueDate is string && data.dueDate.size() <= 40)) &&
              (!('entitlementType' in data) || (data.entitlementType is string && data.entitlementType in ['FREE_MONTHLY', 'PURCHASED_CREDIT', 'PREMIUM_MEMBERSHIP'])) &&
              (!('entitlementPeriodId' in data) || (data.entitlementPeriodId is string && data.entitlementPeriodId.size() <= 16)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
@@ -209,6 +216,7 @@ service cloud.firestore {
                          'userId', 'businessName', 'tagline', 'email', 'phone', 'address',
                          'taxId', 'website', 'bankDetails', 'quotePrefix', 'currency', 'currencySymbol', 'passwordPin',
                          'logoBase64', 'signatureBase64', 'headerBase64', 'footerBase64', 'onlyShowHeaderFooter',
+                         'upiId', 'accentColorHex',
                          'subscriptionPlan', 'subscriptionStartedAtMillis', 'subscriptionExpiresAtMillis',
                          'paidQuotationCredits', 'purchasedCreditsTotal', 'purchasedCreditsConsumed',
                          'entitlementUpdatedAtMillis',
@@ -232,6 +240,7 @@ service cloud.firestore {
                          'businessName', 'tagline', 'email', 'phone', 'address',
                          'taxId', 'website', 'bankDetails', 'quotePrefix', 'currency', 'currencySymbol', 'passwordPin',
                          'logoBase64', 'signatureBase64', 'headerBase64', 'footerBase64', 'onlyShowHeaderFooter',
+                         'upiId', 'accentColorHex',
                          'updatedAt'
                        ]);
 
@@ -334,7 +343,7 @@ service cloud.firestore {
                            'customerEmail', 'customerAddress', 'status', 'validUntil',
                            'items', 'selectedTerms', 'invoiceNumber', 'invoiceDate', 'invoiceTerms',
                            'currency', 'subtotal', 'taxAmount', 'discountAmount',
-                           'grandTotal', 'notes', 'updatedAt'
+                           'grandTotal', 'notes', 'customerTaxId', 'amountReceived', 'dueDate', 'updatedAt'
                          ]);
 
         allow delete: if isOwner(userId) && isValidId(quotationId);

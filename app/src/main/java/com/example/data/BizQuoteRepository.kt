@@ -1,7 +1,6 @@
 package com.example.data
 
 import android.content.Context
-import android.util.Log
 import com.example.R
 import com.example.util.FormValidators
 import com.google.firebase.Firebase
@@ -11,15 +10,27 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Result of a restore: [failedCount] is above 0 when [summary] names records that were not saved. */
+data class RestoreOutcome(
+    val summary: String,
+    val failedCount: Int
+)
 
 class BizQuoteRepository(
     private val db: FirebaseFirestore,
@@ -40,13 +51,32 @@ class BizQuoteRepository(
         return uid
     }
 
+    // The optional fields must never be stored as an empty default: rules that do not know a key
+    // reject it, but a delete of an absent key is always accepted.
+    private fun valueOrDelete(value: String): Any =
+        value.trim().takeIf { it.isNotEmpty() } ?: FieldValue.delete()
+
+    private fun valueOrDelete(value: Double): Any =
+        CurrencyConfig.roundAmount(value).takeIf { it > 0.0 } ?: FieldValue.delete()
+
+    private fun toIsoDueDate(raw: String): String {
+        if (raw.isBlank()) return ""
+        val millis = requireNotNull(FormValidators.parseFlexibleDateMillis(raw)) {
+            "Due date format is not recognized. Use YYYY-MM-DD, for example, 2026-12-31."
+        }
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+    }
+
     // 1. Observe Business Profile
     fun observeBusinessProfile(userId: String): Flow<BusinessProfile?> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid"
         emitAll(
             db.collection("users").document(uid)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
+                // Offline, an uncached profile looks absent. Wait for the server, or the form opens
+                // blank and a save overwrites the real profile.
+                .filterNot { !it.exists() && it.metadata.isFromCache }
                 .map { snapshot ->
                     if (!snapshot.exists()) null
                     else snapshot.toObject(
@@ -185,7 +215,6 @@ class BizQuoteRepository(
             db.collection("users").document(uid).collection("quotations")
                 .snapshots()
                 .map { snapshot ->
-                    val nowMillis = System.currentTimeMillis()
                     snapshot.documents.mapNotNull { doc ->
                         val data = doc.data ?: return@mapNotNull null
                         val rawItems = (data["items"] as? List<*>)
@@ -203,32 +232,7 @@ class BizQuoteRepository(
                         val invDate = (data["invoiceDate"] as? String).orEmpty()
                         val createdTs = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         val updatedTs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-
-                        val isExpiredSent = rawStatus == "SENT" &&
-                            invNo.isBlank() &&
-                            createdTs != null &&
-                            (nowMillis - createdTs.toDate().time) >= Quotation.THIRTY_DAYS_MS
-
-                        if (isExpiredSent) {
-                            val activeAuthUid = runCatching { Firebase.auth.currentUser?.uid }.getOrNull()
-                            if (activeAuthUid == uid) {
-                                // Auto-update status to REJECTED in Firestore when SENT and not converted to invoice within 30 days
-                                doc.reference.update(
-                                    mapOf(
-                                        "status" to "REJECTED",
-                                        "updatedAt" to FieldValue.serverTimestamp()
-                                    )
-                                ).addOnFailureListener { err ->
-                                    Log.w("BizQuoteRepo", "Deferred quote auto-expire skipped: ${err.message}")
-                                }
-                            }
-                        }
-
-                        val resolvedStatus = when {
-                            isExpiredSent -> "REJECTED"
-                            invNo.isNotBlank() && rawStatus != "INVOICED" -> "INVOICED"
-                            else -> rawStatus
-                        }
+                        val resolvedStatus = if (invNo.isNotBlank()) "INVOICED" else rawStatus
 
                         Quotation(
                             id = doc.id,
@@ -252,6 +256,9 @@ class BizQuoteRepository(
                             discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["discountAmount"], 0.0)),
                             grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["grandTotal"], 0.0)),
                             notes = (data["notes"] as? String).orEmpty(),
+                            customerTaxId = (data["customerTaxId"] as? String).orEmpty(),
+                            amountReceived = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["amountReceived"], 0.0)),
+                            dueDate = (data["dueDate"] as? String).orEmpty(),
                             entitlementType = (data["entitlementType"] as? String).orEmpty(),
                             entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
                             createdAt = createdTs,
@@ -855,6 +862,11 @@ class BizQuoteRepository(
             if (profileErrors.isNotEmpty()) {
                 return Result.failure(IllegalArgumentException(profileErrors.values.first()))
             }
+            FormValidators.validateUpiId(profile.upiId).errorMessage?.let {
+                return Result.failure(IllegalArgumentException(it))
+            }
+            val cleanUpiId = profile.upiId.trim()
+            val cleanAccentColor = profile.accentColorHex.trim().take(9)
             val cleanName = profile.businessName.trim().ifBlank { "My Business" }.take(120)
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
@@ -882,9 +894,18 @@ class BizQuoteRepository(
             ).filterValues { it != null }
 
             if (snapshot.exists()) {
-                docRef.update(mutableFields).await()
+                docRef.update(
+                    mutableFields + mapOf(
+                        "upiId" to valueOrDelete(cleanUpiId),
+                        "accentColorHex" to valueOrDelete(cleanAccentColor)
+                    )
+                ).await()
             } else {
-                val createPayload = mutableFields + mapOf(
+                val optionalFields = mapOf(
+                    "upiId" to cleanUpiId,
+                    "accentColorHex" to cleanAccentColor
+                ).filterValues { it.isNotEmpty() }
+                val createPayload = mutableFields + optionalFields + mapOf(
                     "userId" to uid,
                     "subscriptionPlan" to "FREE",
                     "subscriptionStartedAtMillis" to 0L,
@@ -1176,7 +1197,15 @@ class BizQuoteRepository(
     }
 
     // Quotation CRUD
-    suspend fun saveQuotation(userId: String, quotation: Quotation): Result<Quotation> {
+    /**
+     * Saves an edit. The payment fields are written only with [includePayment] (restore), because an
+     * edit started before a payment was recorded on another device would otherwise undo it.
+     */
+    suspend fun saveQuotation(
+        userId: String,
+        quotation: Quotation,
+        includePayment: Boolean = false
+    ): Result<Quotation> {
         var docPath = "users/$userId/quotations"
         return try {
             val uid = requireVerifiedUid(userId)
@@ -1225,6 +1254,9 @@ class BizQuoteRepository(
                 "discountAmount" to CurrencyConfig.roundAmount(quotation.discountAmount),
                 "grandTotal" to CurrencyConfig.roundAmount(quotation.grandTotal),
                 "notes" to quotation.notes.trim().take(500),
+                "customerTaxId" to valueOrDelete(quotation.customerTaxId.trim().take(60)),
+                "amountReceived" to if (includePayment) valueOrDelete(quotation.amountReceived) else null,
+                "dueDate" to if (includePayment) valueOrDelete(quotation.dueDate.trim().take(40)) else null,
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
 
@@ -1238,7 +1270,7 @@ class BizQuoteRepository(
             val docRef = colRef.document(quotation.id)
             docPath = docRef.path
             val savedId = quotation.id
-            docRef.update(mutableMap).await()
+            val taxIdStored = updateQuotationDocument(docRef, mutableMap)
 
             Result.success(
                 quotation.copy(
@@ -1247,7 +1279,8 @@ class BizQuoteRepository(
                     quoteNumber = cleanQuoteNo,
                     status = cleanStatus,
                     selectedTerms = serializedTerms,
-                    invoiceTerms = serializedInvoiceTerms
+                    invoiceTerms = serializedInvoiceTerms,
+                    customerTaxId = if (taxIdStored) quotation.customerTaxId else ""
                 )
             )
         } catch (e: CancellationException) {
@@ -1262,12 +1295,29 @@ class BizQuoteRepository(
         }
     }
 
+    /**
+     * The app fills customerTaxId by itself, and Firestore rules deployed before that field reject the whole write.
+     * In that case the update runs again without it. Returns false when the GSTIN was left out.
+     */
+    private suspend fun updateQuotationDocument(docRef: DocumentReference, payload: Map<String, Any?>): Boolean {
+        try {
+            docRef.update(payload).await()
+            return true
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED || payload["customerTaxId"] !is String) throw e
+            docRef.update(payload - "customerTaxId").await()
+            return false
+        }
+    }
+
     suspend fun convertQuotationToInvoice(
         userId: String,
         quotation: Quotation,
         invoiceNumber: String,
         invoiceDate: String,
-        invoiceTerms: List<String>
+        invoiceTerms: List<String>,
+        dueDate: String = "",
+        customerTaxId: String? = null
     ): Result<Quotation> {
         var docPath = "users/$userId/quotations/${quotation.id}"
         return try {
@@ -1286,25 +1336,30 @@ class BizQuoteRepository(
             val cleanInvNo = resolvedInvNo.take(50)
             val cleanInvDate = invoiceDate.trim().take(40)
             val cleanInvTerms = invoiceTerms.take(30).map { it.trim().take(1000) }.filter { it.isNotBlank() }
+            val cleanDueDate = toIsoDueDate(dueDate)
+            val cleanTaxId = customerTaxId?.trim()?.take(60)
 
             val docRef = db.collection("users").document(uid).collection("quotations").document(quotation.id)
             docPath = docRef.path
-            docRef.update(
-                mapOf(
-                    "status" to "INVOICED",
-                    "invoiceNumber" to cleanInvNo,
-                    "invoiceDate" to cleanInvDate,
-                    "invoiceTerms" to cleanInvTerms,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "status" to "INVOICED",
+                "invoiceNumber" to cleanInvNo,
+                "invoiceDate" to cleanInvDate,
+                "invoiceTerms" to cleanInvTerms,
+                "dueDate" to valueOrDelete(cleanDueDate),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanTaxId != null) payload["customerTaxId"] = valueOrDelete(cleanTaxId)
+            val taxIdStored = updateQuotationDocument(docRef, payload)
 
             Result.success(
                 quotation.copy(
                     status = "INVOICED",
                     invoiceNumber = cleanInvNo,
                     invoiceDate = cleanInvDate,
-                    invoiceTerms = cleanInvTerms
+                    invoiceTerms = cleanInvTerms,
+                    dueDate = cleanDueDate,
+                    customerTaxId = if (taxIdStored) cleanTaxId ?: quotation.customerTaxId else ""
                 )
             )
         } catch (e: CancellationException) {
@@ -1334,6 +1389,58 @@ class BizQuoteRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /** Stores the total amount received so far, not an extra payment. Blank [dueDate] removes the date. */
+    suspend fun recordPayment(
+        userId: String,
+        quotationId: String,
+        amountReceived: Double,
+        dueDate: String
+    ): Result<Unit> {
+        var docPath = "users/$userId/quotations/$quotationId"
+        return try {
+            val uid = requireVerifiedUid(userId)
+            require(quotationId.isNotBlank()) { "Quotation ID is required." }
+            require(amountReceived.isFinite() && amountReceived >= 0.0) { "Amount received cannot be negative." }
+            val cleanDueDate = toIsoDueDate(dueDate)
+            val docRef = db.collection("users").document(uid).collection("quotations").document(quotationId)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "amountReceived" to valueOrDelete(amountReceived),
+                    "dueDate" to valueOrDelete(cleanDueDate),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    /** Adds optional fields that the backend dropped while it created a restored quotation. */
+    private suspend fun attachRestoredFields(uid: String, quotationId: String, source: Quotation): Result<Unit> {
+        val docRef = db.collection("users").document(uid).collection("quotations").document(quotationId)
+        return try {
+            docRef.update(
+                mapOf(
+                    "customerTaxId" to valueOrDelete(source.customerTaxId.trim().take(60)),
+                    "amountReceived" to valueOrDelete(source.amountReceived),
+                    "dueDate" to valueOrDelete(source.dueDate.trim().take(40)),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
     }
@@ -1433,8 +1540,8 @@ class BizQuoteRepository(
             saveTerm(
                 uid,
                 TermCondition(
-                    title = "Quotation Validity (30-Day Conversion Rule)",
-                    content = "This quotation must be converted to an invoice within 30 calendar days from issue date, after which it is automatically marked rejected.",
+                    title = "Quotation Validity",
+                    content = "This quotation is valid for 30 calendar days from the issue date, or until the valid-until date if that date is later.",
                     defaultSelected = true,
                     termType = "QUOTATION",
                     fontStyle = "ITALIC",
@@ -1541,34 +1648,32 @@ class BizQuoteRepository(
         customers: List<Customer>,
         products: List<Product>,
         terms: List<TermCondition>,
-        quotations: List<Quotation>
+        quotations: List<Quotation>,
+        warrantyTerms: List<WarrantyTerm> = emptyList()
     ): Result<CloudBackupSnapshot> {
         var docPath = "users/$userId/backups"
         return try {
             val uid = requireVerifiedUid(userId)
-            val fullJson = com.example.util.DataBackupHelper.serializeWorkspaceToJson(
+            fun serialize(includeImages: Boolean) = com.example.util.DataBackupHelper.serializeWorkspaceToJson(
                 userId = uid,
                 businessProfile = businessProfile,
                 customers = customers,
                 products = products,
                 terms = terms,
                 quotations = quotations,
-                includeBannerImages = true
+                includeBannerImages = includeImages,
+                warrantyTerms = warrantyTerms
             )
-            // Keep under 440,000 chars for Firestore 1MB document limit & security rule max size
-            val safeJson = if (fullJson.length <= 440000) {
-                fullJson
-            } else {
-                com.example.util.DataBackupHelper.serializeWorkspaceToJson(
-                    userId = uid,
-                    businessProfile = businessProfile,
-                    customers = customers,
-                    products = products,
-                    terms = terms,
-                    quotations = quotations,
-                    includeBannerImages = false
-                ).take(440000)
-            }
+            // The rules limit the characters; Firestore limits the document to 1 MiB of UTF-8 bytes
+            fun fits(json: String) = json.length <= 440_000 && json.toByteArray(Charsets.UTF_8).size <= 1_000_000
+            // Never cut the text: cut JSON cannot be restored
+            val safeJson = serialize(includeImages = true).takeIf { fits(it) }
+                ?: serialize(includeImages = false).takeIf { fits(it) }
+                ?: return Result.failure(
+                    com.example.util.BackupTooLargeException(
+                        "Your data does not fit in one cloud backup, so nothing was saved to the cloud. Use Save Backup to Device instead."
+                    )
+                )
 
             val cleanLabel = backupLabel.trim().ifBlank { "Cloud Backup Snapshot" }.take(150)
             val docRef = db.collection("users").document(uid).collection("backups").document()
@@ -1629,13 +1734,32 @@ class BizQuoteRepository(
         userId: String,
         bundle: com.example.util.WorkspaceBackupBundle,
         onCreateQuotation: (suspend (Quotation) -> Result<Quotation>)? = null
-    ): Result<String> {
+    ): Result<RestoreOutcome> {
         return try {
             val uid = requireVerifiedUid(userId)
+            val restored = linkedMapOf("customer(s)" to 0, "product(s)" to 0, "T&C(s)" to 0, "quotation(s)/invoice(s)" to 0)
+            val failed = linkedMapOf<String, Int>()
+            fun count(label: String, isSuccess: Boolean) {
+                val target = if (isSuccess) restored else failed
+                target[label] = (target[label] ?: 0) + 1
+            }
 
-            // 1. Restore Business Profile if included
-            if (bundle.businessProfile != null) {
-                saveBusinessProfile(uid, bundle.businessProfile.copy(userId = uid))
+            // 1. Restore Business Profile if included. A blank image, PIN, UPI ID or colour means that
+            // the backup does not hold it, so the present value stays.
+            bundle.businessProfile?.let { backup ->
+                val present = db.collection("users").document(uid).get().await()
+                    .toObject(BusinessProfile::class.java)
+                val merged = backup.copy(
+                    userId = uid,
+                    passwordPin = backup.passwordPin.ifBlank { present?.passwordPin.orEmpty() },
+                    logoBase64 = backup.logoBase64.ifBlank { present?.logoBase64.orEmpty() },
+                    signatureBase64 = backup.signatureBase64.ifBlank { present?.signatureBase64.orEmpty() },
+                    headerBase64 = backup.headerBase64.ifBlank { present?.headerBase64.orEmpty() },
+                    footerBase64 = backup.footerBase64.ifBlank { present?.footerBase64.orEmpty() },
+                    upiId = backup.upiId.ifBlank { present?.upiId.orEmpty() },
+                    accentColorHex = backup.accentColorHex.ifBlank { present?.accentColorHex.orEmpty() }
+                )
+                count("business profile", saveBusinessProfile(uid, merged).isSuccess)
             }
 
             // 2. Restore Customers (match by existing ID or name to avoid duplicates)
@@ -1644,15 +1768,12 @@ class BizQuoteRepository(
             val existingCustByName = existingCustSnap.documents.associate {
                 (it.getString("name") ?: "").trim().lowercase() to it.id
             }
-
-            var restoredCustCount = 0
             bundle.customers.forEach { c ->
                 val targetId = when {
                     c.id.isNotBlank() && c.id in existingCustIds -> c.id
                     else -> existingCustByName[c.name.trim().lowercase()].orEmpty()
                 }
-                saveCustomer(uid, c.copy(id = targetId, userId = uid))
-                restoredCustCount++
+                count("customer(s)", saveCustomer(uid, c.copy(id = targetId, userId = uid)).isSuccess)
             }
 
             // 3. Restore Products
@@ -1661,15 +1782,12 @@ class BizQuoteRepository(
             val existingProdByName = existingProdSnap.documents.associate {
                 (it.getString("name") ?: "").trim().lowercase() to it.id
             }
-
-            var restoredProdCount = 0
             bundle.products.forEach { p ->
                 val targetId = when {
                     p.id.isNotBlank() && p.id in existingProdIds -> p.id
                     else -> existingProdByName[p.name.trim().lowercase()].orEmpty()
                 }
-                saveProduct(uid, p.copy(id = targetId, userId = uid))
-                restoredProdCount++
+                count("product(s)", saveProduct(uid, p.copy(id = targetId, userId = uid)).isSuccess)
             }
 
             // 4. Restore Terms & Conditions
@@ -1679,51 +1797,78 @@ class BizQuoteRepository(
                 val k = "${(it.getString("termType") ?: "QUOTATION").uppercase()}|${(it.getString("title") ?: "").trim().lowercase()}"
                 k to it.id
             }
-
-            var restoredTermCount = 0
             bundle.terms.forEach { t ->
                 val lookupKey = "${t.termType.uppercase()}|${t.title.trim().lowercase()}"
                 val targetId = when {
                     t.id.isNotBlank() && t.id in existingTermIds -> t.id
                     else -> existingTermByKey[lookupKey].orEmpty()
                 }
-                saveTerm(uid, t.copy(id = targetId, userId = uid))
-                restoredTermCount++
+                count("T&C(s)", saveTerm(uid, t.copy(id = targetId, userId = uid)).isSuccess)
             }
 
-            // 5. Restore Quotations & Invoices
+            // 5. Restore Warranty Terms
+            if (bundle.warrantyTerms.isNotEmpty()) {
+                val existingSnap = db.collection("users").document(uid).collection("warranty_terms").get().await()
+                val existingIds = existingSnap.documents.map { it.id }.toSet()
+                val existingByTitle = existingSnap.documents.associate {
+                    (it.getString("title") ?: "").trim().lowercase() to it.id
+                }
+                bundle.warrantyTerms.forEach { t ->
+                    val targetId = when {
+                        t.id.isNotBlank() && t.id in existingIds -> t.id
+                        else -> existingByTitle[t.title.trim().lowercase()].orEmpty()
+                    }
+                    count("warranty term(s)", saveWarrantyTerm(uid, t.copy(id = targetId, userId = uid)).isSuccess)
+                }
+            }
+
+            // 6. Restore Quotations & Invoices
             val existingQuoteSnap = db.collection("users").document(uid).collection("quotations").get().await()
-            val existingQuoteIds = existingQuoteSnap.documents.map { it.id }.toSet()
+            val existingQuotesById = existingQuoteSnap.documents.associateBy { it.id }
             val existingQuoteByNumber = existingQuoteSnap.documents.associate {
                 (it.getString("quoteNumber") ?: "").trim().lowercase() to it.id
             }
-
-            var restoredQuoteCount = 0
-            var skippedQuoteCount = 0
+            var createFailed = false
             bundle.quotations.forEach { q ->
                 val targetId = when {
-                    q.id.isNotBlank() && q.id in existingQuoteIds -> q.id
+                    q.id.isNotBlank() && q.id in existingQuotesById -> q.id
                     else -> existingQuoteByNumber[q.quoteNumber.trim().lowercase()].orEmpty()
                 }
                 if (targetId.isNotBlank()) {
-                    val res = saveQuotation(uid, q.copy(id = targetId, userId = uid))
-                    if (res.isSuccess) restoredQuoteCount++ else skippedQuoteCount++
-                } else if (onCreateQuotation != null) {
-                    val res = onCreateQuotation(q.copy(id = "", userId = uid))
-                    if (res.isSuccess) restoredQuoteCount++ else skippedQuoteCount++
+                    // The backup holds these fields only when they were set, so blank keeps the present value
+                    val present = existingQuotesById[targetId]
+                    val merged = q.copy(
+                        id = targetId,
+                        userId = uid,
+                        customerTaxId = q.customerTaxId.ifBlank { present?.getString("customerTaxId").orEmpty() },
+                        amountReceived = q.amountReceived.takeIf { it > 0.0 }
+                            ?: CurrencyConfig.parseNumericSafely(present?.get("amountReceived"), 0.0),
+                        dueDate = q.dueDate.ifBlank { present?.getString("dueDate").orEmpty() }
+                    )
+                    count("quotation(s)/invoice(s)", saveQuotation(uid, merged, includePayment = true).isSuccess)
                 } else {
-                    skippedQuoteCount++
+                    val created = onCreateQuotation?.invoke(q.copy(id = "", userId = uid))?.getOrNull()
+                    count("quotation(s)/invoice(s)", created != null)
+                    if (created == null) {
+                        createFailed = true
+                    } else if (created.customerTaxId != q.customerTaxId.trim() ||
+                        created.amountReceived != q.amountReceived ||
+                        created.dueDate != q.dueDate.trim()
+                    ) {
+                        if (attachRestoredFields(uid, created.id, q).isFailure) {
+                            count("GSTIN, payment or due date of quotation(s)/invoice(s)", false)
+                        }
+                    }
                 }
             }
 
-            val skipNote = if (skippedQuoteCount > 0) {
-                " ($skippedQuoteCount new quotation(s) skipped due to quota or server policy.)"
-            } else {
-                ""
+            fun describe(counts: Map<String, Int>) = counts.entries.joinToString(", ") { "${it.value} ${it.key}" }
+            val summary = buildString {
+                append("Restored ${describe(restored)}.")
+                if (failed.isNotEmpty()) append(" Not restored: ${describe(failed)}.")
+                if (createFailed) append(" New quotations use your plan quota and need a connection to the server.")
             }
-            Result.success(
-                "Restored $restoredCustCount customer(s), $restoredProdCount product(s), $restoredTermCount T&C(s), and $restoredQuoteCount quotation(s)/invoice(s).$skipNote"
-            )
+            Result.success(RestoreOutcome(summary = summary, failedCount = failed.values.sum()))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1731,4 +1876,3 @@ class BizQuoteRepository(
         }
     }
 }
-

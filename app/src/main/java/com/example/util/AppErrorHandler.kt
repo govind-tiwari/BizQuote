@@ -70,6 +70,13 @@ object AppErrorHandler {
                 }
             }
 
+            is BackupTooLargeException -> AppError(
+                title = "Backup is too large",
+                message = root.message.orEmpty(),
+                canRetry = false,
+                technicalDetails = technical
+            )
+
             is FirebaseFirestoreException -> mapFirestoreException(root, actionLabel, technical)
 
             is FirebaseAuthException -> AppError(

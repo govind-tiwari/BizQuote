@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
@@ -119,8 +120,6 @@ import com.example.data.WarrantyDateHelper
 import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
 import com.example.util.PdfAndWhatsAppHelper
-import java.text.NumberFormat
-import java.util.Locale
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.WarrantyDurationSelectorField
@@ -949,21 +948,15 @@ fun WarrantyCertificatesSection(
                                     WarrantyInvoiceResolver.resolve(warranty, quotations)
                                 }
                                 if (cardInvoiceDetails.hasAnyInvoiceFinancials) {
-                                    val nf = remember {
-                                        NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
-                                            minimumFractionDigits = 2
-                                            maximumFractionDigits = 2
-                                        }
-                                    }
                                     val summaryParts = buildList {
                                         if (cardInvoiceDetails.hasQuantity) {
                                             add("Qty: ${WarrantyInvoiceResolver.formatQuantity(cardInvoiceDetails.coveredQuantity!!)} ${cardInvoiceDetails.unit}")
                                         }
                                         if (cardInvoiceDetails.hasOriginalRate) {
-                                            add("Rate: ${CurrencyConfig.SYMBOL_INR}${nf.format(cardInvoiceDetails.originalUnitRate!!)}")
+                                            add("Rate: ${PdfAndWhatsAppHelper.formatCurrency(cardInvoiceDetails.originalUnitRate!!)}")
                                         }
                                         if (cardInvoiceDetails.hasOriginalAmount) {
-                                            add("Inv Amt: ${CurrencyConfig.SYMBOL_INR}${nf.format(cardInvoiceDetails.originalInvoiceAmount!!)}")
+                                            add("Inv Amt: ${PdfAndWhatsAppHelper.formatCurrency(cardInvoiceDetails.originalInvoiceAmount!!)}")
                                         }
                                     }
                                     if (summaryParts.isNotEmpty()) {
@@ -2226,12 +2219,6 @@ fun WarrantyBuilderScreen(
                     inv.items.any { it.productName.lowercase().contains(q) }
             }
         }
-        val nf = remember {
-            NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
-                minimumFractionDigits = 2
-                maximumFractionDigits = 2
-            }
-        }
         KeyboardSafeFormDialog(
             title = "Select Original Invoice Item",
             onDismissRequest = { showInvoicePicker = false },
@@ -2326,7 +2313,7 @@ fun WarrantyBuilderScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Qty: ${WarrantyInvoiceResolver.formatQuantity(line.quantity)} ${line.unit} • Rate: ${CurrencyConfig.SYMBOL_INR}${nf.format(line.rate)} • Amount: ${CurrencyConfig.SYMBOL_INR}${nf.format(line.amount)}",
+                                    text = "Qty: ${WarrantyInvoiceResolver.formatQuantity(line.quantity)} ${line.unit} • Rate: ${PdfAndWhatsAppHelper.formatCurrency(line.rate)} • Amount: ${PdfAndWhatsAppHelper.formatCurrency(line.amount)}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2540,8 +2527,10 @@ fun WarrantyCertificatePreviewDialog(
     onEditWarranty: (() -> Unit)? = null,
     nowMillis: Long = System.currentTimeMillis(),
     onDownloadPdfWithPageMode: ((Boolean) -> Unit)? = null,
-    onSendWhatsAppWithPageMode: ((Boolean) -> Unit)? = null
+    onSendWhatsAppWithPageMode: ((Boolean) -> Unit)? = null,
+    onShare: ((Boolean) -> Unit)? = null
 ) {
+    val accentColor = Color(PdfAndWhatsAppHelper.accentColorOf(businessProfile))
     val semantic = LocalSemanticStatusColors.current
     val canEditWarranty = remember(warranty, nowMillis) {
         warranty.isEditableWithin7Days(nowMillis)
@@ -2578,6 +2567,7 @@ fun WarrantyCertificatePreviewDialog(
             ImageBrandingHelper.base64ToBitmap(it)?.asImageBitmap()
         }
     }
+    val hideCompanyIdentity = headerBitmap != null && businessProfile?.shouldHideCompanyIdentityBlock() == true
     val expired = warranty.isExpired()
     val surfaceColor = MaterialTheme.colorScheme.surface
     val surfaceArgb = surfaceColor.toArgb()
@@ -2725,7 +2715,7 @@ fun WarrantyCertificatePreviewDialog(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Download PDF",
+                                    text = if (onShare != null && !stackVertically && availableWidth < 345.dp) "PDF" else "Download PDF",
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontSize = 13.5.sp,
                                         lineHeight = 18.sp,
@@ -2761,7 +2751,7 @@ fun WarrantyCertificatePreviewDialog(
                                     .testTag("warranty_modal_send_whatsapp_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Share,
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -2781,12 +2771,41 @@ fun WarrantyCertificatePreviewDialog(
                             }
                         }
 
+                        @Composable
+                        fun ShareActionButton() {
+                            if (onShare != null) {
+                                OutlinedButton(
+                                    onClick = { onShare(fitToSinglePage) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .testTag("warranty_modal_share_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share PDF",
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         if (stackVertically) {
                             Column(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                DownloadPdfActionButton(Modifier.fillMaxWidth())
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    DownloadPdfActionButton(Modifier.weight(1f))
+                                    ShareActionButton()
+                                }
                                 WhatsAppActionButton(Modifier.fillMaxWidth())
                             }
                         } else {
@@ -2796,6 +2815,7 @@ fun WarrantyCertificatePreviewDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 DownloadPdfActionButton(Modifier.weight(1f))
+                                ShareActionButton()
                                 WhatsAppActionButton(Modifier.weight(1f))
                             }
                         }
@@ -2968,37 +2988,54 @@ fun WarrantyCertificatePreviewDialog(
                         ) {
 
                         // Issuer Company Header
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            if (logoBitmap != null) {
-                                Image(
-                                    bitmap = logoBitmap,
-                                    contentDescription = "Business logo",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                        if (hideCompanyIdentity) {
+                            Column {
+                                Text(
+                                    text = "WARRANTY CERTIFICATE",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    // The accents are dark, so they are not readable on a dark sheet
+                                    color = if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) accentColor else MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Certificate #: ${warranty.certificateNumber}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                val subLine = listOfNotNull(
-                                    businessProfile?.phone?.takeIf { it.isNotBlank() },
-                                    businessProfile?.email?.takeIf { it.isNotBlank() }
-                                ).joinToString(" • ")
-                                if (subLine.isNotBlank()) {
-                                    Text(
-                                        text = subLine,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (logoBitmap != null) {
+                                    Image(
+                                        bitmap = logoBitmap,
+                                        contentDescription = "Business logo",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
                                     )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = businessProfile?.businessName?.ifBlank { "BizQuote Studio" } ?: "BizQuote Studio",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    val subLine = listOfNotNull(
+                                        businessProfile?.phone?.takeIf { it.isNotBlank() },
+                                        businessProfile?.email?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • ")
+                                    if (subLine.isNotBlank()) {
+                                        Text(
+                                            text = subLine,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3008,7 +3045,7 @@ fun WarrantyCertificatePreviewDialog(
                         // Coverage Highlight Strip
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = accentColor,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -3021,39 +3058,39 @@ fun WarrantyCertificatePreviewDialog(
                                     Text(
                                         text = "DURATION",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                        color = Color.White.copy(alpha = 0.72f)
                                     )
                                     Text(
                                         text = warranty.durationLabel(),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = Color.White
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
                                         text = "START DATE",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                        color = Color.White.copy(alpha = 0.72f)
                                     )
                                     Text(
                                         text = WarrantyDateHelper.formatDisplayDate(warranty.startDate),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = Color.White
                                     )
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
                                         text = "EXPIRY DATE",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                        color = Color.White.copy(alpha = 0.72f)
                                     )
                                     Text(
                                         text = WarrantyDateHelper.formatDisplayDate(warranty.expiryDate),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = Color.White
                                     )
                                 }
                             }

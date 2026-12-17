@@ -68,7 +68,7 @@ function generateThrowawayServiceAccountJson() {
   });
 }
 
-test("Vercel adapter exports bodyParser:false, maxDuration:10 and handles health, auth 401, OPTIONS, and invalid webhook via default export with throwaway service account", async () => {
+test("Vercel adapter exports bodyParser:false, maxDuration:60 and handles health, auth 401, OPTIONS, and invalid webhook via default export with throwaway service account", async () => {
   const admin = require("firebase-admin");
   const prevEnv = {
     FIREBASE_SERVICE_ACCOUNT: process.env.FIREBASE_SERVICE_ACCOUNT,
@@ -88,7 +88,7 @@ test("Vercel adapter exports bodyParser:false, maxDuration:10 and handles health
     const adapter = await import("../api/[...path].mjs");
 
     assert.equal(adapter.config.api.bodyParser, false);
-    assert.equal(adapter.config.maxDuration, 10);
+    assert.equal(adapter.config.maxDuration, 60);
 
     // 1. GET /api/health -> 200 JSON + CORS headers
     const healthReq = createMockIncomingMessage({

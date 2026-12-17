@@ -414,6 +414,12 @@ class UserPreferencesStore(private val context: Context) {
         return updated
     }
 
+    /** Removes every local preference and imported font of this user (account deletion). */
+    fun clearUser(userId: String) {
+        prefs.edit().remove(keyForUser(userId)).apply()
+        File(File(context.applicationContext.filesDir, "user_fonts"), sanitizeKey(userId)).deleteRecursively()
+    }
+
     private fun keyForUser(userId: String): String = "appearance_${sanitizeKey(userId)}"
 
     private fun sanitizeKey(raw: String): String {

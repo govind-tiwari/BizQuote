@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.annotation.Keep
+import com.example.util.FormValidators
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
@@ -12,6 +13,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
 import kotlin.math.ceil
 
 /**
@@ -74,23 +76,45 @@ object CurrencyConfig {
         val grandTotal: Double
     )
 
+    /** Line value (quantity x rate) without tax, rounded to 2 decimals. */
+    fun computeLineBaseAmount(quantity: Double, rate: Double): Double = computeLineBase(quantity, rate).toDouble()
+
+    /**
+     * GST is charged after the discount: the discount is capped to the subtotal and spread over the
+     * lines in proportion to their base value, then each line is taxed on what is left.
+     */
     fun computeQuotationTotals(
         items: List<QuoteLineItem>,
-        rawDiscount: Double = 0.0
+        rawDiscount: Double = 0.0,
+        roundToRupee: Boolean = false
     ): QuotationTotals {
-        var subtotalBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-        var taxBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
-        for (item in items) {
-            subtotalBd = subtotalBd.add(computeLineBase(item.quantity, item.rate))
-            taxBd = taxBd.add(computeLineTax(item.quantity, item.rate, item.taxPercent))
-        }
+        val bases = items.map { computeLineBase(it.quantity, it.rate) }
+        val subtotalBd = bases.fold(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)) { sum, base -> sum.add(base) }
         val discountBd = if (rawDiscount.isFinite() && rawDiscount > 0.0) {
-            BigDecimal.valueOf(rawDiscount).setScale(2, RoundingMode.HALF_UP)
+            BigDecimal.valueOf(rawDiscount).setScale(2, RoundingMode.HALF_UP).min(subtotalBd)
         } else {
             BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
         }
-        val grandBd = subtotalBd.add(taxBd).subtract(discountBd).max(BigDecimal.ZERO)
-            .setScale(2, RoundingMode.HALF_UP)
+        val lastPricedIndex = bases.indexOfLast { it.signum() > 0 }
+        var taxBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
+        var discountLeft = discountBd
+        items.forEachIndexed { index, item ->
+            val base = bases[index]
+            val share = when {
+                base.signum() == 0 || discountLeft.signum() == 0 -> BigDecimal.ZERO
+                index == lastPricedIndex -> discountLeft.min(base)
+                else -> discountBd.multiply(base).divide(subtotalBd, 2, RoundingMode.HALF_UP)
+                    .min(discountLeft)
+            }
+            discountLeft = discountLeft.subtract(share)
+            val clampedTax = if (item.taxPercent.isFinite()) item.taxPercent.coerceIn(0.0, 100.0) else 0.0
+            taxBd = taxBd.add(
+                base.subtract(share).multiply(BigDecimal.valueOf(clampedTax))
+                    .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP)
+            )
+        }
+        val exactGrandBd = subtotalBd.subtract(discountBd).add(taxBd)
+        val grandBd = if (roundToRupee) exactGrandBd.setScale(0, RoundingMode.HALF_UP) else exactGrandBd
         return QuotationTotals(
             subtotal = subtotalBd.toDouble(),
             taxAmount = taxBd.toDouble(),
@@ -146,6 +170,8 @@ data class BusinessProfile(
     val headerBase64: String = "",
     val footerBase64: String = "",
     val onlyShowHeaderFooter: Boolean = true,
+    val upiId: String = "",
+    val accentColorHex: String = "",
     val subscriptionPlan: String = "FREE",
     val subscriptionStartedAtMillis: Long = 0L,
     val subscriptionExpiresAtMillis: Long = 0L,
@@ -160,8 +186,9 @@ data class BusinessProfile(
         return headerBase64.isNotBlank() || footerBase64.isNotBlank()
     }
 
-    fun shouldHideCompanyIdentityBlock(): Boolean {
-        return hasHeaderOrFooter() && onlyShowHeaderFooter
+    /** Only a header image can replace the seller details; a footer image alone never hides them. */
+    fun shouldHideCompanyIdentityBlock(onlyShowOverride: Boolean? = null): Boolean {
+        return headerBase64.isNotBlank() && (onlyShowOverride ?: onlyShowHeaderFooter)
     }
 
     fun isMonthlyPremiumActive(nowMillis: Long = System.currentTimeMillis()): Boolean {
@@ -188,6 +215,18 @@ data class BusinessProfile(
         val diff = (subscriptionExpiresAtMillis - nowMillis).coerceAtLeast(0L)
         return maxOf(1, ceil(diff.toDouble() / Quotation.ONE_DAY_MS.toDouble()).toInt())
     }
+}
+
+/** Dark document accent colours that keep white text readable. A blank stored value means the current look. */
+object AccentPalette {
+    val colors: List<Pair<String, String>> = listOf(
+        "Blue" to "#1E3A8A",
+        "Teal" to "#115E59",
+        "Green" to "#166534",
+        "Maroon" to "#7F1D1D",
+        "Purple" to "#581C87",
+        "Charcoal" to "#1F2937"
+    )
 }
 
 @Keep
@@ -307,7 +346,7 @@ object WarrantyDateHelper {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             val parsed = parser.parse(trimmed) ?: return trimmed
-            val formatter = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).apply {
+            val formatter = SimpleDateFormat("dd MMM yyyy", Locale.US).apply {
                 timeZone = TimeZone.getTimeZone("UTC")
             }
             formatter.format(parsed)
@@ -1032,6 +1071,8 @@ data class QuoteLineItem(
     }
 }
 
+enum class PaymentStatus { UNPAID, PARTIALLY_PAID, PAID }
+
 @Keep
 @IgnoreExtraProperties
 data class Quotation(
@@ -1056,6 +1097,9 @@ data class Quotation(
     val discountAmount: Double = 0.0,
     val grandTotal: Double = 0.0,
     val notes: String = "",
+    val customerTaxId: String = "",
+    val amountReceived: Double = 0.0,
+    val dueDate: String = "",
     val entitlementType: String = "",
     val entitlementPeriodId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -1070,24 +1114,53 @@ data class Quotation(
         return status.equals("INVOICED", ignoreCase = true) || invoiceNumber.isNotBlank()
     }
 
-    fun isAutoRejectedBy30DayRule(nowMillis: Long = System.currentTimeMillis()): Boolean {
-        if (isConvertedToInvoice()) return false
-        if (!status.equals("SENT", ignoreCase = true)) return false
-        val createdMillis = createdAt?.toDate()?.time ?: return false
-        return (nowMillis - createdMillis) >= THIRTY_DAYS_MS
+    private fun expiryMillisFrom(createdMillis: Long): Long {
+        val thirtyDayLimit = createdMillis + THIRTY_DAYS_MS
+        val validUntilEnd = FormValidators.parseFlexibleDateMillis(validUntil)?.plus(ONE_DAY_MS)
+        return maxOf(thirtyDayLimit, validUntilEnd ?: thirtyDayLimit)
+    }
+
+    /** Later of createdAt + 30 days and the end of the validUntil day. Null until createdAt is known. */
+    fun expiryMillis(): Long? = createdAt?.toDate()?.time?.let { expiryMillisFrom(it) }
+
+    fun isAutoExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (isConvertedToInvoice() || !status.equals("SENT", ignoreCase = true)) return false
+        val expiry = expiryMillis() ?: return false
+        return nowMillis >= expiry
     }
 
     fun daysRemainingToInvoice(nowMillis: Long = System.currentTimeMillis()): Int? {
         if (isConvertedToInvoice() || !status.equals("SENT", ignoreCase = true)) return null
-        val createdMillis = createdAt?.toDate()?.time ?: nowMillis
-        val elapsedDays = ((nowMillis - createdMillis).coerceAtLeast(0L) / ONE_DAY_MS).toInt()
-        return (30 - elapsedDays).coerceAtLeast(0)
+        val remainingMs = (expiryMillis() ?: expiryMillisFrom(nowMillis)) - nowMillis
+        return ceil(remainingMs.toDouble() / ONE_DAY_MS.toDouble()).toInt().coerceAtLeast(0)
+    }
+
+    /** Rupee rounding that is included in grandTotal. 0.0 when the total is not a rounded one. */
+    fun roundOffAmount(): Double {
+        val exactTotal = subtotal + taxAmount - discountAmount
+        val difference = grandTotal - exactTotal
+        if (!difference.isFinite() || abs(difference) < 0.005 || abs(difference) >= 1.0) return 0.0
+        return BigDecimal.valueOf(difference).setScale(2, RoundingMode.HALF_UP).toDouble()
+    }
+
+    fun balanceDue(): Double = CurrencyConfig.roundAmount((grandTotal - amountReceived).coerceAtLeast(0.0))
+
+    fun paymentStatus(): PaymentStatus = when {
+        balanceDue() <= 0.0 -> PaymentStatus.PAID
+        amountReceived > 0.0 -> PaymentStatus.PARTIALLY_PAID
+        else -> PaymentStatus.UNPAID
+    }
+
+    fun isOverdue(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!isConvertedToInvoice() || balanceDue() <= 0.0) return false
+        val dueDayStart = FormValidators.parseFlexibleDateMillis(dueDate) ?: return false
+        return nowMillis >= dueDayStart + ONE_DAY_MS
     }
 
     fun effectiveStatus(nowMillis: Long = System.currentTimeMillis()): String {
         return when {
             isConvertedToInvoice() -> "INVOICED"
-            isAutoRejectedBy30DayRule(nowMillis) -> "REJECTED"
+            isAutoExpired(nowMillis) -> "REJECTED"
             status.equals("DECLINED", ignoreCase = true) -> "REJECTED"
             else -> status
         }

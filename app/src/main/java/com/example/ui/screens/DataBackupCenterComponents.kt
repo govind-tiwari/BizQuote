@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -67,7 +66,9 @@ import com.example.data.Customer
 import com.example.data.Product
 import com.example.data.Quotation
 import com.example.data.TermCondition
+import com.example.data.WarrantyTerm
 import com.example.ui.components.DestructiveConfirmationDialog
+import com.example.ui.components.ValidationErrorBanner
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.util.AppErrorHandler
 import com.example.util.DataBackupHelper
@@ -81,6 +82,14 @@ private data class PendingRestoreRequest(
     val jsonPayload: String
 )
 
+// DataBackupHelper returns an app storage path when it could not write to Downloads
+private fun LocalBackupExportResult.savedLocationText(): String =
+    if (savedDisplayPath.startsWith("Downloads/")) {
+        "Saved: $savedDisplayPath"
+    } else {
+        "Saved in app storage only. If you uninstall the app, this backup is lost. Use Save As or Share File to keep a copy."
+    }
+
 @Composable
 fun DataBackupCenterDialog(
     userId: String,
@@ -90,11 +99,12 @@ fun DataBackupCenterDialog(
     terms: List<TermCondition>,
     quotations: List<Quotation>,
     cloudBackups: List<CloudBackupSnapshot>,
-    onCreateCloudBackup: (String) -> Unit,
+    onCreateCloudBackup: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onDeleteCloudBackup: (String) -> Unit,
-    onRestoreFromJson: (String) -> Unit,
+    onRestoreFromJson: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onShowMessage: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    warrantyTerms: List<WarrantyTerm> = emptyList()
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -111,7 +121,7 @@ fun DataBackupCenterDialog(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Save or restore your workspace locally or via Cloud Vault",
+                        text = "Save a copy of your data on this device or in your account",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -136,7 +146,8 @@ fun DataBackupCenterDialog(
                     onCreateCloudBackup = onCreateCloudBackup,
                     onDeleteCloudBackup = onDeleteCloudBackup,
                     onRestoreFromJson = onRestoreFromJson,
-                    onShowMessage = onShowMessage
+                    onShowMessage = onShowMessage,
+                    warrantyTerms = warrantyTerms
                 )
             }
         },
@@ -163,10 +174,12 @@ fun DataBackupAndCloudSectionCard(
     terms: List<TermCondition>,
     quotations: List<Quotation>,
     cloudBackups: List<CloudBackupSnapshot>,
-    onCreateCloudBackup: (String) -> Unit,
+    onCreateCloudBackup: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onDeleteCloudBackup: (String) -> Unit,
-    onRestoreFromJson: (String) -> Unit,
-    onShowMessage: (String) -> Unit
+    onRestoreFromJson: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
+    onShowMessage: (String) -> Unit,
+    warrantyTerms: List<WarrantyTerm> = emptyList(),
+    isDataLoaded: Boolean = true
 ) {
     val context = LocalContext.current
     val semanticColors = LocalSemanticStatusColors.current
@@ -181,13 +194,25 @@ fun DataBackupAndCloudSectionCard(
     }
     var pendingDeleteSnapshot by remember { mutableStateOf<CloudBackupSnapshot?>(null) }
     var pendingRestoreRequest by remember { mutableStateOf<PendingRestoreRequest?>(null) }
+    var localError by remember(userId) { mutableStateOf<String?>(null) }
+    var cloudError by remember(userId) { mutableStateOf<String?>(null) }
+    var emptySnapshotId by remember(userId) { mutableStateOf<String?>(null) }
+    var restoreError by remember { mutableStateOf<String?>(null) }
+    var isCreatingCloudBackup by remember { mutableStateOf(false) }
+    var isRestoring by remember { mutableStateOf(false) }
     var showAllCloudSnapshots by remember { mutableStateOf(false) }
+
+    fun isReadyToExport(): Boolean {
+        localError = if (isDataLoaded) null else "Your data has not loaded completely. Check your internet connection and try again."
+        return isDataLoaded
+    }
 
     // SAF Launcher 1: Save Backup File As... (.json) to user-selected folder in Local Storage
     val createDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { targetUri ->
         if (targetUri != null) {
+            localError = null
             val json = DataBackupHelper.serializeWorkspaceToJson(
                 userId = userId,
                 businessProfile = businessProfile,
@@ -195,13 +220,14 @@ fun DataBackupAndCloudSectionCard(
                 products = products,
                 terms = terms,
                 quotations = quotations,
-                includeBannerImages = true
+                includeBannerImages = true,
+                warrantyTerms = warrantyTerms
             )
             val res = DataBackupHelper.writeBackupToDocumentUri(context, targetUri, json)
             res.onSuccess {
-                onShowMessage("Full data backup saved to selected local storage file!")
+                onShowMessage("Backup saved to the file that you selected.")
             }.onFailure { err ->
-                onShowMessage(AppErrorHandler.mapException(err, "save backup file").userSummary)
+                localError = AppErrorHandler.mapException(err, "save backup file").userSummary
             }
         }
     }
@@ -211,6 +237,7 @@ fun DataBackupAndCloudSectionCard(
         contract = ActivityResultContracts.OpenDocument()
     ) { sourceUri ->
         if (sourceUri != null) {
+            localError = null
             val readRes = DataBackupHelper.readBackupFromDocumentUri(context, sourceUri)
             readRes.onSuccess { jsonContent ->
                 pendingRestoreRequest = PendingRestoreRequest(
@@ -218,7 +245,7 @@ fun DataBackupAndCloudSectionCard(
                     jsonPayload = jsonContent
                 )
             }.onFailure { err ->
-                onShowMessage(AppErrorHandler.mapException(err, "import backup file").userSummary)
+                localError = AppErrorHandler.mapException(err, "import backup file").userSummary
             }
         }
     }
@@ -239,49 +266,24 @@ fun DataBackupAndCloudSectionCard(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Header & Whole Workspace Summary Counts
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Full Data Backup & Restore",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Back up or restore your Business Info, Customers, Products, Terms & Quotations.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    color = semanticColors.successContainer,
-                    border = BorderStroke(1.dp, semanticColors.successBorder),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.CloudDone,
-                            contentDescription = null,
-                            tint = semanticColors.onSuccessContainer,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Cloud Synced",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = semanticColors.onSuccessContainer,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Data Backup & Restore",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Included: business info, customers, products, quotation and invoice terms, warranty terms (${warrantyTerms.size}), and quotations and invoices with their received amounts and due dates.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Not included: issued warranty certificates, plan and payment history, original creation dates, and appearance settings.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("backup_not_included_text")
+                )
             }
 
             // Live Dataset Summary Pill
@@ -349,16 +351,19 @@ fun DataBackupAndCloudSectionCard(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Save a JSON backup file to Downloads or pick a folder.",
+                                text = "Save a JSON file to Downloads or to a folder that you select. It includes your logo, signature, header and footer images.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
 
+                    ValidationErrorBanner(message = localError, testTagValue = "local_backup_error")
+
                     // Primary Local Backup Action
                     Button(
                         onClick = {
+                            if (!isReadyToExport()) return@Button
                             val res = DataBackupHelper.exportBackupToLocalStorage(
                                 context = context,
                                 userId = userId,
@@ -366,14 +371,15 @@ fun DataBackupAndCloudSectionCard(
                                 customers = customers,
                                 products = products,
                                 terms = terms,
-                                quotations = quotations
+                                quotations = quotations,
+                                warrantyTerms = warrantyTerms
                             )
                             res.onSuccess { export ->
                                 lastLocalExport = export
                                 localBackupStatusInfo = DataBackupHelper.getLatestLocalBackupInfo(context, userId)
-                                onShowMessage("Full backup saved to ${export.savedDisplayPath}")
+                                onShowMessage("${export.savedLocationText()} (${export.summaryText}, ${warrantyTerms.size} Warranty Terms)")
                             }.onFailure { err ->
-                                onShowMessage(AppErrorHandler.mapException(err, "save local backup").userSummary)
+                                localError = AppErrorHandler.mapException(err, "save local backup").userSummary
                             }
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -398,6 +404,7 @@ fun DataBackupAndCloudSectionCard(
                     ) {
                         OutlinedButton(
                             onClick = {
+                                if (!isReadyToExport()) return@OutlinedButton
                                 createDocumentLauncher.launch(DataBackupHelper.buildBackupFileName())
                             },
                             shape = RoundedCornerShape(10.dp),
@@ -452,7 +459,7 @@ fun DataBackupAndCloudSectionCard(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = lastLocalExport?.let { "Saved: ${it.savedDisplayPath}" }
+                                        text = lastLocalExport?.savedLocationText()
                                             ?: localBackupStatusInfo.orEmpty(),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = semanticColors.onSuccessContainer,
@@ -481,6 +488,7 @@ fun DataBackupAndCloudSectionCard(
 
                                     TextButton(
                                         onClick = {
+                                            localError = null
                                             val latestRes = DataBackupHelper.readLatestLocalBackup(context, userId)
                                             latestRes.onSuccess { json ->
                                                 pendingRestoreRequest = PendingRestoreRequest(
@@ -488,7 +496,7 @@ fun DataBackupAndCloudSectionCard(
                                                     jsonPayload = json
                                                 )
                                             }.onFailure { err ->
-                                                onShowMessage(AppErrorHandler.mapException(err, "read local backup").userSummary)
+                                                localError = AppErrorHandler.mapException(err, "read local backup").userSummary
                                             }
                                         },
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -551,7 +559,7 @@ fun DataBackupAndCloudSectionCard(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Save point-in-time cloud snapshots and restore anytime across devices.",
+                                text = "Save a copy of your data in your account and restore it on any device where you sign in. This needs an internet connection. If the copy is too large, the logo, signature, header and footer images are left out.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -568,16 +576,30 @@ fun DataBackupAndCloudSectionCard(
                             .testTag("cloud_backup_label_input")
                     )
 
+                    ValidationErrorBanner(message = cloudError, testTagValue = "cloud_backup_error")
+
                     Button(
                         onClick = {
                             val labelToUse = cloudBackupLabel.trim().ifBlank {
                                 val stamp = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
                                 "Cloud Backup • $stamp"
                             }
-                            onCreateCloudBackup(labelToUse)
-                            val nextStamp = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
-                            cloudBackupLabel = "Cloud Backup • $nextStamp"
+                            cloudError = null
+                            isCreatingCloudBackup = true
+                            onCreateCloudBackup(
+                                labelToUse,
+                                {
+                                    isCreatingCloudBackup = false
+                                    val nextStamp = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(Date())
+                                    cloudBackupLabel = "Cloud Backup • $nextStamp"
+                                },
+                                { message ->
+                                    isCreatingCloudBackup = false
+                                    cloudError = message
+                                }
+                            )
                         },
+                        enabled = !isCreatingCloudBackup,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.secondary,
@@ -590,7 +612,7 @@ fun DataBackupAndCloudSectionCard(
                     ) {
                         Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save Cloud Snapshot")
+                        Text(if (isCreatingCloudBackup) "Saving..." else "Save Cloud Snapshot")
                     }
 
                     if (cloudBackups.isNotEmpty()) {
@@ -639,6 +661,9 @@ fun DataBackupAndCloudSectionCard(
                                     SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(it)
                                 } ?: "Just now"
                             }
+                            val imagesLeftOut = remember(snap.id, snap.backupJson) {
+                                "\"businessProfile\"" in snap.backupJson && "\"logoBase64\"" !in snap.backupJson
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -672,7 +697,7 @@ fun DataBackupAndCloudSectionCard(
                                             color = semanticColors.onSuccessContainer
                                         )
                                         Text(
-                                            text = dateStr,
+                                            text = if (imagesLeftOut) "$dateStr • Without images" else dateStr,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -681,13 +706,15 @@ fun DataBackupAndCloudSectionCard(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         OutlinedButton(
                                             onClick = {
+                                                cloudError = null
+                                                emptySnapshotId = null
                                                 if (snap.backupJson.isNotBlank()) {
                                                     pendingRestoreRequest = PendingRestoreRequest(
                                                         sourceLabel = snap.backupLabel,
                                                         jsonPayload = snap.backupJson
                                                     )
                                                 } else {
-                                                    onShowMessage("This cloud snapshot payload is empty.")
+                                                    emptySnapshotId = snap.id
                                                 }
                                             },
                                             shape = RoundedCornerShape(8.dp),
@@ -721,6 +748,14 @@ fun DataBackupAndCloudSectionCard(
                                     }
                                 }
                             }
+                            if (emptySnapshotId == snap.id) {
+                                Text(
+                                    text = "This cloud snapshot is empty and cannot be restored.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("restore_cloud_backup_error_${snap.id}")
+                                )
+                            }
                         }
                     } else {
                         Text(
@@ -737,14 +772,30 @@ fun DataBackupAndCloudSectionCard(
     pendingRestoreRequest?.let { restoreReq ->
         DestructiveConfirmationDialog(
             title = "Confirm workspace restore",
-            message = "Restoring this backup will overwrite your current business profile, customers, products, terms, and quotations with the saved snapshot. This action cannot be undone.",
+            message = "Your business info and all records that match the backup are replaced, so later changes to them are lost. Missing records are added, and new quotations use your plan quota. Other records stay. Keep the phone online. This action cannot be undone.",
             affectedItemLabel = restoreReq.sourceLabel,
             confirmButtonText = "Restore",
+            isProcessing = isRestoring,
+            errorMessage = restoreError,
             onConfirm = {
-                onRestoreFromJson(restoreReq.jsonPayload)
-                pendingRestoreRequest = null
+                restoreError = null
+                isRestoring = true
+                onRestoreFromJson(
+                    restoreReq.jsonPayload,
+                    {
+                        isRestoring = false
+                        pendingRestoreRequest = null
+                    },
+                    { message ->
+                        isRestoring = false
+                        restoreError = message
+                    }
+                )
             },
-            onDismiss = { pendingRestoreRequest = null }
+            onDismiss = {
+                restoreError = null
+                pendingRestoreRequest = null
+            }
         )
     }
 

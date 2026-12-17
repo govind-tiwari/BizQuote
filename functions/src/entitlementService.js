@@ -328,6 +328,28 @@ function toFiniteNonNegative(value, fallback = 0) {
   return num;
 }
 
+/**
+ * GST after discount: the discount is capped to the subtotal and spread over the lines in proportion
+ * to their base; the last non-zero line takes the remainder. Same rule as the app.
+ */
+function computeTaxAfterDiscount(items, discount) {
+  const bases = items.map((item) => roundInr(item.quantity * item.rate));
+  const subtotal = roundInr(bases.reduce((sum, base) => sum + base, 0));
+  const cappedDiscount = Math.min(discount, subtotal);
+  const lastNonZero = bases.findLastIndex((base) => base > 0);
+  let remaining = cappedDiscount;
+  return roundInr(
+    items.reduce((sum, item, idx) => {
+      const share =
+        idx === lastNonZero
+          ? remaining
+          : Math.min(remaining, roundInr((cappedDiscount * bases[idx]) / (subtotal || 1)));
+      remaining = roundInr(remaining - share);
+      return sum + roundInr((roundInr(bases[idx] - share) * item.taxPercent) / 100);
+    }, 0)
+  );
+}
+
 function sanitizeLineItem(item, index) {
   if (!item || typeof item !== "object") {
     throw new PaymentHttpError(
@@ -425,25 +447,32 @@ function sanitizeQuotationPayload(raw, nowMillis = Date.now()) {
   const computedSubtotal = roundInr(
     items.reduce((sum, item) => sum + roundInr(item.quantity * item.rate), 0)
   );
-  const computedTax = roundInr(
-    items.reduce(
-      (sum, item) => sum + roundInr((roundInr(item.quantity * item.rate) * item.taxPercent) / 100),
-      0
-    )
-  );
   const subtotal = roundInr(
     raw.subtotal !== undefined ? toFiniteNonNegative(raw.subtotal, computedSubtotal) : computedSubtotal
   );
+  const rawDiscount = roundInr(toFiniteNonNegative(raw.discountAmount, 0));
+  const computedTax = computeTaxAfterDiscount(items, rawDiscount);
   const taxAmount = roundInr(
     raw.taxAmount !== undefined ? toFiniteNonNegative(raw.taxAmount, computedTax) : computedTax
   );
-  const discountAmount = roundInr(toFiniteNonNegative(raw.discountAmount, 0));
+  // The app sends its own grandTotal (it can include a whole-rupee round-off), so its totals are stored as sent.
+  const discountAmount =
+    raw.grandTotal !== undefined ? rawDiscount : Math.min(rawDiscount, subtotal);
   const computedGrandTotal = roundInr(Math.max(0, subtotal + taxAmount - discountAmount));
   const grandTotal = roundInr(
     raw.grandTotal !== undefined
       ? toFiniteNonNegative(raw.grandTotal, computedGrandTotal)
       : computedGrandTotal
   );
+
+  // Left out when blank: a stored empty value would make later client updates fail under the old Firestore rules.
+  const optionalFields = {};
+  const customerTaxId = String(raw.customerTaxId || "").trim().slice(0, 60);
+  if (customerTaxId) optionalFields.customerTaxId = customerTaxId;
+  const dueDate = String(raw.dueDate || "").trim().slice(0, 40);
+  if (dueDate) optionalFields.dueDate = dueDate;
+  const amountReceived = roundInr(toFiniteNonNegative(raw.amountReceived, 0));
+  if (amountReceived > 0) optionalFields.amountReceived = amountReceived;
 
   return {
     quoteNumber,
@@ -465,6 +494,7 @@ function sanitizeQuotationPayload(raw, nowMillis = Date.now()) {
     discountAmount,
     grandTotal,
     notes: String(raw.notes || "").trim().slice(0, 500),
+    ...optionalFields,
   };
 }
 
@@ -863,7 +893,7 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
     });
   }
 
-  async function createAuthorizedQuotation({ uid, quotation }) {
+  async function createAuthorizedQuotation({ uid, quotation, idempotencyKey = "" }) {
     if (!uid || typeof uid !== "string") {
       throw new PaymentHttpError(401, "UNAUTHENTICATED", "Valid user authentication is required.");
     }
@@ -877,6 +907,7 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
       period,
       nowMillis,
       freeQuotaLimit: FREE_MONTHLY_QUOTA,
+      idempotencyKey,
     });
 
     const entitlement = computeEntitlementSnapshot({
@@ -895,6 +926,7 @@ function createEntitlementService({ store, nowMs = () => Date.now() }) {
 
     return {
       created: true,
+      alreadyExisted: Boolean(outcome.alreadyExisted),
       entitlementTypeUsed: outcome.entitlementTypeUsed,
       quotation: outcome.quotation,
       entitlement,

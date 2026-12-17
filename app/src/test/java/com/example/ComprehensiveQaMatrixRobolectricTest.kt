@@ -94,7 +94,7 @@ class ComprehensiveQaMatrixRobolectricTest {
                 CustomersCrudScreen(
                     customersState = UiState.Success(emptyList()),
                     productsCount = 0,
-                    onSaveCustomer = {},
+                    onSaveCustomer = { _, _, _ -> },
                     onDeleteCustomer = {},
                     onSeedSampleData = {},
                     onSwitchToProducts = {}
@@ -255,9 +255,9 @@ class ComprehensiveQaMatrixRobolectricTest {
                         terms = emptyList(),
                         quotations = emptyList(),
                         cloudBackups = emptyList(),
-                        onCreateCloudBackup = {},
+                        onCreateCloudBackup = { _, _, _ -> },
                         onDeleteCloudBackup = {},
-                        onRestoreFromJson = {},
+                        onRestoreFromJson = { _, _, _ -> },
                         onShowMessage = {}
                     )
                 }

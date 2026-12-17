@@ -1,5 +1,7 @@
 package com.example
 
+import android.app.Application
+import android.content.Intent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import com.example.data.BusinessProfile
 import com.example.data.CloudBackupSnapshot
 import com.example.data.Customer
@@ -42,6 +45,7 @@ import com.example.ui.screens.DataBackupAndCloudSectionCard
 import com.example.ui.screens.InlineTermStudioCard
 import com.example.ui.screens.OnboardingTourOverlay
 import com.example.ui.screens.ProductEditorDialog
+import com.example.ui.screens.ProductsCrudScreen
 import com.example.ui.screens.QuotationBuilderScreen
 import com.example.ui.screens.QuotationsDashboardScreen
 import com.example.ui.theme.MyApplicationTheme
@@ -53,6 +57,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -121,7 +126,7 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                 CustomersCrudScreen(
                     customersState = UiState.Success(listOf(sampleCustomer)),
                     productsCount = 2,
-                    onSaveCustomer = {},
+                    onSaveCustomer = { _, _, _ -> },
                     onDeleteCustomer = { deletedIds.add(it) },
                     onSeedSampleData = {},
                     onSwitchToProducts = {}
@@ -231,7 +236,7 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     userId = "uid_1",
                     profileState = UiState.Success(BusinessProfile(businessName = "Apex Studio")),
                     userEmailOrPhone = "owner@apex.in",
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = { signOutCount++ }
                 )
             }
@@ -504,7 +509,10 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     userId = "uid_branding",
                     profileState = UiState.Success(BusinessProfile(businessName = "Studio Nova")),
                     userEmailOrPhone = "owner@novastudio.in",
-                    onSaveProfile = { savedProfiles.add(it) },
+                    onSaveProfile = { profile, onSuccess, _ ->
+                        savedProfiles.add(profile)
+                        onSuccess()
+                    },
                     onSignOut = {}
                 )
             }
@@ -566,9 +574,12 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                         terms = emptyList(),
                         quotations = emptyList(),
                         cloudBackups = snapshots,
-                        onCreateCloudBackup = {},
+                        onCreateCloudBackup = { _, _, _ -> },
                         onDeleteCloudBackup = {},
-                        onRestoreFromJson = { restoredPayloads.add(it) },
+                        onRestoreFromJson = { json, onSuccess, _ ->
+                            restoredPayloads.add(json)
+                            onSuccess()
+                        },
                         onShowMessage = {}
                     )
                 }
@@ -726,8 +737,8 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     businessProfile = BusinessProfile(businessName = "Apex Studio"),
                     existingQuotesCount = 5,
                     initialQuotation = existingQuote,
-                    onQuickAddCustomer = {},
-                    onQuickAddProduct = {},
+                    onQuickAddCustomer = { _, done, _ -> done() },
+                    onQuickAddProduct = { _, done, _ -> done() },
                     onQuickAddTerm = {},
                     onSaveQuotation = { q, after ->
                         savedQuotations.add(q)
@@ -782,7 +793,7 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     customersState = UiState.Success(listOf(sampleCustomer)),
                     productsCount = 2,
                     onCreateQuoteForCustomer = { quickQuoteCustomers.add(it.id) },
-                    onSaveCustomer = {},
+                    onSaveCustomer = { _, _, _ -> },
                     onDeleteCustomer = {},
                     onSeedSampleData = {}
                 )
@@ -801,6 +812,109 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         composeRule.onNodeWithTag("clear_customers_empty_search_button").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("customer_card_cust_1").assertIsDisplayed()
+    }
+
+    @Test
+    fun `customer editor keeps the input and shows the error when the save fails, and closes after success`() {
+        var attempts = 0
+        composeRule.setContent {
+            MyApplicationTheme {
+                CustomersCrudScreen(
+                    customersState = UiState.Success(emptyList()),
+                    onSaveCustomer = { _, onSuccess, onError ->
+                        attempts++
+                        if (attempts == 1) onError("You appear to be offline.") else onSuccess()
+                    },
+                    onDeleteCustomer = {},
+                    onSeedSampleData = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("add_customer_fab").performClick()
+        composeRule.onNodeWithTag("customer_name_input").performTextInput("Meera Nair")
+        composeRule.onNodeWithTag("save_customer_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("customer_save_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("customer_name_input").assertTextContains("Meera Nair")
+
+        composeRule.onNodeWithTag("save_customer_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("customer_editor_dialog").assertDoesNotExist()
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `product editor keeps the input and shows the error when the save fails, and closes after success`() {
+        var attempts = 0
+        composeRule.setContent {
+            MyApplicationTheme {
+                ProductsCrudScreen(
+                    productsState = UiState.Success(emptyList()),
+                    onSaveProduct = { _, onSuccess, onError ->
+                        attempts++
+                        if (attempts == 1) onError("You appear to be offline.") else onSuccess()
+                    },
+                    onDeleteProduct = {},
+                    onSeedSampleData = {}
+                )
+            }
+        }
+        composeRule.onNodeWithTag("add_product_fab").performClick()
+        composeRule.onNodeWithTag("product_name_input").performTextInput("Teak Door")
+        composeRule.onNodeWithTag("product_rate_input").performTextInput("12500")
+        composeRule.onNodeWithTag("save_product_button").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("product_save_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("product_name_input").assertTextContains("Teak Door")
+
+        composeRule.onNodeWithTag("save_product_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("product_editor_dialog").assertDoesNotExist()
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `customer card opens the dialler and history, and search covers email, address and tax ID`() {
+        val customer = Customer(
+            id = "cust_1",
+            name = "Rohan Kulkarni",
+            phone = "+91 98200 12345",
+            email = "rohan@kulkarni.in",
+            address = "MG Road, Pune",
+            taxId = "27AABCU9603R1ZM"
+        )
+        val historyFor = mutableListOf<String>()
+        composeRule.setContent {
+            MyApplicationTheme {
+                CustomersCrudScreen(
+                    customersState = UiState.Success(listOf(customer, Customer(id = "cust_2", name = "No Phone"))),
+                    onSaveCustomer = { _, _, _ -> },
+                    onDeleteCustomer = {},
+                    onSeedSampleData = {},
+                    onViewCustomerHistory = { historyFor.add(it.id) }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("call_customer_cust_2").assertDoesNotExist()
+        composeRule.onNodeWithTag("customer_history_cust_1").performClick()
+        assertEquals(listOf("cust_1"), historyFor)
+
+        composeRule.onNodeWithTag("call_customer_cust_1").performClick()
+        composeRule.waitForIdle()
+        val started = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+        assertEquals(Intent.ACTION_DIAL, started.action)
+        assertEquals("+91 98200 12345", started.data?.schemeSpecificPart)
+
+        listOf("rohan@", "mg road", "27aabcu").forEach { query ->
+            composeRule.onNodeWithTag("search_customers_input").performTextClearance()
+            composeRule.onNodeWithTag("search_customers_input").performTextInput(query)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("customer_card_cust_1").assertExists()
+            composeRule.onNodeWithTag("customer_card_cust_2").assertDoesNotExist()
+        }
     }
 
     // =========================================================================
@@ -847,7 +961,7 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     CustomersCrudScreen(
                         customersState = UiState.Loading,
                         productsCount = 0,
-                        onSaveCustomer = {},
+                        onSaveCustomer = { _, _, _ -> },
                         onDeleteCustomer = {},
                         onSeedSampleData = {}
                     )
@@ -916,12 +1030,14 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         }
         composeRule.waitForIdle()
 
-        // Verify live counts on status filter pills
+        // Verify live counts on status filter pills (same list item as the search field)
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("search_quotations_input"))
         composeRule.onNodeWithTag("status_filter_ALL").assertTextContains("All (2)")
         composeRule.onNodeWithTag("status_filter_SENT").assertTextContains("Sent (1)")
         composeRule.onNodeWithTag("status_filter_ACCEPTED").assertTextContains("Approved (1)")
 
         // Tap Approved KPI card -> filters down to only ACCEPTED quotations
+        composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("kpi_approved_card"))
         composeRule.onNodeWithTag("kpi_approved_card").performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodes(hasScrollAction())[0].performScrollToNode(hasTestTag("quotation_card_q_acc"))
@@ -976,8 +1092,8 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     businessProfile = BusinessProfile(businessName = "Apex Studio"),
                     existingQuotesCount = 3,
                     initialQuotation = initialQuote,
-                    onQuickAddCustomer = {},
-                    onQuickAddProduct = {},
+                    onQuickAddCustomer = { _, done, _ -> done() },
+                    onQuickAddProduct = { _, done, _ -> done() },
                     onQuickAddTerm = {},
                     onSaveQuotation = { q, after -> after(q) },
                     onBack = {},
@@ -997,11 +1113,11 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("quote_valid_until_input").assertTextContains(expectedPlus30Date)
 
-        // Tap 10% quick discount preset -> 10% of 5900 = 590, reflected in input & sticky footer breakdown
+        // Tap 10% quick discount preset -> 10% of the 5000 subtotal (before GST) = 500, reflected in input & sticky footer breakdown
         composeRule.onNodeWithTag("discount_preset_10").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("quote_discount_input").assertTextContains("590")
-        composeRule.onNodeWithTag("builder_price_breakdown").assertTextContains("Disc -₹590", substring = true)
+        composeRule.onNodeWithTag("quote_discount_input").assertTextContains("500")
+        composeRule.onNodeWithTag("builder_price_breakdown").assertTextContains("Disc -₹500", substring = true)
 
         // Tap None discount preset -> resets discount to 0
         composeRule.onNodeWithTag("discount_preset_0").performScrollTo().performClick()
@@ -1027,7 +1143,7 @@ class UiWorkflowsAndConfirmationsRobolectricTest {
                     profileState = UiState.Success(BusinessProfile(businessName = "Apex Studio")),
                     userEmailOrPhone = "owner@apex.in",
                     termsState = UiState.Success(sampleTerms),
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = {}
                 )
             }

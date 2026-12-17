@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -74,6 +77,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -116,17 +120,28 @@ fun CustomersCrudScreen(
     isBusy: Boolean = false,
     onSwitchToProducts: (() -> Unit)? = null,
     onCreateQuoteForCustomer: ((Customer) -> Unit)? = null,
-    onSaveCustomer: (Customer) -> Unit,
+    onSaveCustomer: (Customer, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onDeleteCustomer: (String) -> Unit,
     onSeedSampleData: () -> Unit,
-    onRetrySync: () -> Unit = {}
+    onRetrySync: () -> Unit = {},
+    onViewCustomerHistory: ((Customer) -> Unit)? = null,
+    onShowMessage: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
-    var showDialog by remember { mutableStateOf(false) }
+    var customerEditorSession by remember { mutableStateOf(0) }
     var customerPendingDelete by remember { mutableStateOf<Customer?>(null) }
 
     val customersList = (customersState as? UiState.Success)?.data ?: emptyList()
+
+    fun callCustomer(phone: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phone.trim(), null)))
+        } catch (_: ActivityNotFoundException) {
+            onShowMessage("No phone app found on this device.")
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -158,10 +173,7 @@ fun CustomersCrudScreen(
                 }
 
                 Surface(
-                    onClick = {
-                        editingCustomer = Customer()
-                        showDialog = true
-                    },
+                    onClick = { customerEditorSession++; editingCustomer = Customer() },
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
@@ -196,7 +208,7 @@ fun CustomersCrudScreen(
                 onValueChange = { searchQuery = it },
                 placeholder = {
                     Text(
-                        "Search customers by name, company, or phone...",
+                        "Search name, company, phone, email, GSTIN...",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -257,7 +269,10 @@ fun CustomersCrudScreen(
                             searchQuery.isBlank() ||
                                 it.name.contains(searchQuery, ignoreCase = true) ||
                                 it.companyName.contains(searchQuery, ignoreCase = true) ||
-                                it.phone.contains(searchQuery, ignoreCase = true)
+                                it.phone.contains(searchQuery, ignoreCase = true) ||
+                                it.email.contains(searchQuery, ignoreCase = true) ||
+                                it.address.contains(searchQuery, ignoreCase = true) ||
+                                it.taxId.contains(searchQuery, ignoreCase = true)
                         }
                     }
 
@@ -265,7 +280,7 @@ fun CustomersCrudScreen(
                         if (customersState.data.isNotEmpty() && searchQuery.isNotBlank()) {
                             EmptyCatalogCard(
                                 title = "No Matching Customers",
-                                subtitle = "No customers matched \"$searchQuery\". Try a different name, company, or phone.",
+                                subtitle = "No customers matched \"$searchQuery\". Try a different name, company, phone, email, address, or tax ID.",
                                 actionText = "Clear Search",
                                 actionTestTag = "clear_customers_empty_search_button",
                                 onAction = { searchQuery = "" }
@@ -285,10 +300,7 @@ fun CustomersCrudScreen(
                         ) {
                             items(filtered, key = { it.id }) { customer ->
                                 Surface(
-                                    onClick = {
-                                        editingCustomer = customer
-                                        showDialog = true
-                                    },
+                                                onClick = { customerEditorSession++; editingCustomer = customer },
                                     shape = RoundedCornerShape(16.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
@@ -359,11 +371,24 @@ fun CustomersCrudScreen(
                                                 }
                                             }
 
+                                            if (customer.phone.isNotBlank()) {
+                                                CustomerCardAction(
+                                                    text = "Call",
+                                                    testTagValue = "call_customer_${customer.id}",
+                                                    onClick = { callCustomer(customer.phone) }
+                                                )
+                                            }
+
+                                            if (onViewCustomerHistory != null) {
+                                                CustomerCardAction(
+                                                    text = "History",
+                                                    testTagValue = "customer_history_${customer.id}",
+                                                    onClick = { onViewCustomerHistory(customer) }
+                                                )
+                                            }
+
                                             Surface(
-                                                onClick = {
-                                                    editingCustomer = customer
-                                                    showDialog = true
-                                                },
+                                    onClick = { customerEditorSession++; editingCustomer = customer },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                                 modifier = Modifier.heightIn(min = 48.dp)
@@ -410,14 +435,23 @@ fun CustomersCrudScreen(
         }
     }
 
-    if (showDialog && editingCustomer != null) {
+    editingCustomer?.let { target ->
+        val editorSession = customerEditorSession
+        var saveError by remember(target) { mutableStateOf<String?>(null) }
         CustomerEditorDialog(
-            initial = editingCustomer!!,
+            initial = target,
             isSubmitting = isBusy,
-            onDismiss = { showDialog = false },
+            saveError = saveError,
+            onDismiss = { editingCustomer = null },
             onSave = { updated ->
-                onSaveCustomer(updated)
-                showDialog = false
+                saveError = null
+                onSaveCustomer(
+                    updated,
+                    // A late result must not close an editor that was opened after this one.
+                    // The session counter also covers reopening the same customer instance.
+                    { if (customerEditorSession == editorSession) editingCustomer = null },
+                    { message -> saveError = message }
+                )
             }
         )
     }
@@ -442,9 +476,37 @@ fun CustomersCrudScreen(
 }
 
 @Composable
+private fun CustomerCardAction(
+    text: String,
+    testTagValue: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTagValue)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
 fun CustomerEditorDialog(
     initial: Customer,
     isSubmitting: Boolean = false,
+    saveError: String? = null,
     onDismiss: () -> Unit,
     onSave: (Customer) -> Unit
 ) {
@@ -477,52 +539,58 @@ fun CustomerEditorDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         testTagValue = "customer_editor_dialog",
         dismissButton = {
+            // Stays enabled while saving: a save without a connection can wait forever
             TextButton(
                 onClick = onDismiss,
-                enabled = !isSubmitting,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (isSubmitting) "Close" else "Cancel",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (isSubmitting) return@Button
-                    hasAttemptedSubmit = true
-                    val errors = FormValidators.validateCustomerForm(
-                        name = name,
-                        companyName = companyName,
-                        phone = phone,
-                        email = email,
-                        address = address,
-                        taxId = taxId
-                    )
-                    fieldErrors = errors
-                    if (errors.isEmpty()) {
-                        onSave(
-                            initial.copy(
-                                name = name.trim(),
-                                companyName = companyName.trim(),
-                                phone = phone.trim(),
-                                email = email.trim(),
-                                address = address.trim(),
-                                taxId = taxId.trim()
-                            )
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FieldErrorText(saveError, testTagValue = "customer_save_error")
+                Button(
+                    onClick = {
+                        if (isSubmitting) return@Button
+                        hasAttemptedSubmit = true
+                        val errors = FormValidators.validateCustomerForm(
+                            name = name,
+                            companyName = companyName,
+                            phone = phone,
+                            email = email,
+                            address = address,
+                            taxId = taxId
                         )
-                    }
-                },
-                enabled = !isSubmitting,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("save_customer_button")
-            ) {
-                Text(if (isSubmitting) "Saving..." else "Save Customer")
+                        fieldErrors = errors
+                        if (errors.isEmpty()) {
+                            onSave(
+                                initial.copy(
+                                    name = name.trim(),
+                                    companyName = companyName.trim(),
+                                    phone = phone.trim(),
+                                    email = email.trim(),
+                                    address = address.trim(),
+                                    taxId = taxId.trim()
+                                )
+                            )
+                        }
+                    },
+                    enabled = !isSubmitting,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("save_customer_button")
+                ) {
+                    Text(if (isSubmitting) "Saving..." else "Save Customer")
+                }
             }
         }
     ) {
@@ -599,9 +667,19 @@ fun CustomerEditorDialog(
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.fillMaxWidth().testTag("customer_tax_id_input")
         )
         FieldErrorText(fieldErrors["taxId"])
+        if (!fieldErrors.containsKey("taxId")) {
+            FormValidators.gstinWarning(taxId)?.let { warning ->
+                Text(
+                    text = warning,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("customer_gstin_warning")
+                )
+            }
+        }
     }
 }
 
@@ -616,14 +694,14 @@ fun ProductsCrudScreen(
     isBusy: Boolean = false,
     onSwitchToCustomers: (() -> Unit)? = null,
     currencySymbol: String = "₹",
-    onSaveProduct: (Product) -> Unit,
+    onSaveProduct: (Product, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onDeleteProduct: (String) -> Unit,
     onSeedSampleData: () -> Unit,
     onRetrySync: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
-    var showDialog by remember { mutableStateOf(false) }
+    var productEditorSession by remember { mutableStateOf(0) }
     var productPendingDelete by remember { mutableStateOf<Product?>(null) }
 
     val productsList = (productsState as? UiState.Success)?.data ?: emptyList()
@@ -685,10 +763,7 @@ fun ProductsCrudScreen(
                                 )
                             }
                             Surface(
-                                onClick = {
-                                    editingProduct = Product(unit = "sq/ft")
-                                    showDialog = true
-                                },
+                                onClick = { productEditorSession++; editingProduct = Product(unit = "sq/ft") },
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
@@ -735,10 +810,7 @@ fun ProductsCrudScreen(
                             }
 
                             Surface(
-                                onClick = {
-                                    editingProduct = Product(unit = "sq/ft")
-                                    showDialog = true
-                                },
+                                onClick = { productEditorSession++; editingProduct = Product(unit = "sq/ft") },
                                 shape = RoundedCornerShape(12.dp),
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
@@ -894,10 +966,7 @@ fun ProductsCrudScreen(
                                                         product = product,
                                                         currencySymbol = currencySymbol,
                                                         compactPriceStack = fontScale >= 1.3f,
-                                                        onEdit = {
-                                                            editingProduct = product
-                                                            showDialog = true
-                                                        },
+                                                        onEdit = { productEditorSession++; editingProduct = product },
                                                         onDelete = { productPendingDelete = product },
                                                         modifier = Modifier.weight(1f)
                                                     )
@@ -913,10 +982,7 @@ fun ProductsCrudScreen(
                                                 product = product,
                                                 currencySymbol = currencySymbol,
                                                 compactPriceStack = isUltraNarrow,
-                                                onEdit = {
-                                                    editingProduct = product
-                                                    showDialog = true
-                                                },
+                                                onEdit = { productEditorSession++; editingProduct = product },
                                                 onDelete = { productPendingDelete = product },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
@@ -931,15 +997,24 @@ fun ProductsCrudScreen(
         }
     }
 
-    if (showDialog && editingProduct != null) {
+    editingProduct?.let { target ->
+        val editorSession = productEditorSession
+        var saveError by remember(target) { mutableStateOf<String?>(null) }
         ProductEditorDialog(
-            initial = editingProduct!!,
+            initial = target,
             currencySymbol = currencySymbol,
             isSubmitting = isBusy,
-            onDismiss = { showDialog = false },
+            saveError = saveError,
+            onDismiss = { editingProduct = null },
             onSave = { updated ->
-                onSaveProduct(updated)
-                showDialog = false
+                saveError = null
+                onSaveProduct(
+                    updated,
+                    // A late result must not close an editor that was opened after this one.
+                    // The session counter also covers reopening the same product instance.
+                    { if (productEditorSession == editorSession) editingProduct = null },
+                    { message -> saveError = message }
+                )
             }
         )
     }
@@ -1178,6 +1253,9 @@ fun ProductEditorDialog(
     initial: Product,
     currencySymbol: String = "₹",
     isSubmitting: Boolean = false,
+    saveError: String? = null,
+    title: String = if (initial.id.isBlank()) "Add Product / Service" else "Edit Product",
+    confirmText: String = "Save Product",
     onDismiss: () -> Unit,
     onSave: (Product) -> Unit
 ) {
@@ -1208,56 +1286,62 @@ fun ProductEditorDialog(
     val fieldColors = bizQuoteOutlinedTextFieldColors()
 
     KeyboardSafeFormDialog(
-        title = if (initial.id.isBlank()) "Add Product / Service" else "Edit Product",
+        title = title,
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         testTagValue = "product_editor_dialog",
         dismissButton = {
+            // Stays enabled while saving: a save without a connection can wait forever
             TextButton(
                 onClick = onDismiss,
-                enabled = !isSubmitting,
                 modifier = Modifier.heightIn(min = 48.dp)
             ) {
-                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    if (isSubmitting) "Close" else "Cancel",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (isSubmitting) return@Button
-                    hasAttemptedSubmit = true
-                    val errors = FormValidators.validateProductForm(
-                        name = name,
-                        unit = unit,
-                        rateText = rateText,
-                        taxText = taxText,
-                        sku = sku,
-                        description = description
-                    )
-                    fieldErrors = errors
-                    if (errors.isEmpty()) {
-                        onSave(
-                            initial.copy(
-                                name = name.trim(),
-                                description = description.trim(),
-                                unit = unit.trim().ifBlank { "sq/ft" },
-                                rate = rateText.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
-                                taxPercent = (taxText.trim().toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
-                                sku = sku.trim()
-                            )
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                FieldErrorText(saveError, testTagValue = "product_save_error")
+                Button(
+                    onClick = {
+                        if (isSubmitting) return@Button
+                        hasAttemptedSubmit = true
+                        val errors = FormValidators.validateProductForm(
+                            name = name,
+                            unit = unit,
+                            rateText = rateText,
+                            taxText = taxText,
+                            sku = sku,
+                            description = description
                         )
-                    }
-                },
-                enabled = !isSubmitting,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("save_product_button")
-            ) {
-                Text(if (isSubmitting) "Saving..." else "Save Product")
+                        fieldErrors = errors
+                        if (errors.isEmpty()) {
+                            onSave(
+                                initial.copy(
+                                    name = name.trim(),
+                                    description = description.trim(),
+                                    unit = unit.trim().ifBlank { "sq/ft" },
+                                    rate = rateText.trim().toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
+                                    taxPercent = (taxText.trim().toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0),
+                                    sku = sku.trim()
+                                )
+                            )
+                        }
+                    },
+                    enabled = !isSubmitting,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("save_product_button")
+                ) {
+                    Text(if (isSubmitting) "Saving..." else confirmText)
+                }
             }
         }
     ) {

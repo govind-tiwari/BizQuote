@@ -147,7 +147,7 @@ class FormValidatorsAndErrorHandlerTest {
     // =========================================================================
 
     @Test
-    fun `quotation validation rejects discount exceeding subtotal plus tax and missing items`() {
+    fun `quotation validation rejects discount exceeding subtotal and missing items`() {
         val errors = FormValidators.validateQuotationForm(
             hasCustomer = false,
             quoteNumber = "",
@@ -173,6 +173,38 @@ class FormValidatorsAndErrorHandlerTest {
             notes = "Includes site delivery."
         )
         assertTrue(validQuote.isEmpty())
+    }
+
+    @Test
+    fun `quotation validation accepts 50 line items and blocks 51`() {
+        fun errorsFor(itemsCount: Int) = FormValidators.validateQuotationForm(
+            hasCustomer = true,
+            quoteNumber = "BQ-2026-001",
+            validUntil = "2026-12-31",
+            itemsCount = itemsCount,
+            discountText = "0",
+            subtotalPlusTax = 2500.0,
+            notes = ""
+        )
+        assertTrue(errorsFor(FormValidators.MAX_LINE_ITEMS).isEmpty())
+        assertTrue(errorsFor(FormValidators.MAX_LINE_ITEMS + 1).containsKey("items"))
+    }
+
+    @Test
+    fun `GSTIN warning appears for a value that does not match, and never blocks the form`() {
+        assertNull(FormValidators.gstinWarning(""))
+        assertNull(FormValidators.gstinWarning("27AABCU9603R1ZM"))
+        assertNotNull(FormValidators.gstinWarning("27AABCU9603R1Z"))
+        assertTrue(
+            FormValidators.validateCustomerForm(
+                name = "Priya Sharma",
+                companyName = "",
+                phone = "",
+                email = "",
+                address = "",
+                taxId = "27AABCU9603R1Z"
+            ).isEmpty()
+        )
     }
 
     @Test

@@ -1,6 +1,8 @@
 package com.example.util
 
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 data class ValidationResult(
@@ -27,6 +29,15 @@ object FormValidators {
     const val MAX_IMAGE_FILE_BYTES: Long = 5L * 1024L * 1024L // 5 MB
     const val MAX_BACKUP_FILE_BYTES: Long = 10L * 1024L * 1024L // 10 MB
     const val MAX_FONT_FILE_BYTES: Long = 5L * 1024L * 1024L // 5 MB
+
+    const val MAX_LINE_ITEMS = 50
+
+    // Day first: 05/12/2026 is 5 December
+    private val ACCEPTED_DATE_PATTERNS = listOf("yyyy-MM-dd", "dd MMM yyyy", "dd/MM/yyyy", "MM/dd/yyyy")
+
+    private val UPI_ID_REGEX = Regex("^[A-Za-z0-9._-]{2,}@[A-Za-z][A-Za-z0-9.-]+$")
+
+    private val GSTIN_REGEX = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$")
 
     private val EMAIL_REGEX = Regex(
         "^[A-Za-z0-9+_.-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$"
@@ -266,7 +277,7 @@ object FormValidators {
         }
         if (maxAllowedTotal > 0.0 && parsed > maxAllowedTotal) {
             return ValidationResult.invalid(
-                "Discount (${"%.2f".format(Locale.US, parsed)}) cannot exceed the subtotal plus tax (${"%.2f".format(Locale.US, maxAllowedTotal)}). Reduce the discount amount."
+                "Discount (${"%.2f".format(Locale.US, parsed)}) cannot exceed the subtotal (${"%.2f".format(Locale.US, maxAllowedTotal)}). Reduce the discount amount."
             )
         }
         return ValidationResult.VALID
@@ -302,8 +313,7 @@ object FormValidators {
                 "$fieldLabel is too long (maximum 40 characters). Use a standard date like 2026-12-31."
             )
         }
-        val acceptedFormats = listOf("yyyy-MM-dd", "dd MMM yyyy", "dd/MM/yyyy", "MM/dd/yyyy")
-        val matchesKnown = acceptedFormats.any { pattern ->
+        val matchesKnown = ACCEPTED_DATE_PATTERNS.any { pattern ->
             try {
                 val sdf = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
                 sdf.parse(trimmed) != null
@@ -317,6 +327,42 @@ object FormValidators {
             )
         }
         return ValidationResult.VALID
+    }
+
+    /** Start of the given day in the device time zone, or null if the text is not one complete date. */
+    fun parseFlexibleDateMillis(raw: String): Long? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        return ACCEPTED_DATE_PATTERNS.firstNotNullOfOrNull { pattern ->
+            val position = ParsePosition(0)
+            val parsed = SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }.parse(trimmed, position)
+            // A two-digit year parses as year 26, which gives a negative time
+            parsed?.time?.takeIf { position.index == trimmed.length && it > 0L }
+        }
+    }
+
+    fun formatDisplayDate(raw: String): String {
+        val millis = parseFlexibleDateMillis(raw) ?: return raw
+        return SimpleDateFormat("dd MMM yyyy", Locale.US).format(Date(millis))
+    }
+
+    fun validateUpiId(value: String): ValidationResult {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) return ValidationResult.VALID
+        if (trimmed.length > 100) {
+            return ValidationResult.invalid("UPI ID is too long (maximum 100 characters). Enter a shorter UPI ID.")
+        }
+        if (!UPI_ID_REGEX.matches(trimmed)) {
+            return ValidationResult.invalid("UPI ID is not in a valid format. Enter it as name@bank, for example, yourshop@okhdfcbank.")
+        }
+        return ValidationResult.VALID
+    }
+
+    /** Soft hint only: foreign tax numbers are allowed in this field, so it must never block a save. */
+    fun gstinWarning(value: String): String? {
+        val cleaned = value.trim().uppercase(Locale.US)
+        if (cleaned.isEmpty() || GSTIN_REGEX.matches(cleaned)) return null
+        return "This does not look like a 15-character GSTIN, for example, 27AABCU9603R1ZM. Check it. You can still save."
     }
 
     // =========================================================================
@@ -643,6 +689,8 @@ object FormValidators {
             .errorMessage?.let { errors["validUntil"] = it }
         if (itemsCount <= 0) {
             errors["items"] = "At least one product or service line item is required. Select a product from the catalog or add a custom item."
+        } else if (itemsCount > MAX_LINE_ITEMS) {
+            errors["items"] = "A quotation can have at most $MAX_LINE_ITEMS line items (currently $itemsCount). Remove some items or create a second quotation."
         }
         validateDiscount(discountText, subtotalPlusTax)
             .errorMessage?.let { errors["discount"] = it }

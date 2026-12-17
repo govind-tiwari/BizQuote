@@ -472,7 +472,7 @@ class RazorpayPaymentIntegrationRobolectricTest {
                     profileState = UiState.Success(BusinessProfile(businessName = "Apex Studio")),
                     userEmailOrPhone = "owner@apex.in",
                     onOpenPlansAndBilling = { settingsClicks++ },
-                    onSaveProfile = {},
+                    onSaveProfile = { _, _, _ -> },
                     onSignOut = {}
                 )
             }

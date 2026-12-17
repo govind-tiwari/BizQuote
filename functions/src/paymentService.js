@@ -296,6 +296,10 @@ function createPaymentService({
         : "";
     const nowMillis = nowMs();
 
+    if (typeof store.assertAccountActive === "function") {
+      await store.assertAccountActive(uid);
+    }
+
     // Idempotent order reuse: if the same checkout attempt retries within 10 minutes while still CREATED,
     // reuse the existing Razorpay order instead of creating duplicate unpaid orders and waiting on Razorpay API.
     if (cleanCheckoutRef && typeof store.findReusableOrderByCheckoutRef === "function") {
@@ -581,6 +585,10 @@ function createPaymentService({
       throw new PaymentHttpError(400, "INVALID_WEBHOOK_JSON", "Malformed webhook JSON payload.");
     }
 
+    // Process first, record second: if processing throws, Razorpay's retry of the event must run again.
+    // A duplicate cannot grant twice because activation checks the order status in its transaction.
+    const result = await processWebhookEvent(eventPayload);
+
     const dedupeKey =
       (typeof eventId === "string" && eventId.trim()) ||
       `${eventPayload.event || "unknown"}_${eventPayload.created_at || 0}`;
@@ -589,10 +597,10 @@ function createPaymentService({
       event: eventPayload.event || "unknown",
       receivedAtMillis: nowMs(),
     });
-    if (!firstTime) {
-      return { received: true, duplicate: true };
-    }
+    return firstTime ? result : { received: true, duplicate: true };
+  }
 
+  async function processWebhookEvent(eventPayload) {
     const eventName = String(eventPayload.event || "");
     const paymentEntity = eventPayload?.payload?.payment?.entity || null;
     const orderEntity = eventPayload?.payload?.order?.entity || null;

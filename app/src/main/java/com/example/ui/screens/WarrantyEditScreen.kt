@@ -92,17 +92,8 @@ import com.example.ui.components.WarrantyDurationSelectorField
 import com.example.ui.components.WarrantyTermsSelectorField
 import com.example.ui.components.bizQuoteOutlinedTextFieldColors
 import com.example.ui.theme.LocalSemanticStatusColors
+import com.example.util.PdfAndWhatsAppHelper
 import java.math.BigDecimal
-import java.text.NumberFormat
-import java.util.Locale
-
-private fun formatWarrantyCurrency(amount: Double): String {
-    val nf = NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
-        minimumFractionDigits = 2
-        maximumFractionDigits = 2
-    }
-    return "${CurrencyConfig.SYMBOL_INR}${nf.format(CurrencyConfig.roundAmount(amount))}"
-}
 
 private fun formatDecimalForInput(value: Double?, isQuantity: Boolean = false): String {
     if (value == null || !value.isFinite()) return ""
@@ -146,12 +137,12 @@ fun WarrantyInvoiceDetailsGrid(
     }
     val unitText = details.unit.ifBlank { "pcs" }
     val rateText = if (details.hasOriginalRate) {
-        formatWarrantyCurrency(details.originalUnitRate!!)
+        PdfAndWhatsAppHelper.formatCurrency(details.originalUnitRate!!)
     } else {
         "Not available"
     }
     val amountText = if (details.hasOriginalAmount) {
-        formatWarrantyCurrency(details.originalInvoiceAmount!!)
+        PdfAndWhatsAppHelper.formatCurrency(details.originalInvoiceAmount!!)
     } else {
         "Not available"
     }
@@ -707,7 +698,7 @@ fun WarrantyEditScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Calculated (Qty × Rate + Tax): ${formatWarrantyCurrency(computedPreview)}",
+                                text = "Calculated (Qty × Rate + Tax): ${PdfAndWhatsAppHelper.formatCurrency(computedPreview)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
@@ -1492,7 +1483,7 @@ fun WarrantyEditScreen(
     // Issue Date Picker Dialog
     if (showIssueDatePicker && inputsEnabled) {
         val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = WarrantyDateHelper.isoStartOfDayIstMillis(issueDate) ?: nowMillis
+            initialSelectedDateMillis = WarrantyDateHelper.isoToUtcMillis(issueDate) ?: nowMillis
         )
         DatePickerDialog(
             onDismissRequest = { showIssueDatePicker = false },
@@ -1500,7 +1491,7 @@ fun WarrantyEditScreen(
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
-                            issueDate = WarrantyDateHelper.todayIsoIst(millis)
+                            issueDate = WarrantyDateHelper.utcMillisToIso(millis)
                         }
                         showIssueDatePicker = false
                     }
@@ -1517,7 +1508,7 @@ fun WarrantyEditScreen(
     // Start Date Picker Dialog
     if (showStartDatePicker && inputsEnabled) {
         val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = WarrantyDateHelper.isoStartOfDayIstMillis(startDate) ?: nowMillis
+            initialSelectedDateMillis = WarrantyDateHelper.isoToUtcMillis(startDate) ?: nowMillis
         )
         DatePickerDialog(
             onDismissRequest = { showStartDatePicker = false },
@@ -1525,7 +1516,7 @@ fun WarrantyEditScreen(
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
-                            startDate = WarrantyDateHelper.todayIsoIst(millis)
+                            startDate = WarrantyDateHelper.utcMillisToIso(millis)
                         }
                         showStartDatePicker = false
                     }
@@ -1589,7 +1580,7 @@ fun WarrantyEditScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "${invoice.customerName} • Qty: ${WarrantyInvoiceResolver.formatQuantity(item.quantity)} ${item.unit} • Rate: ${formatWarrantyCurrency(item.rate)} • Amt: ${formatWarrantyCurrency(item.amount)}",
+                                        text = "${invoice.customerName} • Qty: ${WarrantyInvoiceResolver.formatQuantity(item.quantity)} ${item.unit} • Rate: ${PdfAndWhatsAppHelper.formatCurrency(item.rate)} • Amt: ${PdfAndWhatsAppHelper.formatCurrency(item.amount)}",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

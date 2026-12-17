@@ -162,8 +162,8 @@ class QuotationProductWarrantyFixesRobolectricTest {
                     terms = emptyList(),
                     businessProfile = BusinessProfile(businessName = "BizQuote Demo Co"),
                     existingQuotesCount = 4,
-                    onQuickAddCustomer = {},
-                    onQuickAddProduct = {},
+                    onQuickAddCustomer = { _, done, _ -> done() },
+                    onQuickAddProduct = { _, done, _ -> done() },
                     onQuickAddTerm = {},
                     onSaveQuotation = { draft, afterSave ->
                         val persisted = draft.copy(id = "quote_saved_42")
@@ -176,10 +176,10 @@ class QuotationProductWarrantyFixesRobolectricTest {
             }
         }
 
-        // Initially defaults to first customer, badge reflects all 60 available customers
+        // No customer is preselected, so a quotation cannot go to the wrong customer by accident
         composeRule.onNodeWithTag("select_customer_dropdown")
             .assertIsDisplayed()
-            .assertTextContains("Customer Account 01", substring = true)
+            .assertTextContains("Tap to choose a customer", substring = true)
 
         // Single tap MUST open the searchable customer picker (verifies double-toggle bug is fixed)
         composeRule.onNodeWithTag("select_customer_dropdown").performClick()
@@ -203,7 +203,9 @@ class QuotationProductWarrantyFixesRobolectricTest {
         composeRule.onNodeWithTag("select_customer_dropdown")
             .assertTextContains("Apex Interiors", substring = true)
 
-        // Add line item and submit quotation
+        // No product is preselected either: choose one, add the line item and submit
+        composeRule.onNodeWithTag("select_product_dropdown").performScrollTo().performClick()
+        composeRule.onNodeWithTag("pick_product_prod_short_3").performClick()
         composeRule.onNodeWithTag("add_line_item_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("create_quotation_submit_button").performClick()
         composeRule.waitForIdle()
@@ -214,6 +216,7 @@ class QuotationProductWarrantyFixesRobolectricTest {
         assertEquals("9876543042", saved.customerPhone)
         assertEquals("billing@apexinteriors.in", saved.customerEmail)
         assertEquals(1, saved.items.size)
+        assertEquals("Site Consultation", saved.items.first().productName)
     }
 
     @Test
@@ -252,8 +255,8 @@ class QuotationProductWarrantyFixesRobolectricTest {
                     businessProfile = BusinessProfile(businessName = "BizQuote Demo Co"),
                     existingQuotesCount = 5,
                     initialQuotation = existingQuote,
-                    onQuickAddCustomer = {},
-                    onQuickAddProduct = {},
+                    onQuickAddCustomer = { _, done, _ -> done() },
+                    onQuickAddProduct = { _, done, _ -> done() },
                     onQuickAddTerm = {},
                     onSaveQuotation = { draft, _ -> updatedQuotation = draft },
                     onBack = {},
@@ -336,7 +339,7 @@ class QuotationProductWarrantyFixesRobolectricTest {
             MyApplicationTheme {
                 ProductsCrudScreen(
                     productsState = UiState.Success(products),
-                    onSaveProduct = {},
+                    onSaveProduct = { _, _, _ -> },
                     onDeleteProduct = {},
                     onSeedSampleData = {}
                 )
@@ -363,7 +366,7 @@ class QuotationProductWarrantyFixesRobolectricTest {
             MyApplicationTheme {
                 ProductsCrudScreen(
                     productsState = UiState.Success(products),
-                    onSaveProduct = {},
+                    onSaveProduct = { _, _, _ -> },
                     onDeleteProduct = {},
                     onSeedSampleData = {}
                 )
@@ -381,7 +384,7 @@ class QuotationProductWarrantyFixesRobolectricTest {
             MyApplicationTheme {
                 ProductsCrudScreen(
                     productsState = UiState.Success(products),
-                    onSaveProduct = {},
+                    onSaveProduct = { _, _, _ -> },
                     onDeleteProduct = {},
                     onSeedSampleData = {}
                 )
@@ -399,7 +402,7 @@ class QuotationProductWarrantyFixesRobolectricTest {
             MyApplicationTheme {
                 ProductsCrudScreen(
                     productsState = UiState.Success(products),
-                    onSaveProduct = {},
+                    onSaveProduct = { _, _, _ -> },
                     onDeleteProduct = {},
                     onSeedSampleData = {}
                 )
@@ -417,7 +420,7 @@ class QuotationProductWarrantyFixesRobolectricTest {
             MyApplicationTheme {
                 ProductsCrudScreen(
                     productsState = UiState.Success(products),
-                    onSaveProduct = {},
+                    onSaveProduct = { _, _, _ -> },
                     onDeleteProduct = {},
                     onSeedSampleData = {}
                 )
@@ -439,7 +442,7 @@ class QuotationProductWarrantyFixesRobolectricTest {
                 MyApplicationTheme {
                     ProductsCrudScreen(
                         productsState = UiState.Success(products),
-                        onSaveProduct = {},
+                        onSaveProduct = { _, _, _ -> },
                         onDeleteProduct = {},
                         onSeedSampleData = {}
                     )

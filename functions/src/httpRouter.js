@@ -104,8 +104,14 @@ function parseJsonBody(req) {
  * - POST /api/create-order
  * - POST /api/verify-payment
  * - POST /api/razorpay-webhook
+ * - POST /api/account/delete
  */
-function createHttpHandler({ paymentService, entitlementService = null, verifyIdToken }) {
+function createHttpHandler({
+  paymentService,
+  entitlementService = null,
+  accountService = null,
+  verifyIdToken,
+}) {
   return async function handleRequest(req, res) {
     const startedAtMs = Date.now();
     const method = String(req.method || "GET").toUpperCase();
@@ -158,11 +164,35 @@ function createHttpHandler({ paymentService, entitlementService = null, verifyId
         const user = await authenticateRequest(req, verifyIdToken);
         const body = parseJsonBody(req);
         const payload = body && typeof body.quotation === "object" ? body.quotation : body;
+        const headerKey =
+          (req.headers && (req.headers["x-idempotency-key"] || req.headers["X-Idempotency-Key"])) ||
+          "";
+        const idempotencyKey = String(
+          headerKey || body.idempotencyKey || payload?.idempotencyKey || ""
+        ).trim();
         const result = await entitlementService.createAuthorizedQuotation({
           uid: user.uid,
           quotation: payload,
+          idempotencyKey,
         });
-        return sendJson(res, 201, result);
+        return sendJson(res, result.alreadyExisted ? 200 : 201, result);
+      }
+
+      if (
+        method === "POST" &&
+        (normalizedPath === "/api/account/delete" || normalizedPath === "/account/delete")
+      ) {
+        if (!accountService) {
+          throw new PaymentHttpError(
+            503,
+            "ACCOUNT_SERVICE_UNAVAILABLE",
+            "Account deletion is not configured on this endpoint."
+          );
+        }
+        const user = await authenticateRequest(req, verifyIdToken);
+        const body = parseJsonBody(req);
+        const result = await accountService.deleteAccount({ uid: user.uid, confirm: body.confirm });
+        return sendJson(res, 200, result, startedAtMs);
       }
 
       if (
