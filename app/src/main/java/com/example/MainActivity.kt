@@ -78,6 +78,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.MutableCreationExtras
@@ -85,6 +88,10 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.ads.AdsManager
+import com.example.ads.BannerAd
+import com.example.ads.isFreeForAds
+import com.example.ads.rememberRewardedExportGate
 import com.example.data.BizQuoteRepository
 import com.example.data.CurrencyConfig
 import com.example.data.QuotaPolicyHelper
@@ -364,6 +371,26 @@ fun BizQuoteAuthenticatedWorkspace(
     val warrantySubmitError by viewModel.warrantySubmitError.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val activity = context.findActivity()
+    val profileLoaded = businessProfileState is UiState.Success
+    val isFreeForAds = entitlementSummary.isFreeForAds(profileLoaded)
+    val rewardedExportGate = rememberRewardedExportGate(isFreeForAds)
+    LaunchedEffect(isFreeForAds) {
+        AdsManager.onAppStart()
+        AdsManager.setEligible(activity, isFreeForAds)
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> AdsManager.onAppBackground()
+                Lifecycle.Event.ON_START -> activity?.let { AdsManager.onAppForeground(it) }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var currentTab by rememberSaveable { mutableStateOf(BizQuoteTab.QUOTATIONS) }
     var homeDocumentMode by rememberSaveable { mutableStateOf("QUOTATIONS") }
     var isBuildingQuotation by rememberSaveable { mutableStateOf(false) }
@@ -403,14 +430,29 @@ fun BizQuoteAuthenticatedWorkspace(
             }
             currentTab = tab
         }
-        // The Business screen asks by itself when it goes back to its own hub
-        if (tab == BizQuoteTab.BUSINESS) openTab() else leaveProfileSafely(openTab)
+        // The Business screen asks by itself when it goes back to its own hub.
+        // Interstitial only at this logical break, never over the unsaved-changes prompt.
+        val willPromptUnsaved = tab != BizQuoteTab.BUSINESS &&
+            currentTab == BizQuoteTab.BUSINESS && hasUnsavedProfileChanges
+        if (tab != currentTab && !willPromptUnsaved && activity != null) {
+            AdsManager.recordUserAction()
+            AdsManager.maybeShowInterstitial(activity) {
+                if (tab == BizQuoteTab.BUSINESS) openTab() else leaveProfileSafely(openTab)
+            }
+        } else if (tab == BizQuoteTab.BUSINESS) openTab() else leaveProfileSafely(openTab)
     }
 
     fun openBillingDialog(
         initialPlan: String = RazorpayPaymentClient.PLAN_MONTHLY_PREMIUM,
         source: String = "app"
     ) {
+        if (!BuildConfig.DEBUG) {
+            // Play build: purchase disabled, dialog shows plan usage only.
+            billingDialogInitialPlan = initialPlan
+            showRazorpayBillingDialog = true
+            return
+        }
+        AdsManager.noteExternalIntent()
         // Warm Razorpay Checkout SDK + serverless backend TLS/cold-start before user taps Pay
         RazorpayPaymentClient.preloadCheckout(context.applicationContext)
         viewModel.warmUpPaymentBackend()
@@ -467,6 +509,11 @@ fun BizQuoteAuthenticatedWorkspace(
         editingQuotation = null
         duplicatingQuotation = null
         preselectedCustomerId = null
+        // Logical break: returning to the dashboard after the builder.
+        if (activity != null) {
+            AdsManager.recordUserAction()
+            AdsManager.maybeShowInterstitial(activity) {}
+        }
     }
 
     LaunchedEffect(statusMessage) {
@@ -600,6 +647,7 @@ fun BizQuoteAuthenticatedWorkspace(
             bottomBar = {
                 if (!isWideScreen && !isBuildingQuotation && !isBuildingWarranty && editingWarranty == null) {
                     Column {
+                        BannerAd()
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
                         NavigationBar(
                             containerColor = MaterialTheme.colorScheme.surface,
@@ -715,6 +763,9 @@ fun BizQuoteAuthenticatedWorkspace(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.TopCenter
                 ) {
+                    if (isWideScreen && !isBuildingQuotation && !isBuildingWarranty && editingWarranty == null) {
+                        Box(modifier = Modifier.align(Alignment.BottomCenter)) { BannerAd() }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
@@ -1166,6 +1217,8 @@ fun BizQuoteAuthenticatedWorkspace(
             val previewState = rootQuotationPreview!!
             val exportRootQuotation: (Quotation, Boolean, Boolean, Boolean, PdfTarget) -> Unit =
                 { q, asInvoice, onlyShowHeaderFooter, fitOnePage, target ->
+                  rewardedExportGate {
+                    AdsManager.noteExternalIntent()
                     scope.launch {
                         PdfAndWhatsAppHelper.generateQuotationPdfAsync(
                             context = context,
@@ -1203,6 +1256,7 @@ fun BizQuoteAuthenticatedWorkspace(
                             viewModel.showMessage(AppErrorHandler.mapException(err, action).userSummary)
                         }
                     }
+                  }
                 }
             QuotationDetailPreviewDialog(
                 quotation = previewState.quotation,
@@ -1238,6 +1292,8 @@ fun BizQuoteAuthenticatedWorkspace(
             val createdWarranty = newlyCreatedWarrantyPreview!!
             val resolvedInvoiceDetails = WarrantyInvoiceResolver.resolve(createdWarranty, quotationsList)
             val exportRootWarranty: (Boolean, PdfTarget) -> Unit = { fitOnePage, target ->
+              rewardedExportGate {
+                AdsManager.noteExternalIntent()
                 scope.launch {
                     PdfAndWhatsAppHelper.generateWarrantyCertificatePdfAsync(
                         context = context,
@@ -1269,6 +1325,7 @@ fun BizQuoteAuthenticatedWorkspace(
                         viewModel.showMessage(AppErrorHandler.mapException(err, action).userSummary)
                     }
                 }
+              }
             }
             WarrantyCertificatePreviewDialog(
                 warranty = createdWarranty,

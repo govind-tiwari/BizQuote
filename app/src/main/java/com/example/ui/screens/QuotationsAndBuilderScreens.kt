@@ -144,6 +144,9 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import com.example.ads.AdsManager
+import com.example.ads.isFreeForAds
+import com.example.ads.rememberRewardedExportGate
 import com.example.data.BusinessProfile
 import com.example.data.CurrencyConfig
 import com.example.data.Customer
@@ -400,7 +403,23 @@ fun QuotationsDashboardScreen(
         }
     }
 
+    val rewardedExportGate = rememberRewardedExportGate(
+        entitlementSummary.isFreeForAds(businessProfile != null)
+    )
+
     fun exportWarrantyAsync(
+        warranty: WarrantyCertificate,
+        shareToWhatsApp: Boolean,
+        fitToSinglePage: Boolean = false,
+        shareToOtherApps: Boolean = false
+    ) {
+        rewardedExportGate {
+            AdsManager.noteExternalIntent()
+            exportWarrantyAsyncInternal(warranty, shareToWhatsApp, fitToSinglePage, shareToOtherApps)
+        }
+    }
+
+    fun exportWarrantyAsyncInternal(
         warranty: WarrantyCertificate,
         shareToWhatsApp: Boolean,
         fitToSinglePage: Boolean = false,
@@ -456,6 +475,23 @@ fun QuotationsDashboardScreen(
     }
 
     fun exportQuotationAsync(
+        quotation: Quotation,
+        isInvoice: Boolean,
+        shareToWhatsApp: Boolean,
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        fitToSinglePage: Boolean = false,
+        shareToOtherApps: Boolean = false
+    ) {
+        rewardedExportGate {
+            AdsManager.noteExternalIntent()
+            exportQuotationAsyncInternal(
+                quotation, isInvoice, shareToWhatsApp,
+                onlyShowHeaderFooterOverride, fitToSinglePage, shareToOtherApps
+            )
+        }
+    }
+
+    fun exportQuotationAsyncInternal(
         quotation: Quotation,
         isInvoice: Boolean,
         shareToWhatsApp: Boolean,
@@ -3262,7 +3298,22 @@ fun QuotationBuilderScreen(
     var exportingBuilderPdfLabel by remember { mutableStateOf<String?>(null) }
     val isImeVisible = rememberIsImeVisible()
 
+    val builderRewardedGate = rememberRewardedExportGate(
+        entitlementSummary.isFreeForAds(businessProfile != null)
+    )
+
     fun saveAndExport(
+        progressLabel: String,
+        failedAction: String,
+        onExported: (Quotation, PdfAndWhatsAppHelper.PdfExportResult) -> Unit
+    ) {
+        builderRewardedGate {
+            AdsManager.noteExternalIntent()
+            saveAndExportInternal(progressLabel, failedAction, onExported)
+        }
+    }
+
+    fun saveAndExportInternal(
         progressLabel: String,
         failedAction: String,
         onExported: (Quotation, PdfAndWhatsAppHelper.PdfExportResult) -> Unit
@@ -5033,6 +5084,7 @@ fun QuotationBuilderScreen(
             },
             onConvertToInvoice = onSaveAndCreateInvoice,
             onDownloadPdf = { q, asInvoice, onlyShowHeaderFooter ->
+                builderRewardedGate { AdsManager.noteExternalIntent()
                 exportingBuilderPdfLabel = if (asInvoice) "Generating Tax Invoice PDF..." else "Generating Quotation PDF..."
                 builderScope.launch {
                     val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
@@ -5049,9 +5101,11 @@ fun QuotationBuilderScreen(
                     }.onFailure { err ->
                         onShowMessage(AppErrorHandler.mapException(err, "export PDF").userSummary)
                     }
+                }
                 }
             },
             onSendWhatsApp = { q, asInvoice, onlyShowHeaderFooter ->
+                builderRewardedGate { AdsManager.noteExternalIntent()
                 exportingBuilderPdfLabel = "Preparing WhatsApp PDF..."
                 builderScope.launch {
                     val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
@@ -5068,8 +5122,10 @@ fun QuotationBuilderScreen(
                         onShowMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
                     }
                 }
+                }
             },
             onDownloadPdfWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                builderRewardedGate { AdsManager.noteExternalIntent()
                 exportingBuilderPdfLabel = if (asInvoice) "Generating Tax Invoice PDF..." else "Generating Quotation PDF..."
                 builderScope.launch {
                     val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
@@ -5088,8 +5144,10 @@ fun QuotationBuilderScreen(
                         onShowMessage(AppErrorHandler.mapException(err, "export PDF").userSummary)
                     }
                 }
+                }
             },
             onSendWhatsAppWithPageMode = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                builderRewardedGate { AdsManager.noteExternalIntent()
                 exportingBuilderPdfLabel = "Preparing WhatsApp PDF..."
                 builderScope.launch {
                     val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
@@ -5107,8 +5165,10 @@ fun QuotationBuilderScreen(
                         onShowMessage(AppErrorHandler.mapException(err, "share via WhatsApp").userSummary)
                     }
                 }
+                }
             },
             onShare = { q, asInvoice, onlyShowHeaderFooter, fitOnePage ->
+                builderRewardedGate { AdsManager.noteExternalIntent()
                 exportingBuilderPdfLabel = "Preparing PDF to share..."
                 builderScope.launch {
                     val res = PdfAndWhatsAppHelper.generateQuotationPdfAsync(
@@ -5134,6 +5194,7 @@ fun QuotationBuilderScreen(
                     }.onFailure { err ->
                         onShowMessage(AppErrorHandler.mapException(err, "share PDF").userSummary)
                     }
+                }
                 }
             }
         )
