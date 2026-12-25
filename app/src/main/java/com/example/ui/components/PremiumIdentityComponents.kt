@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.BuildConfig
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -313,7 +314,7 @@ fun DashboardPlanStatusStrip(
     val ctaLabel = when {
         entitlement.isPremiumActive -> "Manage"
         entitlement.isPremiumExpired -> "Renew"
-        isExhausted -> "Upgrade"
+        isExhausted -> if (BuildConfig.DEBUG) "Upgrade" else "Plan Details"
         else -> "Plans"
     }
 
@@ -747,7 +748,7 @@ fun QuotaLimitReachedDialog(
                     ) {
                         Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Upgrade to Monthly Premium (₹100)", fontWeight = FontWeight.SemiBold)
+                        Text(if (BuildConfig.DEBUG) "Upgrade to Monthly Premium (₹100)" else "View Plan Details", fontWeight = FontWeight.SemiBold)
                     }
                     if (!isWarrantyLimit) {
                         OutlinedButton(
@@ -762,7 +763,7 @@ fun QuotaLimitReachedDialog(
                         ) {
                             Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text("Buy Quotation Credits (from ₹10)", fontWeight = FontWeight.SemiBold)
+                            Text(if (BuildConfig.DEBUG) "Buy Quotation Credits (from ₹10)" else "View Plan Details", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

@@ -104,6 +104,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -116,6 +117,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
+import com.example.R
+import com.example.ads.AdsManager
+import com.example.ads.findActivity
 import com.example.data.AccentPalette
 import com.example.data.BusinessProfile
 import com.example.data.CloudBackupSnapshot
@@ -755,6 +759,18 @@ fun BusinessProfileScreen(
                                 )
                             }
                         )
+                        if (AdsManager.privacyOptionsRequired) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingsHubRow(
+                                icon = Icons.Default.PrivacyTip,
+                                title = stringResource(R.string.ads_privacy_options_title),
+                                subtitle = stringResource(R.string.ads_privacy_options_subtitle),
+                                testTagValue = "settings_ad_privacy_options",
+                                onClick = {
+                                    context.findActivity()?.let { AdsManager.showPrivacyOptions(it) }
+                                }
+                            )
+                        }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
                             icon = Icons.Default.Info,

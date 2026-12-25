@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.bizquote.qtxrkp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 8
-    versionName = "8.0"
+    versionCode = 9
+    versionName = "8.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -157,6 +157,8 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.razorpay.checkout)
   implementation(libs.zxing.core)
+  implementation(libs.play.services.ads)
+  implementation(libs.user.messaging.platform)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="ads_rewarded_title">Watch an ad to continue?</string>
+  <string name="ads_rewarded_message">Free plan: watch a short ad, then your quotation, invoice or warranty PDF will download or share. Premium and credits users continue without ads.</string>
+  <string name="ads_rewarded_watch">Watch ad</string>
+  <string name="ads_rewarded_cancel">No, cancel</string>
+  <string name="ads_privacy_options_title">Ad Privacy Choices</string>
+  <string name="ads_privacy_options_subtitle">Manage your ad consent choices</string>
+  <string name="plan_purchase_unavailable_title">Plan Details</string>
+  <string name="plan_purchase_unavailable_message">Plan purchase is not available in this version. Your free limits and current plan stay the same.</string>
+</resources>
