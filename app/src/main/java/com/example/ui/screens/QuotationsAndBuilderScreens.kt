@@ -407,18 +407,6 @@ fun QuotationsDashboardScreen(
         entitlementSummary.isFreeForAds(businessProfile != null)
     )
 
-    fun exportWarrantyAsync(
-        warranty: WarrantyCertificate,
-        shareToWhatsApp: Boolean,
-        fitToSinglePage: Boolean = false,
-        shareToOtherApps: Boolean = false
-    ) {
-        rewardedExportGate {
-            AdsManager.noteExternalIntent()
-            exportWarrantyAsyncInternal(warranty, shareToWhatsApp, fitToSinglePage, shareToOtherApps)
-        }
-    }
-
     fun exportWarrantyAsyncInternal(
         warranty: WarrantyCertificate,
         shareToWhatsApp: Boolean,
@@ -474,20 +462,15 @@ fun QuotationsDashboardScreen(
         }
     }
 
-    fun exportQuotationAsync(
-        quotation: Quotation,
-        isInvoice: Boolean,
+    fun exportWarrantyAsync(
+        warranty: WarrantyCertificate,
         shareToWhatsApp: Boolean,
-        onlyShowHeaderFooterOverride: Boolean? = null,
         fitToSinglePage: Boolean = false,
         shareToOtherApps: Boolean = false
     ) {
         rewardedExportGate {
             AdsManager.noteExternalIntent()
-            exportQuotationAsyncInternal(
-                quotation, isInvoice, shareToWhatsApp,
-                onlyShowHeaderFooterOverride, fitToSinglePage, shareToOtherApps
-            )
+            exportWarrantyAsyncInternal(warranty, shareToWhatsApp, fitToSinglePage, shareToOtherApps)
         }
     }
 
@@ -549,6 +532,23 @@ fun QuotationsDashboardScreen(
                 val action = if (shareToWhatsApp) "share via WhatsApp" else "export PDF"
                 onShowMessage(AppErrorHandler.mapException(err, action).userSummary)
             }
+        }
+    }
+
+    fun exportQuotationAsync(
+        quotation: Quotation,
+        isInvoice: Boolean,
+        shareToWhatsApp: Boolean,
+        onlyShowHeaderFooterOverride: Boolean? = null,
+        fitToSinglePage: Boolean = false,
+        shareToOtherApps: Boolean = false
+    ) {
+        rewardedExportGate {
+            AdsManager.noteExternalIntent()
+            exportQuotationAsyncInternal(
+                quotation, isInvoice, shareToWhatsApp,
+                onlyShowHeaderFooterOverride, fitToSinglePage, shareToOtherApps
+            )
         }
     }
 
@@ -3302,17 +3302,6 @@ fun QuotationBuilderScreen(
         entitlementSummary.isFreeForAds(businessProfile != null)
     )
 
-    fun saveAndExport(
-        progressLabel: String,
-        failedAction: String,
-        onExported: (Quotation, PdfAndWhatsAppHelper.PdfExportResult) -> Unit
-    ) {
-        builderRewardedGate {
-            AdsManager.noteExternalIntent()
-            saveAndExportInternal(progressLabel, failedAction, onExported)
-        }
-    }
-
     fun saveAndExportInternal(
         progressLabel: String,
         failedAction: String,
@@ -3338,6 +3327,17 @@ fun QuotationBuilderScreen(
                 }
                 onBack()
             }
+        }
+    }
+
+    fun saveAndExport(
+        progressLabel: String,
+        failedAction: String,
+        onExported: (Quotation, PdfAndWhatsAppHelper.PdfExportResult) -> Unit
+    ) {
+        builderRewardedGate {
+            AdsManager.noteExternalIntent()
+            saveAndExportInternal(progressLabel, failedAction, onExported)
         }
     }
 
