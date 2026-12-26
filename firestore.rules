@@ -191,23 +191,40 @@ service cloud.firestore {
 
     // 6. Server-only payment & entitlement records (written exclusively via Firebase Admin SDK)
 
-    // 7. CloudBackupSnapshot Validation Blueprint
+    // 7. CloudBackupSnapshot Validation Blueprint (supports legacy inline AND new metadata-only offloaded snapshots)
     function isValidCloudBackup(data) {
+      let hasValidInline = data.backupJson is string && data.backupJson.size() >= 2 && data.backupJson.size() <= 450000;
+      let hasValidOffloaded = data.backupJson is string &&
+                              data.backupJson.size() == 0 &&
+                              ('payloadStorage' in data) &&
+                              data.payloadStorage in ['SUBCOLLECTION', 'STORAGE'] &&
+                              (!('hasImages' in data) || data.hasImages is bool) &&
+                              (!('payloadSizeBytes' in data) || (data.payloadSizeBytes is number && data.payloadSizeBytes >= 0 && data.payloadSizeBytes <= 1050000)) &&
+                              (!('schemaVersion' in data) || (data.schemaVersion is number && data.schemaVersion >= 1 && data.schemaVersion <= 10));
       return data.userId is string && data.userId == request.auth.uid &&
              data.backupLabel is string && data.backupLabel.size() >= 1 && data.backupLabel.size() <= 150 &&
              data.customersCount is number && data.customersCount >= 0 &&
              data.productsCount is number && data.productsCount >= 0 &&
              data.termsCount is number && data.termsCount >= 0 &&
              data.quotationsCount is number && data.quotationsCount >= 0 &&
-             data.backupJson is string && data.backupJson.size() >= 2 && data.backupJson.size() <= 450000 &&
+             (hasValidInline || hasValidOffloaded) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBackupPayload(data, backupId) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.backupId is string && data.backupId == backupId &&
+             data.backupJson is string && data.backupJson.size() >= 2 && data.backupJson.size() <= 450000 &&
+             (!('payloadSizeBytes' in data) || (data.payloadSizeBytes is number && data.payloadSizeBytes >= 0 && data.payloadSizeBytes <= 1050000)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     // User Business Profile & Subcollections
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
-      allow list: if isOwner(userId);
+      // Owners read only their own profile document; never allow listing /users.
+      allow list: if false;
 
       allow create: if isOwner(userId) &&
                        isValidId(userId) &&
@@ -444,7 +461,23 @@ service cloud.firestore {
         allow create, update, delete: if false;
       }
 
-      // Cloud Backup Snapshots Subcollection
+      // Single-document dashboard aggregates (server-managed, read-only for owner)
+      match /dashboard_stats/{docId} {
+        allow get: if isOwner(userId) && isValidId(docId);
+        allow list: if false;
+        allow create, update, delete: if false;
+      }
+
+      // Lightweight quotation summaries for bounded paginated list reads (server-managed)
+      match /quotation_summaries/{quotationId} {
+        allow get: if isOwner(userId) && isValidId(quotationId);
+        allow list: if isOwner(userId) &&
+                       request.query.limit != null &&
+                       request.query.limit <= 50;
+        allow create, update, delete: if false;
+      }
+
+      // Cloud Backup Snapshots Subcollection (metadata-only for v2; legacy inline supported)
       match /backups/{backupId} {
         allow get: if isOwner(userId) && isValidId(backupId);
         allow list: if isOwner(userId);
@@ -457,7 +490,9 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'userId', 'backupLabel', 'customersCount', 'productsCount',
-                           'termsCount', 'quotationsCount', 'backupJson', 'createdAt', 'updatedAt'
+                           'termsCount', 'quotationsCount', 'backupJson',
+                           'hasImages', 'payloadSizeBytes', 'payloadStorage', 'schemaVersion',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidCloudBackup(incoming());
 
@@ -468,9 +503,24 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'backupLabel', 'customersCount', 'productsCount',
-                           'termsCount', 'quotationsCount', 'backupJson', 'updatedAt'
+                           'termsCount', 'quotationsCount', 'backupJson',
+                           'hasImages', 'payloadSizeBytes', 'payloadStorage', 'schemaVersion',
+                           'updatedAt'
                          ]);
 
+        allow delete: if isOwner(userId) && isValidId(backupId);
+      }
+
+      // Offloaded Cloud Backup Payloads (fetched ONLY via get() on restore; listing disallowed)
+      match /backup_payloads/{backupId} {
+        allow get: if isOwner(userId) && isValidId(backupId);
+        allow list: if false;
+        allow create: if isOwner(userId) &&
+                         isValidId(backupId) &&
+                         incoming().keys().hasAll(['userId', 'backupId', 'backupJson', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'backupId', 'backupJson', 'payloadSizeBytes', 'createdAt']) &&
+                         isValidBackupPayload(incoming(), backupId);
+        allow update: if false;
         allow delete: if isOwner(userId) && isValidId(backupId);
       }
     }

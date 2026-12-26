@@ -221,6 +221,8 @@ fun BusinessProfileScreen(
     onSaveProfile: (BusinessProfile, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onUnsavedChangesChanged: (Boolean) -> Unit = {},
     isBackupDataLoaded: Boolean = true,
+    onActiveSectionChanged: (String?) -> Unit = {},
+    onFetchCloudBackupPayload: ((CloudBackupSnapshot, onLoaded: (String) -> Unit, onError: (String) -> Unit) -> Unit)? = null,
     onDeleteAccount: ((onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit)? = null,
     onSignOut: () -> Unit
 ) {
@@ -501,6 +503,10 @@ fun BusinessProfileScreen(
                 requestNavigateToSubTab(null)
             }
         }
+    }
+
+    LaunchedEffect(activeSubTab) {
+        onActiveSectionChanged(activeSubTab)
     }
 
     BackHandler(enabled = activeSubTab != null) {
@@ -2144,7 +2150,8 @@ fun BusinessProfileScreen(
                     onRestoreFromJson = onRestoreFromJson,
                     onShowMessage = onShowMessage,
                     warrantyTerms = (warrantyTermsState as? UiState.Success)?.data.orEmpty(),
-                    isDataLoaded = isBackupDataLoaded
+                    isDataLoaded = isBackupDataLoaded,
+                    onFetchCloudBackupPayload = onFetchCloudBackupPayload
                 )
             }
 

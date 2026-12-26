@@ -4,12 +4,16 @@ import com.example.BuildConfig
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.BackupMetadataHelper
 import com.example.data.BizQuoteRepository
 import com.example.data.BusinessProfile
 import com.example.data.CloudBackupSnapshot
 import com.example.data.Customer
+import com.example.data.DashboardStats
 import com.example.data.EntitlementSummary
+import com.example.data.FirestoreQueryDefaults
 import com.example.data.MonthlyUsageRecord
+import com.example.data.PaginationUiState
 import com.example.data.Product
 import com.example.data.Quotation
 import com.example.data.QuotaPolicyHelper
@@ -22,6 +26,9 @@ import com.example.data.WarrantyEditDraft
 import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyMonthlyUsageRecord
 import com.example.data.WarrantyTerm
+import com.example.data.mergeHeadAndOlderPages
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentSnapshot
 import com.example.ui.screens.RazorpayCheckoutUiState
 import com.example.util.AppErrorHandler
 import com.example.util.DataBackupHelper
@@ -59,6 +66,22 @@ data class PaymentFlowTimings(
     val verifyClientMs: Long = 0L,
     val verifyServerMs: Long = 0L,
     val lastUpdatedAtMs: Long = 0L
+)
+
+/**
+ * Tracks which Firestore collections are currently needed by visible screens/builders/dialogs.
+ * Collections not needed by the active screen automatically detach their listeners after
+ * `STOP_TIMEOUT_MILLIS` to minimize unnecessary reads and network traffic.
+ */
+data class FirestoreDemand(
+    val quotations: Boolean = true,
+    val warranties: Boolean = false,
+    val customers: Boolean = false,
+    val products: Boolean = false,
+    val terms: Boolean = false,
+    val warrantyTerms: Boolean = false,
+    val payments: Boolean = false,
+    val backups: Boolean = false
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -118,6 +141,31 @@ class BizQuoteViewModel(
     // Incrementing this counter cleanly re-subscribes all live Firestore streams when user taps Retry.
     private val _retryTrigger = MutableStateFlow(0)
 
+    private val _demand = MutableStateFlow(FirestoreDemand())
+    fun updateFirestoreDemand(demand: FirestoreDemand) {
+        if (_demand.value != demand) {
+            _demand.value = demand
+        }
+    }
+
+    private fun demandStream(selector: (FirestoreDemand) -> Boolean): Flow<Pair<Boolean, Int>> =
+        combine(_isSessionActive, _retryTrigger, _demand.map(selector)) { active, retry, needed ->
+            (active && needed) to retry
+        }
+
+    // Cursor pagination backing state for Quotations (preserves live head page + loaded older pages)
+    private val _olderQuotations = MutableStateFlow<List<Quotation>>(emptyList())
+    private val _quotationsPagination = MutableStateFlow(PaginationUiState())
+    val quotationsPaginationState: StateFlow<PaginationUiState> = _quotationsPagination.asStateFlow()
+    private var quotationsCursor: DocumentSnapshot? = null
+    private var quotationsHeadLoaded = false
+
+    // Cursor pagination backing state for Warranties
+    private val _olderWarranties = MutableStateFlow<List<WarrantyCertificate>>(emptyList())
+    private val _warrantiesPagination = MutableStateFlow(PaginationUiState())
+    val warrantiesPaginationState: StateFlow<PaginationUiState> = _warrantiesPagination.asStateFlow()
+    private var warrantiesCursor: DocumentSnapshot? = null
+
     private val streamControl: Flow<Pair<Boolean, Int>> = combine(_isSessionActive, _retryTrigger) { active, retry ->
         active to retry
     }
@@ -156,6 +204,13 @@ class BizQuoteViewModel(
     fun retryDataSync() {
         permissionRecoveryAttempted.set(false)
         _isSessionActive.value = true
+        _olderQuotations.value = emptyList()
+        _olderWarranties.value = emptyList()
+        quotationsCursor = null
+        warrantiesCursor = null
+        quotationsHeadLoaded = false
+        _quotationsPagination.value = PaginationUiState()
+        _warrantiesPagination.value = PaginationUiState()
         _retryTrigger.value += 1
         refreshEntitlementsFromServer(silent = true)
         _statusMessage.value = "Reconnecting and refreshing your workspace..."
@@ -248,8 +303,25 @@ class BizQuoteViewModel(
             initialValue = UiState.Loading
         )
 
-    val customersState: StateFlow<UiState<List<Customer>>> =
+    val dashboardStatsState: StateFlow<DashboardStats?> =
         streamControl.flatMapLatest { (active, _) ->
+            if (!active) return@flatMapLatest emptyFlow()
+            repository.observeDashboardStats(currentUserId)
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    emit(null)
+                }
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val customersState: StateFlow<UiState<List<Customer>>> =
+        demandStream { it.customers }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
             repository.observeCustomers(currentUserId)
                 .map<List<Customer>, UiState<List<Customer>>> { UiState.Success(it) }
@@ -269,7 +341,7 @@ class BizQuoteViewModel(
         )
 
     val productsState: StateFlow<UiState<List<Product>>> =
-        streamControl.flatMapLatest { (active, _) ->
+        demandStream { it.products }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
             repository.observeProducts(currentUserId)
                 .map<List<Product>, UiState<List<Product>>> { UiState.Success(it) }
@@ -289,7 +361,7 @@ class BizQuoteViewModel(
         )
 
     val termsState: StateFlow<UiState<List<TermCondition>>> =
-        streamControl.flatMapLatest { (active, _) ->
+        demandStream { it.terms }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
             repository.observeTerms(currentUserId)
                 .map<List<TermCondition>, UiState<List<TermCondition>>> { UiState.Success(it) }
@@ -308,28 +380,111 @@ class BizQuoteViewModel(
             initialValue = UiState.Loading
         )
 
+    private val quotationComparator = compareByDescending<Quotation> { it.createdAt ?: Timestamp(0, 0) }
+    private val warrantyComparator = compareByDescending<WarrantyCertificate> { it.createdAt ?: Timestamp(0, 0) }
+
     val quotationsState: StateFlow<UiState<List<Quotation>>> =
-        streamControl.flatMapLatest { (active, _) ->
+        demandStream { it.quotations }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
-            repository.observeQuotations(currentUserId)
-                .map<List<Quotation>, UiState<List<Quotation>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
-                    val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load quotations")
-                    emit(UiState.Error(mapped.userSummary))
+            combine(
+                repository.observeQuotations(currentUserId, FirestoreQueryDefaults.QUOTATIONS_PAGE_SIZE),
+                _olderQuotations
+            ) { liveHead, older ->
+                if (!quotationsHeadLoaded && _olderQuotations.value.isEmpty()) {
+                    quotationsHeadLoaded = true
+                    val hasMore = liveHead.size >= FirestoreQueryDefaults.QUOTATIONS_PAGE_SIZE
+                    _quotationsPagination.value = _quotationsPagination.value.copy(hasMore = hasMore)
                 }
+                val merged = mergeHeadAndOlderPages(
+                    liveHead = liveHead,
+                    olderPages = older,
+                    idSelector = { it.id },
+                    sortComparator = quotationComparator
+                )
+                UiState.Success(merged) as UiState<List<Quotation>>
+            }.catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
+                val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load quotations")
+                emit(UiState.Error(mapped.userSummary))
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
         )
 
+    fun loadMoreQuotations() {
+        val current = _quotationsPagination.value
+        if (current.isLoadingMore || !current.hasMore) return
+        viewModelScope.launch {
+            _quotationsPagination.value = current.copy(isLoadingMore = true, loadMoreError = null)
+            // First cursor fetch establishes the DocumentSnapshot boundary if we only had live head items.
+            val res = if (quotationsCursor == null) {
+                val headPage = repository.fetchQuotationsPage(
+                    userId = currentUserId,
+                    pageSize = FirestoreQueryDefaults.QUOTATIONS_PAGE_SIZE,
+                    startAfterDoc = null
+                )
+                val first = headPage.getOrNull()
+                if (first != null && first.hasMore && first.lastVisible != null) {
+                    quotationsCursor = first.lastVisible
+                    repository.fetchQuotationsPage(
+                        userId = currentUserId,
+                        pageSize = FirestoreQueryDefaults.QUOTATIONS_PAGE_SIZE,
+                        startAfterDoc = quotationsCursor
+                    )
+                } else {
+                    headPage
+                }
+            } else {
+                repository.fetchQuotationsPage(
+                    userId = currentUserId,
+                    pageSize = FirestoreQueryDefaults.QUOTATIONS_PAGE_SIZE,
+                    startAfterDoc = quotationsCursor
+                )
+            }
+            res.onSuccess { page ->
+                quotationsCursor = page.lastVisible ?: quotationsCursor
+                val existing = _olderQuotations.value
+                val existingIds = existing.map { it.id }.toSet()
+                val appended = page.items.filterNot { it.id in existingIds }
+                _olderQuotations.value = existing + appended
+                _quotationsPagination.value = PaginationUiState(
+                    isLoadingMore = false,
+                    hasMore = page.hasMore && page.items.isNotEmpty(),
+                    loadMoreError = null
+                )
+            }.onFailure { err ->
+                val mapped = AppErrorHandler.mapException(err, "load older quotations")
+                _quotationsPagination.value = current.copy(
+                    isLoadingMore = false,
+                    loadMoreError = mapped.userSummary
+                )
+            }
+        }
+    }
+
+    fun exportAllQuotationsForCsv(
+        onReady: (List<Quotation>) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.fetchAllQuotationsForExport(currentUserId)
+            _isBusy.value = false
+            res.onSuccess(onReady).onFailure { err ->
+                val mapped = AppErrorHandler.mapException(err, "export quotations")
+                onError(mapped.userSummary)
+            }
+        }
+    }
+
     val paymentsState: StateFlow<UiState<List<RazorpayPayment>>> =
-        streamControl.flatMapLatest { (active, _) ->
+        demandStream { it.payments }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
             repository.observePayments(currentUserId)
                 .map<List<RazorpayPayment>, UiState<List<RazorpayPayment>>> { UiState.Success(it) }
@@ -349,7 +504,7 @@ class BizQuoteViewModel(
         )
 
     val cloudBackupsState: StateFlow<UiState<List<CloudBackupSnapshot>>> =
-        streamControl.flatMapLatest { (active, _) ->
+        demandStream { it.backups }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
             repository.observeCloudBackups(currentUserId)
                 .map<List<CloudBackupSnapshot>, UiState<List<CloudBackupSnapshot>>> { UiState.Success(it) }
@@ -387,7 +542,7 @@ class BizQuoteViewModel(
         )
 
     val warrantyTermsState: StateFlow<UiState<List<WarrantyTerm>>> =
-        streamControl.flatMapLatest { (active, _) ->
+        demandStream { it.warrantyTerms }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
             repository.observeWarrantyTerms(currentUserId)
                 .map<List<WarrantyTerm>, UiState<List<WarrantyTerm>>> { UiState.Success(it) }
@@ -407,19 +562,33 @@ class BizQuoteViewModel(
         )
 
     val warrantiesState: StateFlow<UiState<List<WarrantyCertificate>>> =
-        streamControl.flatMapLatest { (active, _) ->
+        demandStream { it.warranties }.flatMapLatest { (active, _) ->
             if (!active) return@flatMapLatest emptyFlow()
-            repository.observeWarranties(currentUserId)
-                .map<List<WarrantyCertificate>, UiState<List<WarrantyCertificate>>> { UiState.Success(it) }
-                .catch { error ->
-                    val firestoreError = generateSequence(error) { it.cause }
-                        .filterIsInstance<FirebaseFirestoreException>()
-                        .firstOrNull()
-                    if (firestoreError == null && error is CancellationException) throw error
-                    if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
-                    val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load warranty certificates")
-                    emit(UiState.Error(mapped.userSummary))
+            combine(
+                repository.observeWarranties(currentUserId, FirestoreQueryDefaults.WARRANTIES_PAGE_SIZE),
+                _olderWarranties
+            ) { liveHead, older ->
+                if (_olderWarranties.value.isEmpty()) {
+                    _warrantiesPagination.value = _warrantiesPagination.value.copy(
+                        hasMore = liveHead.size >= FirestoreQueryDefaults.WARRANTIES_PAGE_SIZE
+                    )
                 }
+                val merged = mergeHeadAndOlderPages(
+                    liveHead = liveHead,
+                    olderPages = older,
+                    idSelector = { it.id },
+                    sortComparator = warrantyComparator
+                )
+                UiState.Success(merged) as UiState<List<WarrantyCertificate>>
+            }.catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                if (tryRecoverFromPermissionDenied(firestoreError)) return@catch
+                val mapped = AppErrorHandler.mapException(firestoreError ?: error, "load warranty certificates")
+                emit(UiState.Error(mapped.userSummary))
+            }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -1642,7 +1811,7 @@ class BizQuoteViewModel(
                     (businessProfile.hasHeaderOrFooter() ||
                         businessProfile.logoBase64.isNotBlank() ||
                         businessProfile.signatureBase64.isNotBlank()) &&
-                    "\"logoBase64\"" !in snap.backupJson
+                    BackupMetadataHelper.areImagesLeftOut(snap)
                 val imageNote = if (imagesLeftOut) " Logo, signature, header and footer images did not fit and are not in this backup." else ""
                 _statusMessage.value = "Cloud Backup '${snap.backupLabel}' saved (${snap.customersCount} customers, ${snap.productsCount} products, ${snap.quotationsCount} quotes)!$imageNote"
                 onSuccess()
@@ -1651,6 +1820,21 @@ class BizQuoteViewModel(
                 _statusMessage.value = mapped.userSummary
                 onError(mapped.userSummary)
             }
+        }
+    }
+
+    fun fetchCloudBackupPayload(
+        snapshot: CloudBackupSnapshot,
+        onLoaded: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.fetchCloudBackupPayload(currentUserId, snapshot)
+                .onSuccess(onLoaded)
+                .onFailure { err ->
+                    val mapped = AppErrorHandler.mapException(err, "download cloud backup snapshot")
+                    onError(mapped.userSummary)
+                }
         }
     }
 

@@ -1258,6 +1258,10 @@ data class CloudBackupSnapshot(
     val termsCount: Int = 0,
     val quotationsCount: Int = 0,
     val backupJson: String = "",
+    val hasImages: Boolean? = null,
+    val payloadSizeBytes: Long = 0L,
+    val payloadStorage: String = "INLINE",
+    val schemaVersion: Int = 1,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

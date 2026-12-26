@@ -326,6 +326,8 @@ function createFirestorePaymentStore(db) {
       const usageRef = userRef.collection("monthly_usage").doc(period.periodId);
       const warrantyUsageRef = userRef.collection("warranty_monthly_usage").doc(period.periodId);
       const quotationsCol = userRef.collection("quotations");
+      const quotationSummariesCol = userRef.collection("quotation_summaries");
+      const dashboardStatsRef = userRef.collection("dashboard_stats").doc("current");
       const creditGrantsCol = userRef.collection("credit_grants");
       const usageHistoryCol = userRef.collection("usage_history");
       const cleanKey = String(idempotencyKey || "")
@@ -341,18 +343,26 @@ function createFirestorePaymentStore(db) {
           tx.get(usageRef),
           tx.get(warrantyUsageRef),
           tx.get(deletedAccountRef),
+          tx.get(dashboardStatsRef),
         ];
         if (idempotencyRef) {
           reads.push(tx.get(idempotencyRef));
         }
-        const [userSnap, usageSnap, warrantyUsageSnap, deletedAccountSnap, idempotencySnap] =
-          await Promise.all(reads);
+        const [
+          userSnap,
+          usageSnap,
+          warrantyUsageSnap,
+          deletedAccountSnap,
+          dashboardStatsSnap,
+          idempotencySnap,
+        ] = await Promise.all(reads);
         if (deletedAccountSnap.exists) {
           throw new PaymentHttpError(409, "ACCOUNT_DELETED", "This account is deleted. Please sign in again.");
         }
         const userData = userSnap.exists ? userSnap.data() : {};
         const usageData = usageSnap.exists ? usageSnap.data() : {};
         const warrantyUsageData = warrantyUsageSnap.exists ? warrantyUsageSnap.data() : null;
+        const prevStats = dashboardStatsSnap && dashboardStatsSnap.exists ? dashboardStatsSnap.data() || {} : {};
 
         // Idempotency guard: this submit key was already committed, so return that quotation without using quota
         if (idempotencySnap && idempotencySnap.exists) {
@@ -549,6 +559,52 @@ function createFirestorePaymentStore(db) {
         };
         tx.set(quotationRef, quotationDoc);
 
+        // Maintain compact summary projection & dashboard aggregate atomically in the same transaction
+        const rawStatus = String(quotationData.status || "SENT").toUpperCase();
+        const invNo = String(quotationData.invoiceNumber || "").trim();
+        const resolvedStatus = invNo ? "INVOICED" : rawStatus;
+        const grandTotal = Number(quotationData.grandTotal || 0);
+        const amountReceived = Number(quotationData.amountReceived || 0);
+        const balanceDue = Math.max(0, grandTotal - amountReceived);
+        const isUnpaid = resolvedStatus === "INVOICED" && balanceDue > 0;
+
+        tx.set(quotationSummariesCol.doc(quotationRef.id), {
+          userId: uid,
+          quoteNumber: String(quotationData.quoteNumber || ""),
+          quoteNumberLower: String(quotationData.quoteNumber || "").trim().toLowerCase(),
+          invoiceNumber: invNo,
+          customerId: String(quotationData.customerId || ""),
+          customerName: String(quotationData.customerName || ""),
+          customerNameLower: String(quotationData.customerName || "").trim().toLowerCase(),
+          status: resolvedStatus,
+          grandTotal,
+          amountReceived,
+          balanceDue,
+          isUnpaid,
+          currency: "INR",
+          validUntil: String(quotationData.validUntil || ""),
+          dueDate: String(quotationData.dueDate || ""),
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        const nextStats = {
+          userId: uid,
+          totalCount: Math.max(0, Number(prevStats.totalCount || 0)) + 1,
+          draftCount: Math.max(0, Number(prevStats.draftCount || 0)) + (resolvedStatus === "DRAFT" ? 1 : 0),
+          sentCount: Math.max(0, Number(prevStats.sentCount || 0)) + (resolvedStatus === "SENT" ? 1 : 0),
+          acceptedCount: Math.max(0, Number(prevStats.acceptedCount || 0)) + (resolvedStatus === "ACCEPTED" ? 1 : 0),
+          invoicedCount: Math.max(0, Number(prevStats.invoicedCount || 0)) + (resolvedStatus === "INVOICED" ? 1 : 0),
+          unpaidCount: Math.max(0, Number(prevStats.unpaidCount || 0)) + (isUnpaid ? 1 : 0),
+          rejectedCount: Math.max(0, Number(prevStats.rejectedCount || 0)) + (resolvedStatus === "REJECTED" ? 1 : 0),
+          warrantiesCount: Math.max(0, Number(prevStats.warrantiesCount || 0)),
+          totalInvoiced: Number(prevStats.totalInvoiced || 0) + (resolvedStatus === "INVOICED" ? grandTotal : 0),
+          totalReceived: Number(prevStats.totalReceived || 0) + amountReceived,
+          totalOutstanding: Number(prevStats.totalOutstanding || 0) + (isUnpaid ? balanceDue : 0),
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        tx.set(dashboardStatsRef, nextStats, { merge: true });
+
         const usageHistoryRef = idempotencyRef || usageHistoryCol.doc();
         tx.set(usageHistoryRef, {
           userId: uid,
@@ -602,6 +658,7 @@ function createFirestorePaymentStore(db) {
       const warrantyUsageRef = userRef.collection("warranty_monthly_usage").doc(period.periodId);
       const warrantiesCol = userRef.collection("warranties");
       const warrantyHistoryCol = userRef.collection("warranty_usage_history");
+      const dashboardStatsRef = userRef.collection("dashboard_stats").doc("current");
       const cleanKey = String(idempotencyKey || "")
         .trim()
         .replace(/[^a-zA-Z0-9_-]/g, "")
@@ -615,6 +672,7 @@ function createFirestorePaymentStore(db) {
           tx.get(quoteUsageRef),
           tx.get(warrantyUsageRef),
           tx.get(deletedAccountRef),
+          tx.get(dashboardStatsRef),
         ];
         if (idempotencyRef) {
           reads.push(tx.get(idempotencyRef));
@@ -624,6 +682,7 @@ function createFirestorePaymentStore(db) {
           quoteUsageSnap,
           warrantyUsageSnap,
           deletedAccountSnap,
+          dashboardStatsSnap,
           idempotencySnap,
         ] = await Promise.all(reads);
         if (deletedAccountSnap.exists) {
@@ -632,6 +691,7 @@ function createFirestorePaymentStore(db) {
         const userData = userSnap.exists ? userSnap.data() : {};
         const quoteUsageData = quoteUsageSnap.exists ? quoteUsageSnap.data() : null;
         const warrantyUsageData = warrantyUsageSnap.exists ? warrantyUsageSnap.data() : {};
+        const prevWarrantyStats = dashboardStatsSnap && dashboardStatsSnap.exists ? dashboardStatsSnap.data() || {} : {};
 
         // Idempotency guard: if this exact client submit key was already committed, return the existing certificate
         if (idempotencySnap && idempotencySnap.exists) {
@@ -756,6 +816,16 @@ function createFirestorePaymentStore(db) {
           consumedAtMillis: nowMillis,
           createdAt: FieldValue.serverTimestamp(),
         });
+
+        tx.set(
+          dashboardStatsRef,
+          {
+            userId: uid,
+            warrantiesCount: Math.max(0, Number(prevWarrantyStats.warrantiesCount || 0)) + 1,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true }
+        );
 
         return {
           allowed: true,

@@ -7,12 +7,13 @@ import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -78,6 +79,13 @@ class BizQuoteRepository(
                 // blank and a save overwrites the real profile.
                 .filterNot { !it.exists() && it.metadata.isFromCache }
                 .map { snapshot ->
+                    FirestoreReadMonitor.recordRead(
+                        collection = "users",
+                        operation = "snapshot_get",
+                        docCount = if (snapshot.exists()) 1 else 0,
+                        estimatedBytes = if (snapshot.exists()) 4_096L else 0L,
+                        isListenerEmission = true
+                    )
                     if (!snapshot.exists()) null
                     else snapshot.toObject(
                         BusinessProfile::class.java,
@@ -98,29 +106,187 @@ class BizQuoteRepository(
         )
     }
 
-    // 2. Observe Customers
-    fun observeCustomers(userId: String): Flow<List<Customer>> = flow {
+    private fun mapCustomerDoc(doc: DocumentSnapshot): Customer? {
+        val data = doc.data ?: return null
+        return Customer(
+            id = doc.id,
+            userId = (data["userId"]?.toString()).orEmpty().trim(),
+            name = (data["name"]?.toString()).orEmpty().trim(),
+            companyName = (data["companyName"]?.toString()).orEmpty().trim(),
+            phone = (data["phone"]?.toString()).orEmpty().trim(),
+            email = (data["email"]?.toString()).orEmpty().trim(),
+            address = (data["address"]?.toString()).orEmpty().trim(),
+            taxId = (data["taxId"]?.toString()).orEmpty().trim(),
+            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    private fun mapProductDoc(doc: DocumentSnapshot): Product? {
+        val data = doc.data ?: return null
+        return Product(
+            id = doc.id,
+            userId = (data["userId"] as? String).orEmpty(),
+            name = (data["name"] as? String).orEmpty(),
+            description = (data["description"] as? String).orEmpty(),
+            unit = (data["unit"] as? String).orEmpty().ifBlank { "pcs" },
+            rate = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["rate"], 0.0)),
+            taxPercent = CurrencyConfig.roundAmount(
+                CurrencyConfig.parseNumericSafely(data["taxPercent"], 0.0).coerceIn(0.0, 100.0)
+            ),
+            currency = CurrencyConfig.normalizeCode(data["currency"] as? String),
+            sku = (data["sku"] as? String).orEmpty(),
+            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    private fun mapQuotationDoc(doc: DocumentSnapshot): Quotation? {
+        val data = doc.data ?: return null
+        val rawItems = (data["items"] as? List<*>)
+            ?.mapNotNull { it as? Map<*, *> }
+            ?.map { QuoteLineItem.fromMap(it) }
+            ?: emptyList()
+        val rawTerms = (data["selectedTerms"] as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?: emptyList()
+        val rawInvoiceTerms = (data["invoiceTerms"] as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?: emptyList()
+        val rawStatus = (data["status"] as? String).orEmpty().ifBlank { "SENT" }
+        val invNo = (data["invoiceNumber"] as? String).orEmpty()
+        val invDate = (data["invoiceDate"] as? String).orEmpty()
+        val createdTs = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val updatedTs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        val resolvedStatus = if (invNo.isNotBlank()) "INVOICED" else rawStatus
+
+        return Quotation(
+            id = doc.id,
+            userId = (data["userId"] as? String).orEmpty(),
+            quoteNumber = (data["quoteNumber"] as? String).orEmpty(),
+            customerId = (data["customerId"] as? String).orEmpty(),
+            customerName = (data["customerName"] as? String).orEmpty(),
+            customerPhone = (data["customerPhone"] as? String).orEmpty(),
+            customerEmail = (data["customerEmail"] as? String).orEmpty(),
+            customerAddress = (data["customerAddress"] as? String).orEmpty(),
+            status = resolvedStatus,
+            validUntil = (data["validUntil"] as? String).orEmpty(),
+            items = rawItems,
+            selectedTerms = rawTerms,
+            invoiceNumber = invNo,
+            invoiceDate = invDate,
+            invoiceTerms = rawInvoiceTerms,
+            currency = CurrencyConfig.normalizeCode(data["currency"] as? String),
+            subtotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["subtotal"], 0.0)),
+            taxAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["taxAmount"], 0.0)),
+            discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["discountAmount"], 0.0)),
+            grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["grandTotal"], 0.0)),
+            notes = (data["notes"] as? String).orEmpty(),
+            customerTaxId = (data["customerTaxId"] as? String).orEmpty(),
+            amountReceived = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["amountReceived"], 0.0)),
+            dueDate = (data["dueDate"] as? String).orEmpty(),
+            entitlementType = (data["entitlementType"] as? String).orEmpty(),
+            entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
+            createdAt = createdTs,
+            updatedAt = updatedTs
+        )
+    }
+
+    private fun mapPaymentDoc(doc: DocumentSnapshot): RazorpayPayment? {
+        val data = doc.data ?: return null
+        val amountPaise = (data["amountPaise"] as? Number)?.toLong() ?: 0L
+        val amountInr = (data["amountInr"] as? Number)?.toDouble()
+            ?: (amountPaise / 100.0)
+        return RazorpayPayment(
+            id = doc.id,
+            userId = (data["userId"] as? String).orEmpty(),
+            razorpayOrderId = (data["razorpayOrderId"] as? String).orEmpty(),
+            razorpayPaymentId = (data["razorpayPaymentId"] as? String).orEmpty(),
+            receipt = (data["receipt"] as? String).orEmpty(),
+            planType = (data["planType"] as? String).orEmpty().ifBlank { "MONTHLY_PREMIUM" },
+            planTitle = (data["planTitle"] as? String).orEmpty(),
+            quantity = (data["quantity"] as? Number)?.toInt() ?: 1,
+            amountPaise = amountPaise,
+            amountInr = amountInr,
+            currency = (data["currency"] as? String).orEmpty().ifBlank { "INR" },
+            creditsAdded = (data["creditsAdded"] as? Number)?.toInt() ?: 0,
+            mode = (data["mode"] as? String).orEmpty().ifBlank { "TEST" },
+            status = (data["status"] as? String).orEmpty().ifBlank { "CREATED" },
+            entitlementGrantStatus = (data["entitlementGrantStatus"] as? String).orEmpty(),
+            entitlementGrantedAtMillis = (data["entitlementGrantedAtMillis"] as? Number)?.toLong() ?: 0L,
+            membershipStartsAtMillis = (data["membershipStartsAtMillis"] as? Number)?.toLong() ?: 0L,
+            membershipExpiresAtMillis = (data["membershipExpiresAtMillis"] as? Number)?.toLong() ?: 0L,
+            providerStatus = (data["providerStatus"] as? String).orEmpty(),
+            lastVerificationError = (data["lastVerificationError"] as? String).orEmpty(),
+            verifiedAtMillis = (data["verifiedAtMillis"] as? Number)?.toLong() ?: 0L,
+            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    // 1b. Observe single-document dashboard aggregate (1 read instead of full collection scans)
+    fun observeDashboardStats(userId: String): Flow<DashboardStats?> = flow {
         val uid = requireVerifiedUid(userId)
-        val path = "users/$uid/customers"
+        val path = "users/$uid/dashboard_stats/${DashboardStats.DOC_ID}"
         emitAll(
-            db.collection("users").document(uid).collection("customers")
+            db.collection("users").document(uid)
+                .collection("dashboard_stats").document(DashboardStats.DOC_ID)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        val data = doc.data ?: return@mapNotNull null
-                        Customer(
-                            id = doc.id,
-                            userId = (data["userId"]?.toString()).orEmpty().trim(),
-                            name = (data["name"]?.toString()).orEmpty().trim(),
-                            companyName = (data["companyName"]?.toString()).orEmpty().trim(),
-                            phone = (data["phone"]?.toString()).orEmpty().trim(),
-                            email = (data["email"]?.toString()).orEmpty().trim(),
-                            address = (data["address"]?.toString()).orEmpty().trim(),
-                            taxId = (data["taxId"]?.toString()).orEmpty().trim(),
-                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
-                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        )
-                    }.sortedWith(
+                    FirestoreReadMonitor.recordRead(
+                        collection = "dashboard_stats",
+                        operation = "snapshot_get",
+                        docCount = if (snapshot.exists()) 1 else 0,
+                        estimatedBytes = if (snapshot.exists()) 512L else 0L,
+                        isListenerEmission = true
+                    )
+                    val data = snapshot.data
+                    if (!snapshot.exists() || data == null) null
+                    else DashboardStats.fromMap(
+                        data,
+                        snapshot.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    // Non-fatal: legacy accounts may not have dashboard_stats/current yet.
+                    if (firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED) {
+                        emit(null)
+                    } else {
+                        if (firestoreError != null && auth.currentUser?.uid == uid) {
+                            handleFirestoreError(firestoreError, OperationType.GET, path)
+                        }
+                        emit(null)
+                    }
+                }
+        )
+    }
+
+    // 2. Observe Customers (server-ordered and bounded)
+    fun observeCustomers(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.CUSTOMERS_PAGE_SIZE
+    ): Flow<List<Customer>> = flow {
+        val uid = requireVerifiedUid(userId)
+        val path = "users/$uid/customers"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
+        emitAll(
+            db.collection("users").document(uid).collection("customers")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
+                .snapshots()
+                .map { snapshot ->
+                    FirestoreReadMonitor.recordRead(
+                        collection = "customers",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 512L,
+                        isListenerEmission = true
+                    )
+                    snapshot.documents.mapNotNull(::mapCustomerDoc).sortedWith(
                         compareByDescending<Customer> { it.createdAt ?: Timestamp(0, 0) }
                             .thenBy { it.name.lowercase() }
                     )
@@ -139,32 +305,57 @@ class BizQuoteRepository(
         )
     }
 
-    // 3. Observe Products
-    fun observeProducts(userId: String): Flow<List<Product>> = flow {
+    suspend fun fetchCustomersPage(
+        userId: String,
+        pageSize: Int = FirestoreQueryDefaults.CUSTOMERS_PAGE_SIZE,
+        startAfterDoc: DocumentSnapshot? = null
+    ): Result<FirestorePage<Customer>> = try {
+        val uid = requireVerifiedUid(userId)
+        val safeLimit = pageSize.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
+        var query: Query = db.collection("users").document(uid).collection("customers")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(safeLimit)
+        if (startAfterDoc != null) {
+            query = query.startAfter(startAfterDoc)
+        }
+        val snapshot = query.get().await()
+        FirestoreReadMonitor.recordRead("customers", "page_get", snapshot.size(), snapshot.size().toLong() * 512L)
+        Result.success(
+            FirestorePage(
+                items = snapshot.documents.mapNotNull(::mapCustomerDoc),
+                lastVisible = snapshot.documents.lastOrNull(),
+                hasMore = snapshot.size() >= safeLimit.toInt()
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "users/$userId/customers")
+        Result.failure(e)
+    }
+
+    // 3. Observe Products (server-ordered and bounded)
+    fun observeProducts(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.PRODUCTS_PAGE_SIZE
+    ): Flow<List<Product>> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid/products"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
         emitAll(
             db.collection("users").document(uid).collection("products")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        val data = doc.data ?: return@mapNotNull null
-                        Product(
-                            id = doc.id,
-                            userId = (data["userId"] as? String).orEmpty(),
-                            name = (data["name"] as? String).orEmpty(),
-                            description = (data["description"] as? String).orEmpty(),
-                            unit = (data["unit"] as? String).orEmpty().ifBlank { "pcs" },
-                            rate = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["rate"], 0.0)),
-                            taxPercent = CurrencyConfig.roundAmount(
-                                CurrencyConfig.parseNumericSafely(data["taxPercent"], 0.0).coerceIn(0.0, 100.0)
-                            ),
-                            currency = CurrencyConfig.normalizeCode(data["currency"] as? String),
-                            sku = (data["sku"] as? String).orEmpty(),
-                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
-                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        )
-                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    FirestoreReadMonitor.recordRead(
+                        collection = "products",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 512L,
+                        isListenerEmission = true
+                    )
+                    snapshot.documents.mapNotNull(::mapProductDoc)
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -180,18 +371,60 @@ class BizQuoteRepository(
         )
     }
 
-    // 4. Observe Terms & Conditions
-    fun observeTerms(userId: String): Flow<List<TermCondition>> = flow {
+    suspend fun fetchProductsPage(
+        userId: String,
+        pageSize: Int = FirestoreQueryDefaults.PRODUCTS_PAGE_SIZE,
+        startAfterDoc: DocumentSnapshot? = null
+    ): Result<FirestorePage<Product>> = try {
+        val uid = requireVerifiedUid(userId)
+        val safeLimit = pageSize.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
+        var query: Query = db.collection("users").document(uid).collection("products")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(safeLimit)
+        if (startAfterDoc != null) {
+            query = query.startAfter(startAfterDoc)
+        }
+        val snapshot = query.get().await()
+        FirestoreReadMonitor.recordRead("products", "page_get", snapshot.size(), snapshot.size().toLong() * 512L)
+        Result.success(
+            FirestorePage(
+                items = snapshot.documents.mapNotNull(::mapProductDoc),
+                lastVisible = snapshot.documents.lastOrNull(),
+                hasMore = snapshot.size() >= safeLimit.toInt()
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "users/$userId/products")
+        Result.failure(e)
+    }
+
+    // 4. Observe Terms & Conditions (server-ordered and bounded)
+    fun observeTerms(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.TERMS_LIMIT
+    ): Flow<List<TermCondition>> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid/terms"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
         emitAll(
             db.collection("users").document(uid).collection("terms")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
+                    FirestoreReadMonitor.recordRead(
+                        collection = "terms",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 384L,
+                        isListenerEmission = true
+                    )
                     snapshot.toObjects(
                         TermCondition::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    ).sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    )
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -207,64 +440,28 @@ class BizQuoteRepository(
         )
     }
 
-    // 5. Observe Quotations
-    fun observeQuotations(userId: String): Flow<List<Quotation>> = flow {
+    // 5. Observe Quotations (server-ordered head page with bounded limit)
+    fun observeQuotations(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.QUOTATIONS_PAGE_SIZE
+    ): Flow<List<Quotation>> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid/quotations"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
         emitAll(
             db.collection("users").document(uid).collection("quotations")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        val data = doc.data ?: return@mapNotNull null
-                        val rawItems = (data["items"] as? List<*>)
-                            ?.mapNotNull { it as? Map<*, *> }
-                            ?.map { QuoteLineItem.fromMap(it) }
-                            ?: emptyList()
-                        val rawTerms = (data["selectedTerms"] as? List<*>)
-                            ?.mapNotNull { it as? String }
-                            ?: emptyList()
-                        val rawInvoiceTerms = (data["invoiceTerms"] as? List<*>)
-                            ?.mapNotNull { it as? String }
-                            ?: emptyList()
-                        val rawStatus = (data["status"] as? String).orEmpty().ifBlank { "SENT" }
-                        val invNo = (data["invoiceNumber"] as? String).orEmpty()
-                        val invDate = (data["invoiceDate"] as? String).orEmpty()
-                        val createdTs = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        val updatedTs = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        val resolvedStatus = if (invNo.isNotBlank()) "INVOICED" else rawStatus
-
-                        Quotation(
-                            id = doc.id,
-                            userId = (data["userId"] as? String).orEmpty(),
-                            quoteNumber = (data["quoteNumber"] as? String).orEmpty(),
-                            customerId = (data["customerId"] as? String).orEmpty(),
-                            customerName = (data["customerName"] as? String).orEmpty(),
-                            customerPhone = (data["customerPhone"] as? String).orEmpty(),
-                            customerEmail = (data["customerEmail"] as? String).orEmpty(),
-                            customerAddress = (data["customerAddress"] as? String).orEmpty(),
-                            status = resolvedStatus,
-                            validUntil = (data["validUntil"] as? String).orEmpty(),
-                            items = rawItems,
-                            selectedTerms = rawTerms,
-                            invoiceNumber = invNo,
-                            invoiceDate = invDate,
-                            invoiceTerms = rawInvoiceTerms,
-                            currency = CurrencyConfig.normalizeCode(data["currency"] as? String),
-                            subtotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["subtotal"], 0.0)),
-                            taxAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["taxAmount"], 0.0)),
-                            discountAmount = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["discountAmount"], 0.0)),
-                            grandTotal = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["grandTotal"], 0.0)),
-                            notes = (data["notes"] as? String).orEmpty(),
-                            customerTaxId = (data["customerTaxId"] as? String).orEmpty(),
-                            amountReceived = CurrencyConfig.roundAmount(CurrencyConfig.parseNumericSafely(data["amountReceived"], 0.0)),
-                            dueDate = (data["dueDate"] as? String).orEmpty(),
-                            entitlementType = (data["entitlementType"] as? String).orEmpty(),
-                            entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
-                            createdAt = createdTs,
-                            updatedAt = updatedTs
-                        )
-                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    FirestoreReadMonitor.recordRead(
+                        collection = "quotations",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 1_536L,
+                        isListenerEmission = true
+                    )
+                    snapshot.documents.mapNotNull(::mapQuotationDoc)
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -280,45 +477,101 @@ class BizQuoteRepository(
         )
     }
 
-    // 6. Observe Server-Verified Razorpay Payments
-    fun observePayments(userId: String): Flow<List<RazorpayPayment>> = flow {
+    suspend fun fetchQuotationsPage(
+        userId: String,
+        pageSize: Int = FirestoreQueryDefaults.QUOTATIONS_PAGE_SIZE,
+        startAfterDoc: DocumentSnapshot? = null
+    ): Result<FirestorePage<Quotation>> = try {
+        val uid = requireVerifiedUid(userId)
+        val safeLimit = pageSize.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
+        var query: Query = db.collection("users").document(uid).collection("quotations")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(safeLimit)
+        if (startAfterDoc != null) {
+            query = query.startAfter(startAfterDoc)
+        }
+        val snapshot = query.get().await()
+        FirestoreReadMonitor.recordRead("quotations", "page_get", snapshot.size(), snapshot.size().toLong() * 1_536L)
+        Result.success(
+            FirestorePage(
+                items = snapshot.documents.mapNotNull(::mapQuotationDoc),
+                lastVisible = snapshot.documents.lastOrNull(),
+                hasMore = snapshot.size() >= safeLimit.toInt()
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "users/$userId/quotations")
+        Result.failure(e)
+    }
+
+    suspend fun fetchQuotationById(userId: String, quotationId: String): Result<Quotation?> = try {
+        val uid = requireVerifiedUid(userId)
+        require(quotationId.isNotBlank()) { "Quotation ID is required." }
+        val doc = db.collection("users").document(uid).collection("quotations")
+            .document(quotationId).get().await()
+        FirestoreReadMonitor.recordRead("quotations", "get_by_id", if (doc.exists()) 1 else 0, 1_536L)
+        Result.success(if (doc.exists()) mapQuotationDoc(doc) else null)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "users/$userId/quotations/$quotationId")
+        Result.failure(e)
+    }
+
+    /**
+     * One-shot bounded paginated fetch for CSV export (never opens a live listener).
+     * Caps max pages to avoid runaway reads on exceptionally large accounts.
+     */
+    suspend fun fetchAllQuotationsForExport(
+        userId: String,
+        maxPages: Int = 20
+    ): Result<List<Quotation>> = try {
+        val uid = requireVerifiedUid(userId)
+        val collected = mutableListOf<Quotation>()
+        var cursor: DocumentSnapshot? = null
+        var page = 0
+        while (page < maxPages) {
+            val res = fetchQuotationsPage(
+                userId = uid,
+                pageSize = FirestoreQueryDefaults.EXPORT_PAGE_SIZE,
+                startAfterDoc = cursor
+            ).getOrThrow()
+            collected.addAll(res.items)
+            cursor = res.lastVisible
+            page++
+            if (!res.hasMore || cursor == null) break
+        }
+        Result.success(collected)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    // 6. Observe Server-Verified Razorpay Payments (server-ordered and bounded)
+    fun observePayments(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.PAYMENTS_PAGE_SIZE
+    ): Flow<List<RazorpayPayment>> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid/payments"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
         emitAll(
             db.collection("users").document(uid).collection("payments")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        val data = doc.data ?: return@mapNotNull null
-                        val amountPaise = (data["amountPaise"] as? Number)?.toLong() ?: 0L
-                        val amountInr = (data["amountInr"] as? Number)?.toDouble()
-                            ?: (amountPaise / 100.0)
-                        RazorpayPayment(
-                            id = doc.id,
-                            userId = (data["userId"] as? String).orEmpty(),
-                            razorpayOrderId = (data["razorpayOrderId"] as? String).orEmpty(),
-                            razorpayPaymentId = (data["razorpayPaymentId"] as? String).orEmpty(),
-                            receipt = (data["receipt"] as? String).orEmpty(),
-                            planType = (data["planType"] as? String).orEmpty().ifBlank { "MONTHLY_PREMIUM" },
-                            planTitle = (data["planTitle"] as? String).orEmpty(),
-                            quantity = (data["quantity"] as? Number)?.toInt() ?: 1,
-                            amountPaise = amountPaise,
-                            amountInr = amountInr,
-                            currency = (data["currency"] as? String).orEmpty().ifBlank { "INR" },
-                            creditsAdded = (data["creditsAdded"] as? Number)?.toInt() ?: 0,
-                            mode = (data["mode"] as? String).orEmpty().ifBlank { "TEST" },
-                            status = (data["status"] as? String).orEmpty().ifBlank { "CREATED" },
-                            entitlementGrantStatus = (data["entitlementGrantStatus"] as? String).orEmpty(),
-                            entitlementGrantedAtMillis = (data["entitlementGrantedAtMillis"] as? Number)?.toLong() ?: 0L,
-                            membershipStartsAtMillis = (data["membershipStartsAtMillis"] as? Number)?.toLong() ?: 0L,
-                            membershipExpiresAtMillis = (data["membershipExpiresAtMillis"] as? Number)?.toLong() ?: 0L,
-                            providerStatus = (data["providerStatus"] as? String).orEmpty(),
-                            lastVerificationError = (data["lastVerificationError"] as? String).orEmpty(),
-                            verifiedAtMillis = (data["verifiedAtMillis"] as? Number)?.toLong() ?: 0L,
-                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
-                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        )
-                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    FirestoreReadMonitor.recordRead(
+                        collection = "payments",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 512L,
+                        isListenerEmission = true
+                    )
+                    snapshot.documents.mapNotNull(::mapPaymentDoc)
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -379,14 +632,27 @@ class BizQuoteRepository(
         )
     }
 
-    // 6c. Observe Separate Warranty Terms & Conditions (/users/{uid}/warranty_terms)
-    fun observeWarrantyTerms(userId: String): Flow<List<WarrantyTerm>> = flow {
+    // 6c. Observe Separate Warranty Terms & Conditions (server-ordered and bounded)
+    fun observeWarrantyTerms(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.TERMS_LIMIT
+    ): Flow<List<WarrantyTerm>> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid/warranty_terms"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
         emitAll(
             db.collection("users").document(uid).collection("warranty_terms")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
+                    FirestoreReadMonitor.recordRead(
+                        collection = "warranty_terms",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 384L,
+                        isListenerEmission = true
+                    )
                     snapshot.documents.mapNotNull { doc ->
                         val data = doc.data ?: return@mapNotNull null
                         WarrantyTerm(
@@ -399,7 +665,7 @@ class BizQuoteRepository(
                             createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
                             updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         )
-                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -537,60 +803,75 @@ class BizQuoteRepository(
         }
     }
 
-    // 6d. Observe Issued Warranty Certificates (/users/{uid}/warranties)
-    fun observeWarranties(userId: String): Flow<List<WarrantyCertificate>> = flow {
+    private fun mapWarrantyDoc(doc: DocumentSnapshot): WarrantyCertificate? {
+        val data = doc.data ?: return null
+        val termsList = (data["selectedWarrantyTerms"] as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?: emptyList()
+        return WarrantyCertificate(
+            id = doc.id,
+            userId = (data["userId"] as? String).orEmpty(),
+            certificateNumber = (data["certificateNumber"] as? String).orEmpty(),
+            customerId = (data["customerId"] as? String).orEmpty(),
+            customerName = (data["customerName"] as? String).orEmpty(),
+            customerCompanyName = (data["customerCompanyName"] as? String).orEmpty(),
+            customerPhone = (data["customerPhone"] as? String).orEmpty(),
+            customerEmail = (data["customerEmail"] as? String).orEmpty(),
+            customerAddress = (data["customerAddress"] as? String).orEmpty(),
+            productId = (data["productId"] as? String).orEmpty(),
+            productName = (data["productName"] as? String).orEmpty(),
+            productDescription = (data["productDescription"] as? String).orEmpty(),
+            productSku = (data["productSku"] as? String).orEmpty(),
+            productUnit = (data["productUnit"] as? String).orEmpty().ifBlank { "pcs" },
+            durationYears = parseOptionalInt(data["durationYears"])?.coerceIn(1, 99) ?: 1,
+            issueDate = (data["issueDate"] as? String).orEmpty(),
+            startDate = (data["startDate"] as? String).orEmpty(),
+            expiryDate = (data["expiryDate"] as? String).orEmpty(),
+            selectedWarrantyTerms = termsList,
+            notes = (data["notes"] as? String).orEmpty(),
+            status = (data["status"] as? String).orEmpty().ifBlank { "ACTIVE" },
+            entitlementType = (data["entitlementType"] as? String).orEmpty(),
+            entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
+            idempotencyKey = (data["idempotencyKey"] as? String).orEmpty(),
+            sourceQuotationId = (data["sourceQuotationId"] as? String).orEmpty(),
+            sourceInvoiceNumber = (data["sourceInvoiceNumber"] as? String).orEmpty(),
+            sourceInvoiceLineIndex = parseOptionalInt(data["sourceInvoiceLineIndex"])
+                ?.takeIf { it in 0..500 },
+            coveredQuantity = parseOptionalDouble(data["coveredQuantity"])
+                ?.takeIf { it > 0.0 },
+            originalUnitRate = parseOptionalDouble(data["originalUnitRate"])
+                ?.takeIf { it >= 0.0 },
+            originalInvoiceAmount = parseOptionalDouble(data["originalInvoiceAmount"])
+                ?.takeIf { it >= 0.0 },
+            invoiceTaxPercent = parseOptionalDouble(data["invoiceTaxPercent"])
+                ?.takeIf { it in 0.0..100.0 },
+            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
+            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        )
+    }
+
+    // 6d. Observe Issued Warranty Certificates (server-ordered and bounded)
+    fun observeWarranties(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.WARRANTIES_PAGE_SIZE
+    ): Flow<List<WarrantyCertificate>> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid/warranties"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
         emitAll(
             db.collection("users").document(uid).collection("warranties")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.documents.mapNotNull { doc ->
-                        val data = doc.data ?: return@mapNotNull null
-                        val termsList = (data["selectedWarrantyTerms"] as? List<*>)
-                            ?.mapNotNull { it as? String }
-                            ?: emptyList()
-                        WarrantyCertificate(
-                            id = doc.id,
-                            userId = (data["userId"] as? String).orEmpty(),
-                            certificateNumber = (data["certificateNumber"] as? String).orEmpty(),
-                            customerId = (data["customerId"] as? String).orEmpty(),
-                            customerName = (data["customerName"] as? String).orEmpty(),
-                            customerCompanyName = (data["customerCompanyName"] as? String).orEmpty(),
-                            customerPhone = (data["customerPhone"] as? String).orEmpty(),
-                            customerEmail = (data["customerEmail"] as? String).orEmpty(),
-                            customerAddress = (data["customerAddress"] as? String).orEmpty(),
-                            productId = (data["productId"] as? String).orEmpty(),
-                            productName = (data["productName"] as? String).orEmpty(),
-                            productDescription = (data["productDescription"] as? String).orEmpty(),
-                            productSku = (data["productSku"] as? String).orEmpty(),
-                            productUnit = (data["productUnit"] as? String).orEmpty().ifBlank { "pcs" },
-                            durationYears = parseOptionalInt(data["durationYears"])?.coerceIn(1, 99) ?: 1,
-                            issueDate = (data["issueDate"] as? String).orEmpty(),
-                            startDate = (data["startDate"] as? String).orEmpty(),
-                            expiryDate = (data["expiryDate"] as? String).orEmpty(),
-                            selectedWarrantyTerms = termsList,
-                            notes = (data["notes"] as? String).orEmpty(),
-                            status = (data["status"] as? String).orEmpty().ifBlank { "ACTIVE" },
-                            entitlementType = (data["entitlementType"] as? String).orEmpty(),
-                            entitlementPeriodId = (data["entitlementPeriodId"] as? String).orEmpty(),
-                            idempotencyKey = (data["idempotencyKey"] as? String).orEmpty(),
-                            sourceQuotationId = (data["sourceQuotationId"] as? String).orEmpty(),
-                            sourceInvoiceNumber = (data["sourceInvoiceNumber"] as? String).orEmpty(),
-                            sourceInvoiceLineIndex = parseOptionalInt(data["sourceInvoiceLineIndex"])
-                                ?.takeIf { it in 0..500 },
-                            coveredQuantity = parseOptionalDouble(data["coveredQuantity"])
-                                ?.takeIf { it > 0.0 },
-                            originalUnitRate = parseOptionalDouble(data["originalUnitRate"])
-                                ?.takeIf { it >= 0.0 },
-                            originalInvoiceAmount = parseOptionalDouble(data["originalInvoiceAmount"])
-                                ?.takeIf { it >= 0.0 },
-                            invoiceTaxPercent = parseOptionalDouble(data["invoiceTaxPercent"])
-                                ?.takeIf { it in 0.0..100.0 },
-                            createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
-                            updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        )
-                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    FirestoreReadMonitor.recordRead(
+                        collection = "warranties",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 1_024L,
+                        isListenerEmission = true
+                    )
+                    snapshot.documents.mapNotNull(::mapWarrantyDoc)
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -604,6 +885,35 @@ class BizQuoteRepository(
                     throw error
                 }
         )
+    }
+
+    suspend fun fetchWarrantiesPage(
+        userId: String,
+        pageSize: Int = FirestoreQueryDefaults.WARRANTIES_PAGE_SIZE,
+        startAfterDoc: DocumentSnapshot? = null
+    ): Result<FirestorePage<WarrantyCertificate>> = try {
+        val uid = requireVerifiedUid(userId)
+        val safeLimit = pageSize.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
+        var query: Query = db.collection("users").document(uid).collection("warranties")
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(safeLimit)
+        if (startAfterDoc != null) {
+            query = query.startAfter(startAfterDoc)
+        }
+        val snapshot = query.get().await()
+        FirestoreReadMonitor.recordRead("warranties", "page_get", snapshot.size(), snapshot.size().toLong() * 1_024L)
+        Result.success(
+            FirestorePage(
+                items = snapshot.documents.mapNotNull(::mapWarrantyDoc),
+                lastVisible = snapshot.documents.lastOrNull(),
+                hasMore = snapshot.size() >= safeLimit.toInt()
+            )
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "users/$userId/warranties")
+        Result.failure(e)
     }
 
     /**
@@ -1602,16 +1912,48 @@ class BizQuoteRepository(
         }
     }
 
-    // 7. Observe Cloud Backup Snapshots
-    fun observeCloudBackups(userId: String): Flow<List<CloudBackupSnapshot>> = flow {
+    // 7. Observe Cloud Backup Snapshots (bounded metadata list; payload fetched only on restore!)
+    fun observeCloudBackups(
+        userId: String,
+        limit: Int = FirestoreQueryDefaults.BACKUPS_PAGE_SIZE
+    ): Flow<List<CloudBackupSnapshot>> = flow {
         val uid = requireVerifiedUid(userId)
         val path = "users/$uid/backups"
+        val safeLimit = limit.coerceIn(1, FirestoreQueryDefaults.MAX_RULES_QUERY_LIMIT).toLong()
         emitAll(
             db.collection("users").document(uid).collection("backups")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
+                    FirestoreReadMonitor.recordRead(
+                        collection = "backups",
+                        operation = "snapshot_list",
+                        docCount = snapshot.size(),
+                        estimatedBytes = snapshot.size().toLong() * 384L,
+                        isListenerEmission = true
+                    )
                     snapshot.documents.mapNotNull { doc ->
                         val data = doc.data ?: return@mapNotNull null
+                        val storageMode = (data["payloadStorage"] as? String).orEmpty()
+                            .ifBlank {
+                                val inline = (data["backupJson"] as? String).orEmpty()
+                                if (inline.isNotBlank()) BackupMetadataHelper.STORAGE_INLINE
+                                else BackupMetadataHelper.STORAGE_SUBCOLLECTION
+                            }
+                        val rawInline = if (storageMode == BackupMetadataHelper.STORAGE_INLINE) {
+                            (data["backupJson"] as? String).orEmpty()
+                        } else {
+                            ""
+                        }
+                        val hasImagesMeta = data["hasImages"] as? Boolean
+                            ?: if (rawInline.isNotBlank()) {
+                                !("\"businessProfile\"" in rawInline && "\"logoBase64\"" !in rawInline)
+                            } else {
+                                null
+                            }
+                        val payloadBytes = (data["payloadSizeBytes"] as? Number)?.toLong()
+                            ?: rawInline.toByteArray(Charsets.UTF_8).size.toLong()
                         CloudBackupSnapshot(
                             id = doc.id,
                             userId = (data["userId"] as? String).orEmpty(),
@@ -1620,11 +1962,15 @@ class BizQuoteRepository(
                             productsCount = (data["productsCount"] as? Number)?.toInt() ?: 0,
                             termsCount = (data["termsCount"] as? Number)?.toInt() ?: 0,
                             quotationsCount = (data["quotationsCount"] as? Number)?.toInt() ?: 0,
-                            backupJson = (data["backupJson"] as? String).orEmpty(),
+                            backupJson = rawInline,
+                            hasImages = hasImagesMeta,
+                            payloadSizeBytes = payloadBytes,
+                            payloadStorage = storageMode,
+                            schemaVersion = (data["schemaVersion"] as? Number)?.toInt() ?: 1,
                             createdAt = doc.getTimestamp("createdAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE),
                             updatedAt = doc.getTimestamp("updatedAt", DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         )
-                    }.sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
+                    }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -1640,7 +1986,62 @@ class BizQuoteRepository(
         )
     }
 
-    // Create Full Cloud Backup Snapshot in /users/{uid}/backups/{backupId}
+    /**
+     * Fetches a backup JSON payload strictly on demand when the user requests restore.
+     * Supports both new offloaded `backup_payloads/{id}` documents and legacy inline `backupJson`.
+     */
+    suspend fun fetchCloudBackupPayload(
+        userId: String,
+        snapshot: CloudBackupSnapshot
+    ): Result<String> = try {
+        val uid = requireVerifiedUid(userId)
+        require(snapshot.id.isNotBlank()) { "Backup ID is required." }
+        if (snapshot.payloadStorage == BackupMetadataHelper.STORAGE_SUBCOLLECTION) {
+            val payloadDoc = db.collection("users").document(uid)
+                .collection("backup_payloads").document(snapshot.id)
+                .get().await()
+            val json = (payloadDoc.getString("backupJson")).orEmpty()
+            FirestoreReadMonitor.recordRead(
+                collection = "backup_payloads",
+                operation = "get_on_demand",
+                docCount = if (payloadDoc.exists()) 1 else 0,
+                estimatedBytes = json.toByteArray(Charsets.UTF_8).size.toLong()
+            )
+            if (json.isNotBlank()) {
+                Result.success(json)
+            } else if (snapshot.backupJson.isNotBlank()) {
+                Result.success(snapshot.backupJson)
+            } else {
+                Result.failure(IllegalStateException("This backup snapshot has no stored data to restore."))
+            }
+        } else if (snapshot.backupJson.isNotBlank()) {
+            Result.success(snapshot.backupJson)
+        } else {
+            // Legacy fallback: check parent doc directly
+            val metaDoc = db.collection("users").document(uid)
+                .collection("backups").document(snapshot.id)
+                .get().await()
+            val inlineJson = metaDoc.getString("backupJson").orEmpty()
+            FirestoreReadMonitor.recordRead(
+                collection = "backups",
+                operation = "get_legacy_payload",
+                docCount = if (metaDoc.exists()) 1 else 0,
+                estimatedBytes = inlineJson.toByteArray(Charsets.UTF_8).size.toLong()
+            )
+            if (inlineJson.isNotBlank()) {
+                Result.success(inlineJson)
+            } else {
+                Result.failure(IllegalStateException("This backup snapshot has no stored data to restore."))
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "users/$userId/backup_payloads/${snapshot.id}")
+        Result.failure(e)
+    }
+
+    // Create Cloud Backup Snapshot: metadata in /backups/{id}, heavy payload in /backup_payloads/{id}
     suspend fun createCloudBackupSnapshot(
         userId: String,
         backupLabel: String,
@@ -1667,41 +2068,69 @@ class BizQuoteRepository(
             // The rules limit the characters; Firestore limits the document to 1 MiB of UTF-8 bytes
             fun fits(json: String) = json.length <= 440_000 && json.toByteArray(Charsets.UTF_8).size <= 1_000_000
             // Never cut the text: cut JSON cannot be restored
+            var includedImages = true
             val safeJson = serialize(includeImages = true).takeIf { fits(it) }
-                ?: serialize(includeImages = false).takeIf { fits(it) }
+                ?: run {
+                    includedImages = false
+                    serialize(includeImages = false).takeIf { fits(it) }
+                }
                 ?: return Result.failure(
                     com.example.util.BackupTooLargeException(
                         "Your data does not fit in one cloud backup, so nothing was saved to the cloud. Use Save Backup to Device instead."
                     )
                 )
 
+            val payloadSizeBytes = safeJson.toByteArray(Charsets.UTF_8).size.toLong()
+            val hasImagesInPayload = includedImages &&
+                ("\"logoBase64\"" in safeJson || "\"signatureBase64\"" in safeJson ||
+                    "\"headerBase64\"" in safeJson || "\"footerBase64\"" in safeJson)
             val cleanLabel = backupLabel.trim().ifBlank { "Cloud Backup Snapshot" }.take(150)
-            val docRef = db.collection("users").document(uid).collection("backups").document()
-            docPath = docRef.path
+            val metaRef = db.collection("users").document(uid).collection("backups").document()
+            val payloadRef = db.collection("users").document(uid).collection("backup_payloads").document(metaRef.id)
+            docPath = metaRef.path
 
-            val payload = mapOf(
+            val metadata = mapOf(
                 "userId" to uid,
                 "backupLabel" to cleanLabel,
                 "customersCount" to customers.size.coerceAtLeast(0),
                 "productsCount" to products.size.coerceAtLeast(0),
                 "termsCount" to terms.size.coerceAtLeast(0),
                 "quotationsCount" to quotations.size.coerceAtLeast(0),
-                "backupJson" to safeJson,
+                "backupJson" to "",
+                "hasImages" to hasImagesInPayload,
+                "payloadSizeBytes" to payloadSizeBytes,
+                "payloadStorage" to BackupMetadataHelper.STORAGE_SUBCOLLECTION,
+                "schemaVersion" to BackupMetadataHelper.CURRENT_SCHEMA_VERSION,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            docRef.set(payload).await()
+            val payloadDoc = mapOf(
+                "userId" to uid,
+                "backupId" to metaRef.id,
+                "backupJson" to safeJson,
+                "payloadSizeBytes" to payloadSizeBytes,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            db.batch()
+                .set(metaRef, metadata)
+                .set(payloadRef, payloadDoc)
+                .commit()
+                .await()
 
             Result.success(
                 CloudBackupSnapshot(
-                    id = docRef.id,
+                    id = metaRef.id,
                     userId = uid,
                     backupLabel = cleanLabel,
                     customersCount = customers.size,
                     productsCount = products.size,
                     termsCount = terms.size,
                     quotationsCount = quotations.size,
-                    backupJson = safeJson
+                    backupJson = "",
+                    hasImages = hasImagesInPayload,
+                    payloadSizeBytes = payloadSizeBytes,
+                    payloadStorage = BackupMetadataHelper.STORAGE_SUBCOLLECTION,
+                    schemaVersion = BackupMetadataHelper.CURRENT_SCHEMA_VERSION
                 )
             )
         } catch (e: CancellationException) {
@@ -1717,9 +2146,14 @@ class BizQuoteRepository(
         return try {
             val uid = requireVerifiedUid(userId)
             require(backupId.isNotBlank()) { "Backup ID is required." }
-            val docRef = db.collection("users").document(uid).collection("backups").document(backupId)
-            docPath = docRef.path
-            docRef.delete().await()
+            val metaRef = db.collection("users").document(uid).collection("backups").document(backupId)
+            val payloadRef = db.collection("users").document(uid).collection("backup_payloads").document(backupId)
+            docPath = metaRef.path
+            db.batch()
+                .delete(metaRef)
+                .delete(payloadRef)
+                .commit()
+                .await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1727,6 +2161,40 @@ class BizQuoteRepository(
             handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Bounded paginated scan used exclusively during backup restore deduplication.
+     * Prevents unbounded full-collection reads and stays compatible with query.limit <= 50 rules.
+     */
+    private suspend fun fetchAllDocumentsPaged(
+        uid: String,
+        collectionName: String,
+        maxPages: Int = 25
+    ): List<DocumentSnapshot> {
+        val colRef = db.collection("users").document(uid).collection(collectionName)
+        val collected = mutableListOf<DocumentSnapshot>()
+        var cursor: DocumentSnapshot? = null
+        val pageSize = FirestoreQueryDefaults.RESTORE_SCAN_PAGE_SIZE.toLong()
+        repeat(maxPages) {
+            var query: Query = colRef
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(pageSize)
+            if (cursor != null) {
+                query = query.startAfter(cursor!!)
+            }
+            val snap = query.get().await()
+            FirestoreReadMonitor.recordRead(
+                collection = collectionName,
+                operation = "restore_scan_page",
+                docCount = snap.size(),
+                estimatedBytes = snap.size().toLong() * 512L
+            )
+            collected.addAll(snap.documents)
+            cursor = snap.documents.lastOrNull()
+            if (snap.size() < pageSize.toInt() || cursor == null) return collected
+        }
+        return collected
     }
 
     // Restore Full Workspace Bundle (from Local Storage JSON or Cloud Backup Snapshot)
@@ -1762,10 +2230,10 @@ class BizQuoteRepository(
                 count("business profile", saveBusinessProfile(uid, merged).isSuccess)
             }
 
-            // 2. Restore Customers (match by existing ID or name to avoid duplicates)
-            val existingCustSnap = db.collection("users").document(uid).collection("customers").get().await()
-            val existingCustIds = existingCustSnap.documents.map { it.id }.toSet()
-            val existingCustByName = existingCustSnap.documents.associate {
+            // 2. Restore Customers (bounded paged scan to match by ID or name)
+            val existingCustDocs = fetchAllDocumentsPaged(uid, "customers")
+            val existingCustIds = existingCustDocs.map { it.id }.toSet()
+            val existingCustByName = existingCustDocs.associate {
                 (it.getString("name") ?: "").trim().lowercase() to it.id
             }
             bundle.customers.forEach { c ->
@@ -1776,10 +2244,10 @@ class BizQuoteRepository(
                 count("customer(s)", saveCustomer(uid, c.copy(id = targetId, userId = uid)).isSuccess)
             }
 
-            // 3. Restore Products
-            val existingProdSnap = db.collection("users").document(uid).collection("products").get().await()
-            val existingProdIds = existingProdSnap.documents.map { it.id }.toSet()
-            val existingProdByName = existingProdSnap.documents.associate {
+            // 3. Restore Products (bounded paged scan)
+            val existingProdDocs = fetchAllDocumentsPaged(uid, "products")
+            val existingProdIds = existingProdDocs.map { it.id }.toSet()
+            val existingProdByName = existingProdDocs.associate {
                 (it.getString("name") ?: "").trim().lowercase() to it.id
             }
             bundle.products.forEach { p ->
@@ -1790,10 +2258,10 @@ class BizQuoteRepository(
                 count("product(s)", saveProduct(uid, p.copy(id = targetId, userId = uid)).isSuccess)
             }
 
-            // 4. Restore Terms & Conditions
-            val existingTermSnap = db.collection("users").document(uid).collection("terms").get().await()
-            val existingTermIds = existingTermSnap.documents.map { it.id }.toSet()
-            val existingTermByKey = existingTermSnap.documents.associate {
+            // 4. Restore Terms & Conditions (bounded paged scan)
+            val existingTermDocs = fetchAllDocumentsPaged(uid, "terms")
+            val existingTermIds = existingTermDocs.map { it.id }.toSet()
+            val existingTermByKey = existingTermDocs.associate {
                 val k = "${(it.getString("termType") ?: "QUOTATION").uppercase()}|${(it.getString("title") ?: "").trim().lowercase()}"
                 k to it.id
             }
@@ -1806,11 +2274,11 @@ class BizQuoteRepository(
                 count("T&C(s)", saveTerm(uid, t.copy(id = targetId, userId = uid)).isSuccess)
             }
 
-            // 5. Restore Warranty Terms
+            // 5. Restore Warranty Terms (bounded paged scan)
             if (bundle.warrantyTerms.isNotEmpty()) {
-                val existingSnap = db.collection("users").document(uid).collection("warranty_terms").get().await()
-                val existingIds = existingSnap.documents.map { it.id }.toSet()
-                val existingByTitle = existingSnap.documents.associate {
+                val existingDocs = fetchAllDocumentsPaged(uid, "warranty_terms")
+                val existingIds = existingDocs.map { it.id }.toSet()
+                val existingByTitle = existingDocs.associate {
                     (it.getString("title") ?: "").trim().lowercase() to it.id
                 }
                 bundle.warrantyTerms.forEach { t ->
@@ -1822,10 +2290,10 @@ class BizQuoteRepository(
                 }
             }
 
-            // 6. Restore Quotations & Invoices
-            val existingQuoteSnap = db.collection("users").document(uid).collection("quotations").get().await()
-            val existingQuotesById = existingQuoteSnap.documents.associateBy { it.id }
-            val existingQuoteByNumber = existingQuoteSnap.documents.associate {
+            // 6. Restore Quotations & Invoices (bounded paged scan)
+            val existingQuoteDocs = fetchAllDocumentsPaged(uid, "quotations")
+            val existingQuotesById = existingQuoteDocs.associateBy { it.id }
+            val existingQuoteByNumber = existingQuoteDocs.associate {
                 (it.getString("quoteNumber") ?: "").trim().lowercase() to it.id
             }
             var createFailed = false

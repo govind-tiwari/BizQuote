@@ -98,6 +98,7 @@ import com.example.data.QuotaPolicyHelper
 import com.example.data.Quotation
 import com.example.data.UiState
 import com.example.data.UserPreferencesStore
+import com.example.ui.viewmodel.FirestoreDemand
 import com.example.data.WarrantyCertificate
 import com.example.data.WarrantyInvoiceResolver
 import com.example.ui.components.DestructiveConfirmationDialog
@@ -354,6 +355,8 @@ fun BizQuoteAuthenticatedWorkspace(
     )
 
     val businessProfileState by viewModel.businessProfileState.collectAsStateWithLifecycle()
+    val dashboardStats by viewModel.dashboardStatsState.collectAsStateWithLifecycle()
+    val quotationsPaginationState by viewModel.quotationsPaginationState.collectAsStateWithLifecycle()
     val customersState by viewModel.customersState.collectAsStateWithLifecycle()
     val productsState by viewModel.productsState.collectAsStateWithLifecycle()
     val termsState by viewModel.termsState.collectAsStateWithLifecycle()
@@ -411,6 +414,41 @@ fun BizQuoteAuthenticatedWorkspace(
     var quotationToConvert by remember { mutableStateOf<Quotation?>(null) }
     var hasUnsavedProfileChanges by remember { mutableStateOf(false) }
     var pendingLeaveProfileAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var activeSettingsSection by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Keep only the active screen's Firestore listeners attached; inactive tabs detach automatically.
+    LaunchedEffect(
+        currentTab,
+        homeDocumentMode,
+        isBuildingQuotation,
+        isBuildingWarranty,
+        editingWarranty != null,
+        newlyCreatedWarrantyPreview != null,
+        activeSettingsSection,
+        showRazorpayBillingDialog
+    ) {
+        val inSettings = currentTab == BizQuoteTab.BUSINESS
+        val inBackup = inSettings && activeSettingsSection == "BACKUP"
+        val inBilling = (inSettings && activeSettingsSection == "BILLING") || showRazorpayBillingDialog
+        val inTerms = inSettings && activeSettingsSection == "TERMS"
+        val inWarrantyTerms = inSettings && activeSettingsSection == "WARRANTY_TERMS"
+        val inWarrantyBuilder = isBuildingWarranty || editingWarranty != null
+        val inHomeQuotes = currentTab == BizQuoteTab.QUOTATIONS && homeDocumentMode != "WARRANTIES"
+        val inHomeWarranties = currentTab == BizQuoteTab.QUOTATIONS && homeDocumentMode == "WARRANTIES"
+
+        viewModel.updateFirestoreDemand(
+            FirestoreDemand(
+                quotations = inHomeQuotes || isBuildingQuotation || inWarrantyBuilder || inBackup,
+                warranties = inHomeWarranties || inWarrantyBuilder || newlyCreatedWarrantyPreview != null,
+                customers = currentTab == BizQuoteTab.CUSTOMERS || isBuildingQuotation || inWarrantyBuilder || inBackup,
+                products = currentTab == BizQuoteTab.PRODUCTS || isBuildingQuotation || inWarrantyBuilder || inBackup,
+                terms = isBuildingQuotation || inHomeQuotes || inTerms || inBackup,
+                warrantyTerms = inWarrantyBuilder || inWarrantyTerms || inBackup,
+                payments = inBilling,
+                backups = inBackup
+            )
+        )
+    }
 
     // Leaving the Business tab drops its unsaved edits, so ask first
     fun leaveProfileSafely(action: () -> Unit) {
@@ -955,7 +993,13 @@ fun BizQuoteAuthenticatedWorkspace(
                                             viewModel.recordPayment(id, amountReceived, dueDate, onSuccess, onError)
                                         },
                                         quotationToConvert = quotationToConvert,
-                                        onQuotationToConvertConsumed = { quotationToConvert = null }
+                                        onQuotationToConvertConsumed = { quotationToConvert = null },
+                                        dashboardStats = dashboardStats,
+                                        quotationsPaginationState = quotationsPaginationState,
+                                        onLoadMoreQuotations = { viewModel.loadMoreQuotations() },
+                                        onExportAllQuotations = { onReady, onError ->
+                                            viewModel.exportAllQuotationsForCsv(onReady, onError)
+                                        }
                                     )
                                 }
                                 BizQuoteTab.CUSTOMERS -> {
@@ -1077,6 +1121,12 @@ fun BizQuoteAuthenticatedWorkspace(
                                             businessProfileState, customersState, productsState,
                                             termsState, warrantyTermsState, quotationsState
                                         ).all { it is UiState.Success },
+                                        onActiveSectionChanged = { section ->
+                                            activeSettingsSection = section
+                                        },
+                                        onFetchCloudBackupPayload = { snap, onLoaded, onError ->
+                                            viewModel.fetchCloudBackupPayload(snap, onLoaded, onError)
+                                        },
                                         onUnsavedChangesChanged = { hasUnsavedProfileChanges = it },
                                         onCreateCloudBackup = { label, onSuccess, onError ->
                                             viewModel.createCloudBackupSnapshot(

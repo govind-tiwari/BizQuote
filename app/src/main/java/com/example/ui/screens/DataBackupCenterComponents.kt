@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.BackupMetadataHelper
 import com.example.data.BusinessProfile
 import com.example.data.CloudBackupSnapshot
 import com.example.data.Customer
@@ -104,7 +105,8 @@ fun DataBackupCenterDialog(
     onRestoreFromJson: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
-    warrantyTerms: List<WarrantyTerm> = emptyList()
+    warrantyTerms: List<WarrantyTerm> = emptyList(),
+    onFetchCloudBackupPayload: ((CloudBackupSnapshot, onLoaded: (String) -> Unit, onError: (String) -> Unit) -> Unit)? = null
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -147,7 +149,8 @@ fun DataBackupCenterDialog(
                     onDeleteCloudBackup = onDeleteCloudBackup,
                     onRestoreFromJson = onRestoreFromJson,
                     onShowMessage = onShowMessage,
-                    warrantyTerms = warrantyTerms
+                    warrantyTerms = warrantyTerms,
+                    onFetchCloudBackupPayload = onFetchCloudBackupPayload
                 )
             }
         },
@@ -179,7 +182,8 @@ fun DataBackupAndCloudSectionCard(
     onRestoreFromJson: (String, onSuccess: () -> Unit, onError: (String) -> Unit) -> Unit,
     onShowMessage: (String) -> Unit,
     warrantyTerms: List<WarrantyTerm> = emptyList(),
-    isDataLoaded: Boolean = true
+    isDataLoaded: Boolean = true,
+    onFetchCloudBackupPayload: ((CloudBackupSnapshot, onLoaded: (String) -> Unit, onError: (String) -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val semanticColors = LocalSemanticStatusColors.current
@@ -200,6 +204,7 @@ fun DataBackupAndCloudSectionCard(
     var restoreError by remember { mutableStateOf<String?>(null) }
     var isCreatingCloudBackup by remember { mutableStateOf(false) }
     var isRestoring by remember { mutableStateOf(false) }
+    var loadingSnapshotId by remember { mutableStateOf<String?>(null) }
     var showAllCloudSnapshots by remember { mutableStateOf(false) }
 
     fun isReadyToExport(): Boolean {
@@ -661,8 +666,11 @@ fun DataBackupAndCloudSectionCard(
                                     SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()).format(it)
                                 } ?: "Just now"
                             }
-                            val imagesLeftOut = remember(snap.id, snap.backupJson) {
-                                "\"businessProfile\"" in snap.backupJson && "\"logoBase64\"" !in snap.backupJson
+                            val imagesLeftOut = remember(snap.id, snap.hasImages, snap.backupJson) {
+                                BackupMetadataHelper.areImagesLeftOut(snap)
+                            }
+                            val sizeLabel = remember(snap.id, snap.payloadSizeBytes, snap.backupJson) {
+                                BackupMetadataHelper.formattedSizeLabel(snap)
                             }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
@@ -697,14 +705,20 @@ fun DataBackupAndCloudSectionCard(
                                             color = semanticColors.onSuccessContainer
                                         )
                                         Text(
-                                            text = if (imagesLeftOut) "$dateStr • Without images" else dateStr,
+                                            text = buildString {
+                                                append(dateStr)
+                                                if (sizeLabel.isNotBlank()) append(" • $sizeLabel")
+                                                if (imagesLeftOut) append(" • Without images")
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
+                                        val isLoadingThis = loadingSnapshotId == snap.id
                                         OutlinedButton(
+                                            enabled = loadingSnapshotId == null,
                                             onClick = {
                                                 cloudError = null
                                                 emptySnapshotId = null
@@ -712,6 +726,22 @@ fun DataBackupAndCloudSectionCard(
                                                     pendingRestoreRequest = PendingRestoreRequest(
                                                         sourceLabel = snap.backupLabel,
                                                         jsonPayload = snap.backupJson
+                                                    )
+                                                } else if (onFetchCloudBackupPayload != null) {
+                                                    loadingSnapshotId = snap.id
+                                                    onFetchCloudBackupPayload(
+                                                        snap,
+                                                        { json ->
+                                                            loadingSnapshotId = null
+                                                            pendingRestoreRequest = PendingRestoreRequest(
+                                                                sourceLabel = snap.backupLabel,
+                                                                jsonPayload = json
+                                                            )
+                                                        },
+                                                        { err ->
+                                                            loadingSnapshotId = null
+                                                            cloudError = err
+                                                        }
                                                     )
                                                 } else {
                                                     emptySnapshotId = snap.id
@@ -729,7 +759,10 @@ fun DataBackupAndCloudSectionCard(
                                                 modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Restore", style = MaterialTheme.typography.labelMedium)
+                                            Text(
+                                                text = if (isLoadingThis) "Loading..." else "Restore",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
                                         }
 
                                         IconButton(

@@ -334,7 +334,11 @@ fun QuotationsDashboardScreen(
         onError: (String) -> Unit
     ) -> Unit)? = null,
     quotationToConvert: Quotation? = null,
-    onQuotationToConvertConsumed: () -> Unit = {}
+    onQuotationToConvertConsumed: () -> Unit = {},
+    dashboardStats: com.example.data.DashboardStats? = null,
+    quotationsPaginationState: com.example.data.PaginationUiState = com.example.data.PaginationUiState(),
+    onLoadMoreQuotations: () -> Unit = {},
+    onExportAllQuotations: ((onReady: (List<Quotation>) -> Unit, onError: (String) -> Unit) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -553,15 +557,19 @@ fun QuotationsDashboardScreen(
     }
 
     val allQuotations = (quotationsState as? UiState.Success)?.data ?: emptyList()
-    val statusCounts = remember(allQuotations) {
-        val counts = mutableMapOf<String, Int>()
-        counts["ALL"] = allQuotations.size
-        allQuotations.forEach { q ->
-            val eff = q.effectiveStatus()
-            counts[eff] = (counts[eff] ?: 0) + 1
+    val statusCounts = remember(allQuotations, dashboardStats) {
+        if (dashboardStats != null && dashboardStats.totalCount >= allQuotations.size) {
+            dashboardStats.toStatusCountsMap()
+        } else {
+            val counts = mutableMapOf<String, Int>()
+            counts["ALL"] = allQuotations.size
+            allQuotations.forEach { q ->
+                val eff = q.effectiveStatus()
+                counts[eff] = (counts[eff] ?: 0) + 1
+            }
+            counts["UNPAID"] = allQuotations.count { it.isConvertedToInvoice() && it.balanceDue() > 0.0 }
+            counts.toMap()
         }
-        counts["UNPAID"] = allQuotations.count { it.isConvertedToInvoice() && it.balanceDue() > 0.0 }
-        counts.toMap()
     }
 
     // Filter pills matching Artboard 03 + Invoiced & 30-day Rejected support
@@ -752,7 +760,8 @@ fun QuotationsDashboardScreen(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
 
-        val warrantiesCount = (warrantiesState as? UiState.Success)?.data?.size ?: 0
+        val loadedWarrantiesCount = (warrantiesState as? UiState.Success)?.data?.size ?: 0
+        val warrantiesCount = maxOf(loadedWarrantiesCount, dashboardStats?.warrantiesCount ?: 0)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1228,7 +1237,20 @@ fun QuotationsDashboardScreen(
                         FilterChip(
                             selected = false,
                             enabled = filteredQuotations.isNotEmpty(),
-                            onClick = { exportCsv(filteredQuotations) },
+                            onClick = {
+                                val noFiltersActive = searchQuery.isBlank() &&
+                                    selectedStatusFilter == "ALL" &&
+                                    selectedDatePreset == "ALL" &&
+                                    activeCustomerKey == null
+                                if (quotationsPaginationState.hasMore && noFiltersActive && onExportAllQuotations != null) {
+                                    onExportAllQuotations(
+                                        { allRows -> exportCsv(allRows) },
+                                        { err -> onShowMessage(err) }
+                                    )
+                                } else {
+                                    exportCsv(filteredQuotations)
+                                }
+                            },
                             label = { Text("Export CSV") },
                             leadingIcon = {
                                 Icon(
@@ -1446,6 +1468,42 @@ fun QuotationsDashboardScreen(
                                 },
                                 onDelete = { quotationPendingDelete = quotation }
                             )
+                        }
+                        if (quotationsPaginationState.hasMore || quotationsPaginationState.isLoadingMore || quotationsPaginationState.loadMoreError != null) {
+                            item(key = "quotations_pagination_footer") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    quotationsPaginationState.loadMoreError?.let { errMsg ->
+                                        Text(
+                                            text = errMsg,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        enabled = !quotationsPaginationState.isLoadingMore,
+                                        onClick = onLoadMoreQuotations,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("load_more_quotations_button")
+                                    ) {
+                                        if (quotationsPaginationState.isLoadingMore) {
+                                            Text("Loading older quotations...")
+                                        } else {
+                                            Text(
+                                                if (quotationsPaginationState.loadMoreError != null) "Retry loading more"
+                                                else "Load more quotations"
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
