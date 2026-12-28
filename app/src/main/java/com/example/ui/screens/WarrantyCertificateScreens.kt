@@ -2360,7 +2360,6 @@ fun WarrantyTermsPickerDialog(
     onDismiss: () -> Unit
 ) {
     val strings = LocalAppStrings.current
-    val strings = LocalAppStrings.current
     var searchQuery by remember { mutableStateOf("") }
     val matchingTerms = remember(terms, searchQuery) {
         val q = searchQuery.trim().lowercase()

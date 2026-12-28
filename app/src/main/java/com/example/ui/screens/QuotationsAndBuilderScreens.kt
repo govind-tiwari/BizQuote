@@ -2372,7 +2372,7 @@ private fun PaymentBadge(quotation: Quotation) {
     }
     val paymentLabel = when (paymentStatus) {
         PaymentStatus.PAID -> strings.quote.paid
-        PaymentStatus.PARTIAL -> strings.quote.partial
+        PaymentStatus.PARTIALLY_PAID -> strings.quote.partial
         PaymentStatus.UNPAID -> strings.quote.unpaid
     }
     Surface(
