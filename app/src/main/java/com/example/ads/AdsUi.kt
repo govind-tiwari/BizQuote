@@ -2,6 +2,7 @@ package com.example.ads
 
 import android.util.Log
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -17,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -81,6 +83,7 @@ fun rememberRewardedExportGate(isFreePlan: Boolean): (() -> Unit) -> Unit {
   if (pendingAction != null) {
     AlertDialog(
       onDismissRequest = { pendingAction = null },
+      shape = RoundedCornerShape(20.dp),
       title = { Text(stringResource(R.string.ads_rewarded_title)) },
       text = { Text(stringResource(R.string.ads_rewarded_message)) },
       confirmButton = {

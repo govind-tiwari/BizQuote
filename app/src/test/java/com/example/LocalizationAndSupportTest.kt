@@ -224,12 +224,58 @@ class LocalizationAndSupportTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `SupportHelper exposes exact contact constants and tel url`() {
+    fun `SupportHelper exposes exact contact constants, tel url, and mailto url`() {
         assertEquals("+91 99343 09053", SupportHelper.WHATSAPP_DISPLAY)
         assertEquals("https://wa.me/919934309053", SupportHelper.WHATSAPP_BASE_URL)
         assertEquals("7903603102", SupportHelper.PHONE_DISPLAY)
         assertEquals("tel:7903603102", SupportHelper.PHONE_TEL_URL)
         assertEquals("tel:7903603102", SupportHelper.buildTelUrl())
+        assertEquals("support@whishpertales.store", SupportHelper.SUPPORT_EMAIL)
+        assertEquals("mailto:support@whishpertales.store", SupportHelper.SUPPORT_EMAIL_MAILTO_URL)
+        assertEquals("mailto:support@whishpertales.store", SupportHelper.buildEmailUrl())
+    }
+
+    @Test
+    fun `buildEmailUrl encodes subject, body, special characters, and Devanagari text cleanly`() {
+        val subject = "BizQuote Support - तकनीकी सहायता & Billing?"
+        val body = "Need help with GST=18#tax + invoice\nलाइन 2: सहायता चाहिए"
+        val url = SupportHelper.buildEmailUrl(subject = subject, body = body)
+
+        val prefix = "mailto:support@whishpertales.store?"
+        assertTrue("URL must start with $prefix, got: $url", url.startsWith(prefix))
+
+        val query = url.removePrefix(prefix)
+        val params = query.split("&").associate { pair ->
+            val idx = pair.indexOf("=")
+            pair.substring(0, idx) to pair.substring(idx + 1)
+        }
+        assertEquals(subject, URLDecoder.decode(params.getValue("subject"), "UTF-8"))
+        assertEquals(body, URLDecoder.decode(params.getValue("body"), "UTF-8"))
+        assertFalse("Encoded subject must not use '+' for spaces", params.getValue("subject").contains("+"))
+        assertFalse("Encoded body must not use '+' for spaces", params.getValue("body").contains("+"))
+
+        val subjectOnlyUrl = SupportHelper.buildEmailUrl(subject = "BizQuote Support")
+        assertEquals("mailto:support@whishpertales.store?subject=BizQuote%20Support", subjectOnlyUrl)
+    }
+
+    @Test
+    fun `all 3 locales include support email unavailable fallback and email subtitle`() {
+        val dicts = listOf(
+            "EN" to StringsEn,
+            "HI" to StringsHi,
+            "HINGLISH" to StringsHinglish
+        )
+        dicts.forEach { (label, strings) ->
+            assertTrue("$label emailSubtitle must not be blank", strings.support.emailSubtitle.isNotBlank())
+            assertTrue(
+                "$label emailUnavailable must contain exact email support@whishpertales.store",
+                strings.support.emailUnavailable.contains("support@whishpertales.store")
+            )
+            assertFalse(
+                "$label contactSupportSubtitle should mention email",
+                strings.settings.contactSupportSubtitle.isBlank()
+            )
+        }
     }
 
     @Test

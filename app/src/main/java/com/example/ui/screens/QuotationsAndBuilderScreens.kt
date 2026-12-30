@@ -715,7 +715,7 @@ fun QuotationsDashboardScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1712,6 +1712,7 @@ private fun DashboardOptionMenu(
         FilterChip(
             selected = selectedKey != options.first().first,
             onClick = { expanded = true },
+            shape = RoundedCornerShape(10.dp),
             label = { Text("${options.first { it.first == selectedKey }.second} ▾") },
             modifier = Modifier
                 .heightIn(min = 48.dp)
@@ -2452,32 +2453,40 @@ private fun StatusBadge(
     )
 
     Box {
-        Surface(
-            onClick = { if (isEditable) menuExpanded = true },
-            enabled = isEditable,
-            color = bg,
-            shape = RoundedCornerShape(50),
-            border = BorderStroke(1.dp, stroke),
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(
+                    enabled = isEditable,
+                    role = Role.Button,
+                    onClick = { if (isEditable) menuExpanded = true }
+                )
                 .testTag("status_badge_$quotationId")
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            Surface(
+                color = bg,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, stroke)
             ) {
-                Text(
-                    text = displayLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = fg
-                )
-                if (isEditable) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
                     Text(
-                        text = "▾",
+                        text = displayLabel,
                         style = MaterialTheme.typography.labelMedium,
                         color = fg
                     )
+                    if (isEditable) {
+                        Text(
+                            text = "▾",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = fg
+                        )
+                    }
                 }
             }
         }
@@ -2673,7 +2682,7 @@ fun ConvertToInvoiceWorkspaceScreen(
             Spacer(Modifier.width(8.dp))
 
             Surface(
-                shape = RoundedCornerShape(50),
+                shape = RoundedCornerShape(8.dp),
                 color = statusColors.successContainer,
                 border = BorderStroke(1.dp, statusColors.successBorder)
             ) {
@@ -3570,7 +3579,7 @@ fun QuotationBuilderScreen(
                 )
                 stepChips.forEach { (label, completed, tag) ->
                     Surface(
-                        shape = RoundedCornerShape(99.dp),
+                        shape = RoundedCornerShape(8.dp),
                         color = if (completed) statusColors.successContainer else MaterialTheme.colorScheme.surfaceVariant,
                         border = BorderStroke(
                             1.dp,
@@ -3782,7 +3791,7 @@ fun QuotationBuilderScreen(
                                 label = { Text("${strings.quote.quoteNumber} *") },
                                 isError = quoteErrors.containsKey("quoteNumber"),
                                 singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("quote_number_input")
@@ -3805,7 +3814,7 @@ fun QuotationBuilderScreen(
                                 label = { Text(strings.quote.validUntil) },
                                 isError = quoteErrors.containsKey("validUntil"),
                                 singleLine = true,
-                                shape = RoundedCornerShape(10.dp),
+                                shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("quote_valid_until_input")
@@ -4048,7 +4057,7 @@ fun QuotationBuilderScreen(
                                         isError = lineItemErrors.containsKey("quantity"),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -4066,7 +4075,7 @@ fun QuotationBuilderScreen(
                                         label = { Text("Unit *") },
                                         isError = lineItemErrors.containsKey("unit"),
                                         singleLine = true,
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -4091,7 +4100,7 @@ fun QuotationBuilderScreen(
                                         isError = lineItemErrors.containsKey("rate"),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -4110,7 +4119,7 @@ fun QuotationBuilderScreen(
                                         isError = lineItemErrors.containsKey("taxPercent"),
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                         singleLine = true,
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         colors = bizQuoteOutlinedTextFieldColors(),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -4752,7 +4761,7 @@ fun QuotationBuilderScreen(
                             isError = quoteErrors.containsKey("discount"),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("quote_discount_input")
@@ -4768,7 +4777,7 @@ fun QuotationBuilderScreen(
                             isError = quoteErrors.containsKey("discount"),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("quote_discount_percent_input")
@@ -4808,7 +4817,7 @@ fun QuotationBuilderScreen(
                         isError = quoteErrors.containsKey("notes"),
                         minLines = 1,
                         maxLines = 4,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("quote_notes_input")
@@ -5172,6 +5181,7 @@ fun QuotationBuilderScreen(
         )
         DatePickerDialog(
             onDismissRequest = { showValidUntilDatePicker = false },
+            shape = RoundedCornerShape(20.dp),
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -5548,12 +5558,14 @@ fun QuotationDetailPreviewDialog(
                                         FilterChip(
                                             selected = showAsInvoice,
                                             onClick = { showAsInvoice = true },
+                                            shape = RoundedCornerShape(10.dp),
                                             label = { Text("${strings.quote.invoiceView} (${quotation.invoiceNumber})", fontSize = 12.sp) },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         )
                                         FilterChip(
                                             selected = !showAsInvoice,
                                             onClick = { showAsInvoice = false },
+                                            shape = RoundedCornerShape(10.dp),
                                             label = { Text("${strings.quote.quoteView} (${quotation.quoteNumber})", fontSize = 12.sp) },
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         )
@@ -5562,6 +5574,7 @@ fun QuotationDetailPreviewDialog(
                                         FilterChip(
                                             selected = onlyShowHeaderFooter,
                                             onClick = { onlyShowHeaderFooter = true },
+                                            shape = RoundedCornerShape(10.dp),
                                             label = { Text("Only Header & Footer", fontSize = 12.sp) },
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
@@ -5570,6 +5583,7 @@ fun QuotationDetailPreviewDialog(
                                         FilterChip(
                                             selected = !onlyShowHeaderFooter,
                                             onClick = { onlyShowHeaderFooter = false },
+                                            shape = RoundedCornerShape(10.dp),
                                             label = { Text("Show Company Name", fontSize = 12.sp) },
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
@@ -5791,7 +5805,7 @@ fun QuotationDetailPreviewDialog(
             ) {
                 if (layoutMetrics.exceedsSinglePage) {
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
                             width = if (fitToSinglePage) 1.5.dp else 1.dp,
@@ -5834,6 +5848,7 @@ fun QuotationDetailPreviewDialog(
                                 FilterChip(
                                     selected = fitToSinglePage,
                                     onClick = { fitToSinglePage = !fitToSinglePage },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = {
                                         Text(
                                             text = "Make 1 Page (Custom Format)",
@@ -5848,6 +5863,7 @@ fun QuotationDetailPreviewDialog(
                                 FilterChip(
                                     selected = !fitToSinglePage,
                                     onClick = { fitToSinglePage = false },
+                                    shape = RoundedCornerShape(10.dp),
                                     label = {
                                         Text(
                                             text = "${layoutMetrics.standardPageCount} Pages (A4)",
@@ -5865,7 +5881,7 @@ fun QuotationDetailPreviewDialog(
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = PureWhite,
                     border = BorderStroke(1.dp, Ink200),
                     shadowElevation = 3.dp,

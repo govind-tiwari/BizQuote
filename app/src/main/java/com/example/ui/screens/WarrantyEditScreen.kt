@@ -492,7 +492,7 @@ fun WarrantyEditScreen(
         ) {
             // 7-Day Edit Window Status / Lock Banner
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = if (isEditable) semantic.infoContainer else semantic.dangerContainer,
                 border = BorderStroke(1.dp, if (isEditable) semantic.infoBorder else semantic.dangerBorder),
                 modifier = Modifier
@@ -580,6 +580,7 @@ fun WarrantyEditScreen(
                         label = { Text("Original Invoice Number") },
                         placeholder = { Text("e.g., INV-2026-001 (Optional)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -603,6 +604,7 @@ fun WarrantyEditScreen(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 isError = quantityError != null,
+                                shape = RoundedCornerShape(12.dp),
                                 colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -622,6 +624,7 @@ fun WarrantyEditScreen(
                                 placeholder = { Text("pcs, kg, sq/ft") },
                                 singleLine = true,
                                 isError = unitError != null,
+                                shape = RoundedCornerShape(12.dp),
                                 colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -648,6 +651,7 @@ fun WarrantyEditScreen(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 isError = rateError != null,
+                                shape = RoundedCornerShape(12.dp),
                                 colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -668,6 +672,7 @@ fun WarrantyEditScreen(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 isError = taxError != null,
+                                shape = RoundedCornerShape(12.dp),
                                 colors = fieldColors,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -689,6 +694,7 @@ fun WarrantyEditScreen(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         isError = amountError != null,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -754,6 +760,7 @@ fun WarrantyEditScreen(
                         label = { Text("Certificate Number *") },
                         singleLine = true,
                         isError = certNumberError != null,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -768,7 +775,7 @@ fun WarrantyEditScreen(
                         OutlinedButton(
                             onClick = { showIssueDatePicker = true },
                             enabled = inputsEnabled,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -790,7 +797,7 @@ fun WarrantyEditScreen(
                         OutlinedButton(
                             onClick = { showStartDatePicker = true },
                             enabled = inputsEnabled,
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                             modifier = Modifier
                                 .weight(1f)
@@ -844,6 +851,7 @@ fun WarrantyEditScreen(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             isError = durationError != null,
+                            shape = RoundedCornerShape(12.dp),
                             colors = fieldColors,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -945,6 +953,7 @@ fun WarrantyEditScreen(
                         label = { Text("${strings.customers.name} *") },
                         singleLine = true,
                         isError = customerNameError != null,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -958,6 +967,7 @@ fun WarrantyEditScreen(
                         enabled = inputsEnabled,
                         label = { Text("${strings.customers.companyName} (${strings.common.optional})") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -975,6 +985,7 @@ fun WarrantyEditScreen(
                             label = { Text(strings.customers.phone) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            shape = RoundedCornerShape(12.dp),
                             colors = fieldColors,
                             modifier = Modifier
                                 .weight(1f)
@@ -987,6 +998,7 @@ fun WarrantyEditScreen(
                             label = { Text(strings.customers.email) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                            shape = RoundedCornerShape(12.dp),
                             colors = fieldColors,
                             modifier = Modifier
                                 .weight(1f)
@@ -1005,6 +1017,7 @@ fun WarrantyEditScreen(
                         minLines = 2,
                         maxLines = 4,
                         isError = customerAddressError != null,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1059,6 +1072,7 @@ fun WarrantyEditScreen(
                         label = { Text("${strings.products.name} *") },
                         singleLine = true,
                         isError = productNameError != null,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1072,6 +1086,7 @@ fun WarrantyEditScreen(
                         enabled = inputsEnabled,
                         label = { Text("SKU / Model Code (Optional)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1085,6 +1100,7 @@ fun WarrantyEditScreen(
                         label = { Text("Product Description (Optional)") },
                         minLines = 2,
                         maxLines = 4,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1112,7 +1128,8 @@ fun WarrantyEditScreen(
                         Text(
                             text = "5. Warranty Conditions (${editableClauses.size}/30)",
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
                         )
                         TextButton(
                             onClick = { showAddTermDialog = true },
@@ -1291,6 +1308,7 @@ fun WarrantyEditScreen(
                             label = { Text("Add Warranty Condition") },
                             placeholder = { Text("Enter warranty condition...") },
                             maxLines = 3,
+                            shape = RoundedCornerShape(12.dp),
                             colors = fieldColors,
                             modifier = Modifier
                                 .weight(1f)
@@ -1331,7 +1349,7 @@ fun WarrantyEditScreen(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = "6. Serial Number / Notes (Optional)",
@@ -1345,6 +1363,7 @@ fun WarrantyEditScreen(
                         label = { Text(strings.warranty.serialNumber) },
                         minLines = 2,
                         maxLines = 4,
+                        shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1461,7 +1480,7 @@ fun WarrantyEditScreen(
                     onSaveChanges(warranty, draft)
                 },
                 enabled = isEditable && !isSubmitting,
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
@@ -1498,6 +1517,7 @@ fun WarrantyEditScreen(
         )
         DatePickerDialog(
             onDismissRequest = { showIssueDatePicker = false },
+            shape = RoundedCornerShape(20.dp),
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1523,6 +1543,7 @@ fun WarrantyEditScreen(
         )
         DatePickerDialog(
             onDismissRequest = { showStartDatePicker = false },
+            shape = RoundedCornerShape(20.dp),
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -1818,6 +1839,7 @@ fun WarrantyEditScreen(
                             editingClauseIndex = null
                         }
                     },
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("warranty_edit_clause_dialog_save")
@@ -1834,6 +1856,7 @@ fun WarrantyEditScreen(
                 minLines = 3,
                 maxLines = 6,
                 isError = draftError != null,
+                shape = RoundedCornerShape(12.dp),
                 colors = bizQuoteOutlinedTextFieldColors(),
                 modifier = Modifier
                     .fillMaxWidth()

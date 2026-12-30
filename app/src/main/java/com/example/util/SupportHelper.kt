@@ -26,6 +26,8 @@ object SupportHelper {
     const val WHATSAPP_BASE_URL = "https://wa.me/919934309053"
     const val PHONE_DISPLAY = "7903603102"
     const val PHONE_TEL_URL = "tel:7903603102"
+    const val SUPPORT_EMAIL = "support@whishpertales.store"
+    const val SUPPORT_EMAIL_MAILTO_URL = "mailto:$SUPPORT_EMAIL"
 
     fun categoryTitle(category: SupportCategory, strings: AppStrings): String {
         val s = strings.support
@@ -102,4 +104,24 @@ object SupportHelper {
     }
 
     fun buildTelUrl(): String = PHONE_TEL_URL
+
+    fun buildEmailUrl(
+        subject: String = "",
+        body: String = ""
+    ): String {
+        val params = mutableListOf<String>()
+        if (subject.isNotBlank()) {
+            val encodedSubject = URLEncoder.encode(subject.trim(), "UTF-8").replace("+", "%20")
+            params.add("subject=$encodedSubject")
+        }
+        if (body.isNotBlank()) {
+            val encodedBody = URLEncoder.encode(body.trim(), "UTF-8").replace("+", "%20")
+            params.add("body=$encodedBody")
+        }
+        return if (params.isEmpty()) {
+            SUPPORT_EMAIL_MAILTO_URL
+        } else {
+            "$SUPPORT_EMAIL_MAILTO_URL?${params.joinToString("&")}"
+        }
+    }
 }

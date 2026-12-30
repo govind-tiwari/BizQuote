@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +31,7 @@ import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Phone
@@ -178,52 +178,67 @@ fun ContactSupportScreen(
 
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                         val useRow = maxWidth >= 560.dp
-                        if (useRow) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                DirectContactCard(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("support_whatsapp_card"),
-                                    icon = Icons.AutoMirrored.Rounded.Chat,
-                                    accentColor = WhatsAppEmerald600,
-                                    title = s.whatsappTitle,
-                                    contactValue = SupportHelper.WHATSAPP_DISPLAY,
-                                    subtitle = s.whatsappSubtitle,
-                                    actionLabel = s.whatsappAction,
-                                    isPrimary = true,
-                                    onClick = {
-                                        onOpenExternalUrl(
-                                            Intent.ACTION_VIEW,
-                                            SupportHelper.WHATSAPP_BASE_URL,
-                                            s.whatsappUnavailable
-                                        )
-                                    }
-                                )
-                                DirectContactCard(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("support_call_card"),
-                                    icon = Icons.Rounded.Phone,
-                                    accentColor = MaterialTheme.colorScheme.primary,
-                                    title = s.callTitle,
-                                    contactValue = SupportHelper.PHONE_DISPLAY,
-                                    subtitle = s.callSubtitle,
-                                    actionLabel = s.callAction,
-                                    isPrimary = false,
-                                    onClick = {
-                                        onOpenExternalUrl(
-                                            Intent.ACTION_DIAL,
-                                            SupportHelper.buildTelUrl(),
-                                            s.callUnavailable
-                                        )
-                                    }
-                                )
+                        val openWhatsApp = {
+                            onOpenExternalUrl(
+                                Intent.ACTION_VIEW,
+                                SupportHelper.WHATSAPP_BASE_URL,
+                                s.whatsappUnavailable
+                            )
+                        }
+                        val openCall = {
+                            onOpenExternalUrl(
+                                Intent.ACTION_DIAL,
+                                SupportHelper.buildTelUrl(),
+                                s.callUnavailable
+                            )
+                        }
+                        val openEmail = {
+                            val subject = if (appVersion.isNotBlank()) {
+                                "BizQuote Support (version ${appVersion.trim()})"
+                            } else {
+                                "BizQuote Support"
                             }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            onOpenExternalUrl(
+                                Intent.ACTION_SENDTO,
+                                SupportHelper.buildEmailUrl(subject = subject),
+                                s.emailUnavailable
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (useRow) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    DirectContactCard(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("support_whatsapp_card"),
+                                        icon = Icons.AutoMirrored.Rounded.Chat,
+                                        accentColor = WhatsAppEmerald600,
+                                        title = s.whatsappTitle,
+                                        contactValue = SupportHelper.WHATSAPP_DISPLAY,
+                                        subtitle = s.whatsappSubtitle,
+                                        actionLabel = s.whatsappAction,
+                                        isPrimary = true,
+                                        onClick = openWhatsApp
+                                    )
+                                    DirectContactCard(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("support_call_card"),
+                                        icon = Icons.Rounded.Phone,
+                                        accentColor = MaterialTheme.colorScheme.primary,
+                                        title = s.callTitle,
+                                        contactValue = SupportHelper.PHONE_DISPLAY,
+                                        subtitle = s.callSubtitle,
+                                        actionLabel = s.callAction,
+                                        isPrimary = false,
+                                        onClick = openCall
+                                    )
+                                }
+                            } else {
                                 DirectContactCard(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -235,13 +250,7 @@ fun ContactSupportScreen(
                                     subtitle = s.whatsappSubtitle,
                                     actionLabel = s.whatsappAction,
                                     isPrimary = true,
-                                    onClick = {
-                                        onOpenExternalUrl(
-                                            Intent.ACTION_VIEW,
-                                            SupportHelper.WHATSAPP_BASE_URL,
-                                            s.whatsappUnavailable
-                                        )
-                                    }
+                                    onClick = openWhatsApp
                                 )
                                 DirectContactCard(
                                     modifier = Modifier
@@ -254,15 +263,23 @@ fun ContactSupportScreen(
                                     subtitle = s.callSubtitle,
                                     actionLabel = s.callAction,
                                     isPrimary = false,
-                                    onClick = {
-                                        onOpenExternalUrl(
-                                            Intent.ACTION_DIAL,
-                                            SupportHelper.buildTelUrl(),
-                                            s.callUnavailable
-                                        )
-                                    }
+                                    onClick = openCall
                                 )
                             }
+
+                            DirectContactCard(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("support_email_card"),
+                                icon = Icons.Rounded.Email,
+                                accentColor = MaterialTheme.colorScheme.primary,
+                                title = s.emailTitle,
+                                contactValue = SupportHelper.SUPPORT_EMAIL,
+                                subtitle = s.emailSubtitle,
+                                actionLabel = s.emailAction,
+                                isPrimary = false,
+                                onClick = openEmail
+                            )
                         }
                     }
                 }
@@ -517,7 +534,7 @@ fun ContactSupportScreen(
                                         .fillMaxWidth()
                                         .heightIn(min = 50.dp)
                                         .testTag("support_send_whatsapp_btn"),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = WhatsAppEmerald600,
                                         contentColor = Color.White
@@ -547,7 +564,7 @@ fun ContactSupportScreen(
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
                                         .testTag("support_call_btn"),
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     border = BorderStroke(
                                         1.dp,
                                         MaterialTheme.colorScheme.outline
@@ -561,6 +578,43 @@ fun ContactSupportScreen(
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "${s.callAction} • ${SupportHelper.PHONE_DISPLAY}",
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                }
+
+                                OutlinedButton(
+                                    onClick = {
+                                        val subject = "BizQuote Support - ${SupportHelper.categoryTitle(activeCategory, strings)}"
+                                        onOpenExternalUrl(
+                                            Intent.ACTION_SENDTO,
+                                            SupportHelper.buildEmailUrl(
+                                                subject = subject,
+                                                body = previewText
+                                            ),
+                                            s.emailUnavailable
+                                        )
+                                        onNotify(s.noAutoSendNote)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("support_email_btn"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Email,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "${s.emailAction} • ${SupportHelper.SUPPORT_EMAIL}",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         fontWeight = FontWeight.Medium
                                     )
                                 }
@@ -589,9 +643,8 @@ private fun DirectContactCard(
     onClick: () -> Unit
 ) {
     Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = modifier,
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
@@ -707,11 +760,10 @@ private fun SupportCategoryCard(
     onClick: () -> Unit
 ) {
     Surface(
+        onClick = onClick,
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("support_category_${category.name}")
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick),
+            .testTag("support_category_${category.name}"),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)

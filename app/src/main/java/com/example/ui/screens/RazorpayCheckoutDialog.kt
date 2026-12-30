@@ -380,8 +380,9 @@ fun RazorpayPlansAndCheckoutDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .padding(vertical = 16.dp)
@@ -432,14 +433,18 @@ fun RazorpayPlansAndCheckoutDialog(
                                 )
                                 Surface(
                                     color = if (isLiveMode) semanticColors.successContainer else semanticColors.infoContainer,
-                                    shape = RoundedCornerShape(99.dp)
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isLiveMode) semanticColors.successBorder else semanticColors.infoBorder
+                                    ),
+                                    shape = RoundedCornerShape(8.dp)
                                 ) {
                                     Text(
                                         text = modeBadgeLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isLiveMode) semanticColors.onSuccessContainer else semanticColors.onInfoContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -478,7 +483,7 @@ fun RazorpayPlansAndCheckoutDialog(
 
                 // Plan 1: ₹100 / 30 Days Monthly Premium (Unlimited Quotes + Warranties + Premium Identity)
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = if (isMonthlySelected) {
                         MaterialTheme.colorScheme.primaryContainer
                     } else {
@@ -571,7 +576,7 @@ fun RazorpayPlansAndCheckoutDialog(
                 // Plan 2: ₹10 / Quotation Non-Expiring Credit Packs (1, 2, 5, 10)
                 val isPerQuoteSelected = selectedPlan == RazorpayPaymentClient.PLAN_PER_QUOTATION
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(16.dp),
                     color = if (isPerQuoteSelected) {
                         semanticColors.successContainer.copy(alpha = 0.45f)
                     } else {
@@ -660,6 +665,7 @@ fun RazorpayPlansAndCheckoutDialog(
                                     FilterChip(
                                         selected = perQuoteQuantity == count,
                                         enabled = !isInProgress,
+                                        shape = RoundedCornerShape(10.dp),
                                         onClick = {
                                             perQuoteQuantity = count
                                             ProductAnalytics.track(

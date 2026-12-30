@@ -75,13 +75,13 @@ val DarkSemanticStatusColors = SemanticStatusColors(
 val LocalBizQuoteAppearance = staticCompositionLocalOf { UserAppearanceState.DEFAULT }
 val LocalSemanticStatusColors = staticCompositionLocalOf { LightSemanticStatusColors }
 
-// Figma UI Reference Radii: Card = 16dp, Input/Button = 12dp, Pill = 50%
+// Canonical shape scale: Badges/Chips/InnerTabs = 8dp, Inputs/Buttons = 12dp, Cards/Surfaces = 16dp, Dialogs = 20dp
 val BizQuoteShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(16.dp),
-    extraLarge = RoundedCornerShape(22.dp)
+    extraLarge = RoundedCornerShape(20.dp)
 )
 
 @Composable

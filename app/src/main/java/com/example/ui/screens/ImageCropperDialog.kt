@@ -176,7 +176,7 @@ fun ImageCropperDialog(
             val canvasHeight = (maxHeight * 0.42f).coerceIn(170.dp, 310.dp)
 
             Card(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
                 modifier = Modifier
@@ -247,6 +247,7 @@ fun ImageCropperDialog(
                             val isSelected = selectedPreset == preset
                             FilterChip(
                                 selected = isSelected,
+                                shape = RoundedCornerShape(10.dp),
                                 onClick = {
                                     selectedPreset = preset
                                     applyAspectPreset(preset, workingBitmap)

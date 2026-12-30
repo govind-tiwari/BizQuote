@@ -885,7 +885,7 @@ private fun ThemeSwatchCard(
 
     Surface(
         onClick = onSelectPreview,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = surfaceColor,
         border = BorderStroke(
             width = if (isSelectedForPreview) 2.dp else 1.dp,
@@ -996,7 +996,7 @@ private fun ThemeLivePreviewBox(
     val borderColor = parseHexColorOrDefault(theme.borderHex, Color(0xFFE4E4E7))
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = bgColor,
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
@@ -1103,6 +1103,7 @@ private fun CustomThemeEditorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
             Text(
@@ -1128,6 +1129,7 @@ private fun CustomThemeEditorDialog(
                     label = { Text("Theme Name *") },
                     placeholder = { Text("e.g., Studio Cobalt") },
                     singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("custom_theme_name_input")
@@ -1214,7 +1216,10 @@ private fun CustomThemeEditorDialog(
                         errorMsg = err.message ?: "Check the color hex values and theme name."
                     }
                 },
-                modifier = Modifier.testTag("save_custom_theme_button")
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("save_custom_theme_button")
             ) {
                 Text("Save & Apply")
             }
@@ -1239,6 +1244,7 @@ private fun ColorTokenHexField(
             onValueChange = onChange,
             label = { Text(label) },
             singleLine = true,
+            shape = RoundedCornerShape(12.dp),
             isError = !validation.isValid,
             leadingIcon = {
                 Box(

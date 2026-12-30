@@ -77,7 +77,7 @@ fun PremiumIdentityBadge(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(8.dp),
         color = PremiumGoldSoftBg,
         border = BorderStroke(1.dp, PremiumGoldBorder.copy(alpha = 0.7f)),
         modifier = modifier.testTag(testTagValue)
@@ -122,7 +122,7 @@ fun PremiumExpiredBadge(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.testTag(testTagValue)
@@ -397,7 +397,7 @@ fun PlanEntitlementOverviewCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (entitlement.isPremiumActive) {
             PremiumGoldSoftBg.copy(alpha = 0.35f)
         } else {
@@ -418,7 +418,7 @@ fun PlanEntitlementOverviewCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Top Identity Row
@@ -666,6 +666,8 @@ fun QuotaLimitReachedDialog(
     val isWarrantyLimit = message.contains("warranty", ignoreCase = true)
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier.testTag("quota_limit_reached_dialog"),
         icon = {
             Surface(

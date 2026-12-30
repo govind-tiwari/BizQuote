@@ -110,6 +110,7 @@ fun DataBackupCenterDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(20.dp),
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -256,7 +257,7 @@ fun DataBackupAndCloudSectionCard(
     }
 
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
@@ -316,15 +317,10 @@ fun DataBackupAndCloudSectionCard(
             // 1. LOCAL STORAGE BACKUP & RESTORE
             // =========================================================================
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                        RoundedCornerShape(14.dp)
-                    )
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
@@ -524,15 +520,10 @@ fun DataBackupAndCloudSectionCard(
             // 2. CLOUD BACKUP & RESTORE (FIREBASE CLOUD SNAPSHOT VAULT)
             // =========================================================================
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                        RoundedCornerShape(14.dp)
-                    )
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier
@@ -576,6 +567,7 @@ fun DataBackupAndCloudSectionCard(
                         onValueChange = { cloudBackupLabel = it },
                         label = { Text("Snapshot Name (Optional)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("cloud_backup_label_input")
@@ -747,7 +739,7 @@ fun DataBackupAndCloudSectionCard(
                                                     emptySnapshotId = snap.id
                                                 }
                                             },
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(10.dp),
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)

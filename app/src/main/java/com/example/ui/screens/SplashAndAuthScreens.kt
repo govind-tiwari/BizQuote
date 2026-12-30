@@ -185,7 +185,7 @@ fun BizQuoteSplashScreen(onSplashFinished: () -> Unit) {
             modifier = Modifier.scale(scale.value)
         ) {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.primary,
                 shadowElevation = 6.dp,
                 modifier = Modifier.size(80.dp)
