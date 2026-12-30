@@ -26,17 +26,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.SupportAgent
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +65,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.platform.LocalFocusManager
+import com.example.ui.components.LeftEdgeBackSwipeBox
+import com.example.ui.components.nextFieldKeyboardActions
+import com.example.ui.components.nextFieldKeyboardOptions
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.WhatsAppEmerald600
@@ -91,6 +96,16 @@ fun ContactSupportScreen(
     var reason by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
 
+    val supportFocusManager = LocalFocusManager.current
+    LeftEdgeBackSwipeBox(
+        onBack = {
+            if (selectedCategory != null) {
+                selectedCategory = null
+            } else {
+                onBack()
+            }
+        }
+    ) {
     Scaffold(
         modifier = Modifier
             .fillMaxSize()
@@ -118,7 +133,7 @@ fun ContactSupportScreen(
                         }
                     }) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = s.backToCategories
                         )
                     }
@@ -141,6 +156,7 @@ fun ContactSupportScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 760.dp)
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -171,7 +187,7 @@ fun ContactSupportScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("support_whatsapp_card"),
-                                    icon = Icons.AutoMirrored.Filled.Chat,
+                                    icon = Icons.AutoMirrored.Rounded.Chat,
                                     accentColor = WhatsAppEmerald600,
                                     title = s.whatsappTitle,
                                     contactValue = SupportHelper.WHATSAPP_DISPLAY,
@@ -190,7 +206,7 @@ fun ContactSupportScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("support_call_card"),
-                                    icon = Icons.Default.Phone,
+                                    icon = Icons.Rounded.Phone,
                                     accentColor = MaterialTheme.colorScheme.primary,
                                     title = s.callTitle,
                                     contactValue = SupportHelper.PHONE_DISPLAY,
@@ -212,7 +228,7 @@ fun ContactSupportScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("support_whatsapp_card"),
-                                    icon = Icons.AutoMirrored.Filled.Chat,
+                                    icon = Icons.AutoMirrored.Rounded.Chat,
                                     accentColor = WhatsAppEmerald600,
                                     title = s.whatsappTitle,
                                     contactValue = SupportHelper.WHATSAPP_DISPLAY,
@@ -231,7 +247,7 @@ fun ContactSupportScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("support_call_card"),
-                                    icon = Icons.Default.Phone,
+                                    icon = Icons.Rounded.Phone,
                                     accentColor = MaterialTheme.colorScheme.primary,
                                     title = s.callTitle,
                                     contactValue = SupportHelper.PHONE_DISPLAY,
@@ -303,7 +319,7 @@ fun ContactSupportScreen(
                                 modifier = Modifier.align(Alignment.Start)
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -363,6 +379,8 @@ fun ContactSupportScreen(
                                             label = { Text(s.customFeatureLabel) },
                                             placeholder = { Text(s.customFeatureHint) },
                                             singleLine = true,
+                                            keyboardOptions = nextFieldKeyboardOptions(),
+                                            keyboardActions = nextFieldKeyboardActions(supportFocusManager),
                                             shape = RoundedCornerShape(12.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -456,7 +474,7 @@ fun ContactSupportScreen(
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Info,
+                                        imageVector = Icons.Rounded.Info,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
                                         modifier = Modifier
@@ -506,7 +524,7 @@ fun ContactSupportScreen(
                                     )
                                 ) {
                                     Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Send,
+                                        imageVector = Icons.AutoMirrored.Rounded.Send,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -536,7 +554,7 @@ fun ContactSupportScreen(
                                     )
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Phone,
+                                        imageVector = Icons.Rounded.Phone,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -554,6 +572,7 @@ fun ContactSupportScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
     }
 }
 
@@ -739,7 +758,7 @@ private fun SupportCategoryCard(
             }
 
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -748,9 +767,9 @@ private fun SupportCategoryCard(
 }
 
 private fun categoryIcon(category: SupportCategory): ImageVector = when (category) {
-    SupportCategory.FEATURE_CUSTOMIZATION -> Icons.Default.Tune
-    SupportCategory.NEW_FEATURE_SUGGESTION -> Icons.Default.Lightbulb
-    SupportCategory.TECHNICAL_ISSUE -> Icons.Default.BugReport
-    SupportCategory.GENERAL_QUERY -> Icons.AutoMirrored.Filled.HelpOutline
-    SupportCategory.OTHER_ASSISTANCE -> Icons.Default.SupportAgent
+    SupportCategory.FEATURE_CUSTOMIZATION -> Icons.Rounded.Tune
+    SupportCategory.NEW_FEATURE_SUGGESTION -> Icons.Rounded.Lightbulb
+    SupportCategory.TECHNICAL_ISSUE -> Icons.Rounded.BugReport
+    SupportCategory.GENERAL_QUERY -> Icons.AutoMirrored.Rounded.HelpOutline
+    SupportCategory.OTHER_ASSISTANCE -> Icons.Rounded.SupportAgent
 }

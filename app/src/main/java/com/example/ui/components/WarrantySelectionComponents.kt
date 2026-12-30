@@ -44,6 +44,7 @@ import com.example.data.QuotaPolicyHelper
  * Tapping opens a clean selectable modal list with all available duration options
  * (1 Year, 2 Years, 3 Years, 5 Years, Custom).
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun WarrantyDurationSelectorField(
     selectedDurationYears: Int,
@@ -128,17 +129,28 @@ fun WarrantyDurationSelectorField(
     }
 
     if (showPicker) {
-        AlertDialog(
+        val sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { showPicker = false },
-            modifier = Modifier.testTag(dialogTestTag),
-            title = {
+            sheetState = sheetState,
+            dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle() },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            modifier = Modifier.testTag(dialogTestTag)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "Select Warranty Duration",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
-            },
-            text = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -170,16 +182,17 @@ fun WarrantyDurationSelectorField(
                         }
                     )
                 }
-            },
-            confirmButton = {
                 TextButton(
                     onClick = { showPicker = false },
-                    modifier = Modifier.testTag("${dialogTestTag}_close")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("${dialogTestTag}_close")
                 ) {
                     Text("Close")
                 }
             }
-        )
+        }
     }
 }
 

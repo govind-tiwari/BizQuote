@@ -39,15 +39,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -97,16 +97,39 @@ import com.example.data.Product
 import com.example.data.TermCondition
 import com.example.data.TermStyleHelper
 import com.example.data.UiState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalFocusManager
 import com.example.ui.components.ActionableErrorCard
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
 import com.example.ui.components.KeyboardSafeFormDialog
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import com.example.ui.components.GlidingSegmentedTabs
+import com.example.ui.components.GlidingTabItem
+import com.example.ui.components.HeartBurstIconButton
 import com.example.ui.components.SkeletonCardList
+import com.example.ui.components.ThumbZoneSearchDock
+import com.example.ui.components.UndoDeleteBanner
 import com.example.ui.components.bizQuoteOutlinedTextFieldColors
+import com.example.ui.components.doneFieldKeyboardActions
+import com.example.ui.components.doneFieldKeyboardOptions
+import com.example.ui.components.elasticEndBounce
+import com.example.ui.components.nextFieldKeyboardActions
+import com.example.ui.components.nextFieldKeyboardOptions
+import com.example.ui.components.rememberUndoDeleteController
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.AppHaptics
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.ContrastUtils
 import com.example.ui.theme.Ink950
 import com.example.ui.theme.LocalSemanticStatusColors
+import com.example.ui.theme.tactilePress
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import com.example.util.FormValidators
 import com.example.util.PdfAndWhatsAppHelper
 
@@ -133,7 +156,11 @@ fun CustomersCrudScreen(
     var searchQuery by remember { mutableStateOf("") }
     var editingCustomer by remember { mutableStateOf<Customer?>(null) }
     var customerEditorSession by remember { mutableStateOf(0) }
-    var customerPendingDelete by remember { mutableStateOf<Customer?>(null) }
+    val customerUndoController = rememberUndoDeleteController<Customer>(
+        idOf = { it.id },
+        labelOf = { it.name },
+        onCommitDelete = { onDeleteCustomer(it.id) }
+    )
 
     val customersList = (customersState as? UiState.Success)?.data ?: emptyList()
 
@@ -198,57 +225,18 @@ fun CustomersCrudScreen(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
 
+        val customersFocusManager = LocalFocusManager.current
+        val customersListState = rememberLazyListState()
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 16.dp)
         ) {
-            Spacer(Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(
-                        strings.customers.searchPlaceholder,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        Icons.Default.Search,
-                        contentDescription = strings.common.search,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(
-                            onClick = { searchQuery = "" },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("clear_customers_search_button")
-                        ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = strings.common.clear,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = bizQuoteOutlinedTextFieldColors(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("search_customers_input")
-            )
-
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             when (customersState) {
                 is UiState.Loading -> {
@@ -266,15 +254,17 @@ fun CustomersCrudScreen(
                     }
                 }
                 is UiState.Success -> {
-                    val filtered = remember(customersState.data, searchQuery) {
+                    val filtered = remember(customersState.data, searchQuery, customerUndoController.pendingId) {
                         customersState.data.filter {
-                            searchQuery.isBlank() ||
-                                it.name.contains(searchQuery, ignoreCase = true) ||
-                                it.companyName.contains(searchQuery, ignoreCase = true) ||
-                                it.phone.contains(searchQuery, ignoreCase = true) ||
-                                it.email.contains(searchQuery, ignoreCase = true) ||
-                                it.address.contains(searchQuery, ignoreCase = true) ||
-                                it.taxId.contains(searchQuery, ignoreCase = true)
+                            it.id != customerUndoController.pendingId && (
+                                searchQuery.isBlank() ||
+                                    it.name.contains(searchQuery, ignoreCase = true) ||
+                                    it.companyName.contains(searchQuery, ignoreCase = true) ||
+                                    it.phone.contains(searchQuery, ignoreCase = true) ||
+                                    it.email.contains(searchQuery, ignoreCase = true) ||
+                                    it.address.contains(searchQuery, ignoreCase = true) ||
+                                    it.taxId.contains(searchQuery, ignoreCase = true)
+                                )
                         }
                     }
 
@@ -297,7 +287,9 @@ fun CustomersCrudScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(bottom = 96.dp),
+                            state = customersListState,
+                            modifier = Modifier.elasticEndBounce(),
+                            contentPadding = PaddingValues(bottom = 140.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(filtered, key = { it.id }) { customer ->
@@ -408,7 +400,7 @@ fun CustomersCrudScreen(
                                             }
 
                                             Surface(
-                                                onClick = { customerPendingDelete = customer },
+                                                onClick = { customerUndoController.scheduleDelete(customer) },
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = MaterialTheme.colorScheme.errorContainer,
                                                 modifier = Modifier
@@ -435,6 +427,35 @@ fun CustomersCrudScreen(
                 }
             }
         }
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .imePadding()
+        ) {
+            UndoDeleteBanner(
+                controller = customerUndoController,
+                testTagValue = "customer_undo_delete_banner",
+                modifier = Modifier.padding(bottom = AppSpacing.sm)
+            )
+            BackToTopButton(
+                listState = customersListState,
+                testTagValue = "customers_back_to_top_button",
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(end = 16.dp, bottom = 6.dp)
+            )
+            ThumbZoneSearchDock(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = strings.customers.searchPlaceholder,
+                searchInputTestTag = "search_customers_input",
+                clearButtonTestTag = "clear_customers_search_button",
+                focusManager = customersFocusManager,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        }
     }
 
     editingCustomer?.let { target ->
@@ -458,23 +479,6 @@ fun CustomersCrudScreen(
         )
     }
 
-    customerPendingDelete?.let { target ->
-        DestructiveConfirmationDialog(
-            title = strings.customers.deleteConfirmTitle,
-            message = strings.customers.deleteConfirmMessage,
-            affectedItemLabel = listOfNotNull(
-                target.name,
-                target.companyName.takeIf { it.isNotBlank() }
-            ).joinToString(" · "),
-            confirmButtonText = strings.common.delete,
-            isProcessing = isBusy,
-            onConfirm = {
-                onDeleteCustomer(target.id)
-                customerPendingDelete = null
-            },
-            onDismiss = { customerPendingDelete = null }
-        )
-    }
 }
 
 @Composable
@@ -483,17 +487,25 @@ private fun CustomerCardAction(
     testTagValue: String,
     onClick: () -> Unit
 ) {
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        onClick = {
+            AppHaptics.tick(view, haptic)
+            onClick()
+        },
+        interactionSource = interaction,
+        shape = RoundedCornerShape(AppRadius.md),
         color = MaterialTheme.colorScheme.surfaceVariant,
         modifier = Modifier
             .heightIn(min = 48.dp)
+            .tactilePress(interaction)
             .testTag(testTagValue)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm)
         ) {
             Text(
                 text = text,
@@ -597,13 +609,16 @@ fun CustomerEditorDialog(
             }
         }
     ) {
+        val customerFormFocus = LocalFocusManager.current
         OutlinedTextField(
             value = name,
             onValueChange = { name = it; revalidateIfAttempted() },
             label = { Text("${strings.customers.name} *") },
-            leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
             isError = fieldErrors.containsKey("name"),
             singleLine = true,
+            keyboardOptions = nextFieldKeyboardOptions(),
+            keyboardActions = nextFieldKeyboardActions(customerFormFocus),
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
             modifier = Modifier.fillMaxWidth().testTag("customer_name_input")
@@ -614,9 +629,11 @@ fun CustomerEditorDialog(
             value = companyName,
             onValueChange = { companyName = it; revalidateIfAttempted() },
             label = { Text("${strings.customers.companyName} (${strings.common.optional})") },
-            leadingIcon = { Icon(Icons.Default.Business, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.Business, contentDescription = null) },
             isError = fieldErrors.containsKey("companyName"),
             singleLine = true,
+            keyboardOptions = nextFieldKeyboardOptions(),
+            keyboardActions = nextFieldKeyboardActions(customerFormFocus),
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
             modifier = Modifier.fillMaxWidth()
@@ -627,9 +644,10 @@ fun CustomerEditorDialog(
             value = phone,
             onValueChange = { phone = it; revalidateIfAttempted() },
             label = { Text("${strings.customers.phone} (${strings.common.optional})") },
-            leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
+            leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
             isError = fieldErrors.containsKey("phone"),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+            keyboardOptions = nextFieldKeyboardOptions(KeyboardType.Phone),
+            keyboardActions = nextFieldKeyboardActions(customerFormFocus),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
@@ -642,7 +660,8 @@ fun CustomerEditorDialog(
             onValueChange = { email = it; revalidateIfAttempted() },
             label = { Text("${strings.customers.email} (${strings.common.optional})") },
             isError = fieldErrors.containsKey("email"),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            keyboardOptions = nextFieldKeyboardOptions(KeyboardType.Email),
+            keyboardActions = nextFieldKeyboardActions(customerFormFocus),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
@@ -668,6 +687,8 @@ fun CustomerEditorDialog(
             label = { Text("${strings.customers.taxId} (${strings.common.optional})") },
             isError = fieldErrors.containsKey("taxId"),
             singleLine = true,
+            keyboardOptions = doneFieldKeyboardOptions(),
+            keyboardActions = doneFieldKeyboardActions(customerFormFocus),
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
             modifier = Modifier.fillMaxWidth().testTag("customer_tax_id_input")
@@ -705,7 +726,11 @@ fun ProductsCrudScreen(
     var searchQuery by remember { mutableStateOf("") }
     var editingProduct by remember { mutableStateOf<Product?>(null) }
     var productEditorSession by remember { mutableStateOf(0) }
-    var productPendingDelete by remember { mutableStateOf<Product?>(null) }
+    val productUndoController = rememberUndoDeleteController<Product>(
+        idOf = { it.id },
+        labelOf = { it.name },
+        onCommitDelete = { onDeleteProduct(it.id) }
+    )
 
     val productsList = (productsState as? UiState.Success)?.data ?: emptyList()
     val fontScale = LocalDensity.current.fontScale
@@ -848,60 +873,19 @@ fun ProductsCrudScreen(
                     .weight(1f),
                 contentAlignment = Alignment.TopCenter
             ) {
-                Column(
+                val productsFocusManager = LocalFocusManager.current
+                val productsListState = rememberLazyListState()
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 1040.dp)
+                ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
                         .padding(horizontal = horizontalPad)
                 ) {
-                    Spacer(Modifier.height(12.dp))
-
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = {
-                            Text(
-                                text = strings.products.searchPlaceholder,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = strings.common.search,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotBlank()) {
-                                IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("clear_products_search_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = strings.common.clear,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = bizQuoteOutlinedTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("search_products_input")
-                    )
-
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     when (productsState) {
                         is UiState.Loading -> {
@@ -919,13 +903,15 @@ fun ProductsCrudScreen(
                             }
                         }
                         is UiState.Success -> {
-                            val filtered = remember(productsState.data, searchQuery) {
+                            val filtered = remember(productsState.data, searchQuery, productUndoController.pendingId) {
                                 productsState.data.filter {
-                                    searchQuery.isBlank() ||
-                                        it.name.contains(searchQuery, ignoreCase = true) ||
-                                        it.description.contains(searchQuery, ignoreCase = true) ||
-                                        it.unit.contains(searchQuery, ignoreCase = true) ||
-                                        it.sku.contains(searchQuery, ignoreCase = true)
+                                    it.id != productUndoController.pendingId && (
+                                        searchQuery.isBlank() ||
+                                            it.name.contains(searchQuery, ignoreCase = true) ||
+                                            it.description.contains(searchQuery, ignoreCase = true) ||
+                                            it.unit.contains(searchQuery, ignoreCase = true) ||
+                                            it.sku.contains(searchQuery, ignoreCase = true)
+                                        )
                                 }
                             }
 
@@ -948,10 +934,12 @@ fun ProductsCrudScreen(
                                 }
                             } else {
                                 LazyColumn(
-                                    contentPadding = PaddingValues(bottom = 96.dp),
+                                    state = productsListState,
+                                    contentPadding = PaddingValues(bottom = 140.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .elasticEndBounce()
                                         .testTag("products_catalog_list")
                                 ) {
                                     if (isWideLayout) {
@@ -971,7 +959,7 @@ fun ProductsCrudScreen(
                                                         currencySymbol = currencySymbol,
                                                         compactPriceStack = fontScale >= 1.3f,
                                                         onEdit = { productEditorSession++; editingProduct = product },
-                                                        onDelete = { productPendingDelete = product },
+                                                        onDelete = { productUndoController.scheduleDelete(product) },
                                                         modifier = Modifier.weight(1f)
                                                     )
                                                 }
@@ -987,7 +975,7 @@ fun ProductsCrudScreen(
                                                 currencySymbol = currencySymbol,
                                                 compactPriceStack = isUltraNarrow,
                                                 onEdit = { productEditorSession++; editingProduct = product },
-                                                onDelete = { productPendingDelete = product },
+                                                onDelete = { productUndoController.scheduleDelete(product) },
                                                 modifier = Modifier.fillMaxWidth()
                                             )
                                         }
@@ -996,6 +984,35 @@ fun ProductsCrudScreen(
                             }
                         }
                     }
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .imePadding()
+                ) {
+                    UndoDeleteBanner(
+                        controller = productUndoController,
+                        testTagValue = "product_undo_delete_banner",
+                        modifier = Modifier.padding(bottom = AppSpacing.sm)
+                    )
+                    BackToTopButton(
+                        listState = productsListState,
+                        testTagValue = "products_back_to_top_button",
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .padding(end = 16.dp, bottom = 6.dp)
+                    )
+                    ThumbZoneSearchDock(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = strings.products.searchPlaceholder,
+                        searchInputTestTag = "search_products_input",
+                        clearButtonTestTag = "clear_products_search_button",
+                        focusManager = productsFocusManager,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
                 }
             }
         }
@@ -1023,20 +1040,6 @@ fun ProductsCrudScreen(
         )
     }
 
-    productPendingDelete?.let { target ->
-        DestructiveConfirmationDialog(
-            title = strings.products.deleteConfirmTitle,
-            message = strings.products.deleteConfirmMessage,
-            affectedItemLabel = "${target.name} (${PdfAndWhatsAppHelper.formatCurrency(target.rate, currencySymbol)} / ${target.unit})",
-            confirmButtonText = strings.common.delete,
-            isProcessing = isBusy,
-            onConfirm = {
-                onDeleteProduct(target.id)
-                productPendingDelete = null
-            },
-            onDismiss = { productPendingDelete = null }
-        )
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1354,6 +1357,7 @@ fun ProductEditorDialog(
         }
     ) {
         val dialogFontScale = LocalDensity.current.fontScale
+        val productFormFocus = LocalFocusManager.current
 
         OutlinedTextField(
             value = name,
@@ -1361,6 +1365,8 @@ fun ProductEditorDialog(
             label = { Text("${strings.products.name} *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             isError = fieldErrors.containsKey("name"),
             singleLine = true,
+            keyboardOptions = nextFieldKeyboardOptions(),
+            keyboardActions = nextFieldKeyboardActions(productFormFocus),
             shape = RoundedCornerShape(12.dp),
             colors = fieldColors,
             modifier = Modifier.fillMaxWidth().testTag("product_name_input")
@@ -1391,7 +1397,8 @@ fun ProductEditorDialog(
                         onValueChange = { rateText = it; revalidateIfAttempted() },
                         label = { Text("${strings.products.rate} ($currencySymbol) *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         isError = fieldErrors.containsKey("rate"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = nextFieldKeyboardOptions(KeyboardType.Decimal),
+                        keyboardActions = nextFieldKeyboardActions(productFormFocus),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
@@ -1402,7 +1409,8 @@ fun ProductEditorDialog(
                         onValueChange = { taxText = it; revalidateIfAttempted() },
                         label = { Text(strings.products.taxPercent, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         isError = fieldErrors.containsKey("taxPercent"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = doneFieldKeyboardOptions(KeyboardType.Decimal),
+                        keyboardActions = doneFieldKeyboardActions(productFormFocus),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
@@ -1419,7 +1427,8 @@ fun ProductEditorDialog(
                         onValueChange = { rateText = it; revalidateIfAttempted() },
                         label = { Text("${strings.products.rate} ($currencySymbol) *", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         isError = fieldErrors.containsKey("rate"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = nextFieldKeyboardOptions(KeyboardType.Decimal),
+                        keyboardActions = nextFieldKeyboardActions(productFormFocus),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
@@ -1430,7 +1439,8 @@ fun ProductEditorDialog(
                         onValueChange = { taxText = it; revalidateIfAttempted() },
                         label = { Text(strings.products.taxPercent, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         isError = fieldErrors.containsKey("taxPercent"),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        keyboardOptions = doneFieldKeyboardOptions(KeyboardType.Decimal),
+                        keyboardActions = doneFieldKeyboardActions(productFormFocus),
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
                         colors = fieldColors,
@@ -1506,14 +1516,20 @@ fun TermsCrudScreen(
     var activeSectionTab by remember { mutableStateOf("QUOTATION") }
     var searchQuery by remember { mutableStateOf("") }
     var studioTerm by remember { mutableStateOf<TermCondition?>(null) }
-    var termPendingDelete by remember { mutableStateOf<TermCondition?>(null) }
+    val termUndoController = rememberUndoDeleteController<TermCondition>(
+        idOf = { it.id },
+        labelOf = { it.title },
+        onCommitDelete = { onDeleteTerm(it.id) }
+    )
 
     val allTerms = (termsState as? UiState.Success)?.data ?: emptyList()
-    val filteredTerms = remember(allTerms, searchQuery) {
+    val filteredTerms = remember(allTerms, searchQuery, termUndoController.pendingId) {
         allTerms.filter {
-            searchQuery.isBlank() ||
-                it.title.contains(searchQuery, ignoreCase = true) ||
-                it.content.contains(searchQuery, ignoreCase = true)
+            it.id != termUndoController.pendingId && (
+                searchQuery.isBlank() ||
+                    it.title.contains(searchQuery, ignoreCase = true) ||
+                    it.content.contains(searchQuery, ignoreCase = true)
+                )
         }
     }
     val quotationCount = allTerms.count { !it.isInvoiceTerm() }
@@ -1587,16 +1603,19 @@ fun TermsCrudScreen(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, thickness = 1.dp)
 
+        val termsListState = rememberLazyListState()
+        val termsFocusManager = LocalFocusManager.current
+        Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
+            state = termsListState,
             modifier = Modifier
                 .fillMaxSize()
-                .imePadding()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 140.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "inline_term_studio_panel") {
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = studioTerm != null,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
@@ -1613,50 +1632,6 @@ fun TermsCrudScreen(
                         )
                     }
                 }
-            }
-
-            item(key = "terms_search_bar") {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            text = when (activeSectionTab) {
-                                "QUOTATION" -> "Search Quotation terms by heading or clause..."
-                                "INVOICE" -> "Search Invoice terms by heading or clause..."
-                                else -> "Search all Quotation & Invoice terms..."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            Icons.Default.Search,
-                            contentDescription = "Search Terms",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotBlank()) {
-                            IconButton(
-                                onClick = { searchQuery = "" },
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("clear_terms_search_button")
-                            ) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = bizQuoteOutlinedTextFieldColors(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("search_terms_input")
-                )
             }
 
             when (termsState) {
@@ -1745,7 +1720,10 @@ fun TermsCrudScreen(
                                         onSaveTerm(term.copy(defaultSelected = !term.defaultSelected))
                                     },
                                     onEdit = { studioTerm = term },
-                                    onDelete = { termPendingDelete = term }
+                                    onDelete = {
+                                        if (studioTerm?.id == term.id) studioTerm = null
+                                        termUndoController.scheduleDelete(term)
+                                    }
                                 )
                             }
                         }
@@ -1790,7 +1768,10 @@ fun TermsCrudScreen(
                                         onSaveTerm(term.copy(defaultSelected = !term.defaultSelected))
                                     },
                                     onEdit = { studioTerm = term },
-                                    onDelete = { termPendingDelete = term }
+                                    onDelete = {
+                                        if (studioTerm?.id == term.id) studioTerm = null
+                                        termUndoController.scheduleDelete(term)
+                                    }
                                 )
                             }
                         }
@@ -1840,22 +1821,39 @@ fun TermsCrudScreen(
                 }
             }
         }
-    }
-
-    termPendingDelete?.let { target ->
-        DestructiveConfirmationDialog(
-            title = strings.common.confirm,
-            message = "Are you sure you want to delete this Terms & Conditions clause? This action cannot be undone.",
-            affectedItemLabel = target.title,
-            confirmButtonText = strings.common.delete,
-            isProcessing = isBusy,
-            onConfirm = {
-                if (studioTerm?.id == target.id) studioTerm = null
-                onDeleteTerm(target.id)
-                termPendingDelete = null
-            },
-            onDismiss = { termPendingDelete = null }
-        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .imePadding()
+        ) {
+            UndoDeleteBanner(
+                controller = termUndoController,
+                testTagValue = "term_undo_delete_banner",
+                modifier = Modifier.padding(bottom = AppSpacing.sm)
+            )
+            BackToTopButton(
+                listState = termsListState,
+                testTagValue = "terms_back_to_top_button",
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(end = 16.dp, bottom = 6.dp)
+            )
+            ThumbZoneSearchDock(
+                query = searchQuery,
+                onQueryChange = { searchQuery = it },
+                placeholder = when (activeSectionTab) {
+                    "QUOTATION" -> "Search Quotation terms..."
+                    "INVOICE" -> "Search Invoice terms..."
+                    else -> "Search all terms..."
+                },
+                searchInputTestTag = "search_terms_input",
+                clearButtonTestTag = "clear_terms_search_button",
+                focusManager = termsFocusManager,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+        }
     }
 }
 
@@ -1866,55 +1864,19 @@ fun TermsSectionSegmentedBar(
     invoiceCount: Int,
     onSelectTab: (String) -> Unit
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val tabs = listOf(
-                Triple("QUOTATION", "Quote ($quotationCount)", "filter_terms_quotation"),
-                Triple("INVOICE", "Invoice ($invoiceCount)", "filter_terms_invoice"),
-                Triple("ALL", "All (${quotationCount + invoiceCount})", "filter_terms_all")
-            )
-            tabs.forEach { (tabKey, label, testTagName) ->
-                val isSelected = activeTab == tabKey
-                Surface(
-                    onClick = { onSelectTab(tabKey) },
-                    shape = RoundedCornerShape(8.dp),
-                    color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                    shadowElevation = if (isSelected) 1.dp else 0.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics {
-                            role = Role.Tab
-                            selected = isSelected
-                        }
-                        .testTag(testTagName)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-    }
+    GlidingSegmentedTabs(
+        items = listOf(
+            GlidingTabItem("QUOTATION", "Quote ($quotationCount)", "filter_terms_quotation"),
+            GlidingTabItem("INVOICE", "Invoice ($invoiceCount)", "filter_terms_invoice"),
+            GlidingTabItem("ALL", "All (${quotationCount + invoiceCount})", "filter_terms_all")
+        ),
+        selectedKey = activeTab,
+        onSelect = onSelectTab,
+        indicatorColor = MaterialTheme.colorScheme.surface,
+        selectedContentColor = MaterialTheme.colorScheme.onSurface,
+        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        border = null
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1973,6 +1935,17 @@ private fun TermConditionItemCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        HeartBurstIconButton(
+                            isActive = term.defaultSelected,
+                            activeIcon = Icons.Rounded.Favorite,
+                            inactiveIcon = Icons.Rounded.FavoriteBorder,
+                            contentDescription = if (term.defaultSelected) "Remove default clause" else "Set as default clause",
+                            activeTint = MaterialTheme.colorScheme.error,
+                            inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            burstColor = MaterialTheme.colorScheme.error,
+                            onToggle = onToggleDefault,
+                            modifier = Modifier.testTag("term_default_heart_${term.id}")
+                        )
                         Surface(
                             onClick = onToggleDefault,
                             shape = RoundedCornerShape(50),
@@ -2236,7 +2209,7 @@ fun InlineTermStudioCard(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (initial.id.isBlank()) Icons.Default.Add else Icons.Default.Edit,
+                            imageVector = if (initial.id.isBlank()) Icons.Rounded.Add else Icons.Rounded.Edit,
                             contentDescription = null,
                             tint = onAccentColor,
                             modifier = Modifier.size(18.dp)
@@ -2265,7 +2238,7 @@ fun InlineTermStudioCard(
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
-                        Icons.Default.Close,
+                        Icons.Rounded.Close,
                         contentDescription = "Close Composer",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2460,7 +2433,7 @@ fun InlineTermStudioCard(
                                     ) {
                                         if (isSelected) {
                                             Icon(
-                                                Icons.Default.Check,
+                                                Icons.Rounded.Check,
                                                 contentDescription = null,
                                                 tint = ContrastUtils.bestForegroundFor(chipColor),
                                                 modifier = Modifier.size(11.dp)
@@ -2547,7 +2520,7 @@ fun InlineTermStudioCard(
                         .heightIn(min = 48.dp)
                         .testTag("save_term_button")
                 ) {
-                    Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(if (isInvoice) "Save Invoice Term" else "Save Quote Term")
                 }
@@ -2564,45 +2537,68 @@ fun EmptyCatalogCard(
     actionTestTag: String? = null,
     onAction: () -> Unit
 ) {
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(AppRadius.lg),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 16.dp)
+            .padding(vertical = AppSpacing.lg)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = AppSpacing.xl, vertical = AppSpacing.xxl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
         ) {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(26.dp)
+                )
+            }
+            Spacer(Modifier.height(AppSpacing.xs))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(6.dp))
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(AppSpacing.sm))
             Button(
-                onClick = onAction,
-                shape = RoundedCornerShape(12.dp),
+                onClick = {
+                    AppHaptics.success(view, haptic)
+                    onAction()
+                },
+                interactionSource = interaction,
+                shape = RoundedCornerShape(AppRadius.md),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
+                    .tactilePress(interaction)
                     .then(if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier)
             ) {
-                Text(actionText)
+                Text(actionText, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -2676,7 +2672,7 @@ fun SelectableTermClauseCard(
             ) {
                 if (isChecked) {
                     Icon(
-                        Icons.Default.Check,
+                        Icons.Rounded.Check,
                         contentDescription = "Selected",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(14.dp)
@@ -2897,17 +2893,6 @@ fun TermsAndConditionsPickerDialog(
             }
         }
     ) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search terms & conditions...") },
-            singleLine = true,
-            colors = bizQuoteOutlinedTextFieldColors(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("${dialogTestTag}_search_input")
-        )
-
         if (matchingTerms.isEmpty()) {
             Text(
                 text = "No matching terms & conditions found.",
@@ -3021,6 +3006,20 @@ fun TermsAndConditionsPickerDialog(
                 }
             }
         }
+        val pickerFocusManager = LocalFocusManager.current
+        Spacer(Modifier.height(4.dp))
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search terms & conditions...") },
+            singleLine = true,
+            keyboardOptions = doneFieldKeyboardOptions(),
+            keyboardActions = doneFieldKeyboardActions(pickerFocusManager),
+            colors = bizQuoteOutlinedTextFieldColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${dialogTestTag}_search_input")
+        )
     }
 }
 

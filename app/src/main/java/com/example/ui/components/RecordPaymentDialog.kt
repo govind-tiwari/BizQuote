@@ -93,6 +93,7 @@ fun RecordPaymentDialog(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface
         )
+        val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
         Column {
             OutlinedTextField(
                 value = amountText,
@@ -103,7 +104,8 @@ fun RecordPaymentDialog(
                 label = { Text("Total received so far") },
                 isError = amountError != null,
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = doneFieldKeyboardOptions(KeyboardType.Decimal),
+                keyboardActions = doneFieldKeyboardActions(focusManager),
                 shape = RoundedCornerShape(12.dp),
                 colors = bizQuoteOutlinedTextFieldColors(),
                 modifier = Modifier

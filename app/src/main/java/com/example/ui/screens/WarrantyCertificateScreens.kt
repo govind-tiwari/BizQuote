@@ -120,15 +120,29 @@ import com.example.data.WarrantyDateHelper
 import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
 import com.example.util.PdfAndWhatsAppHelper
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.platform.LocalFocusManager
 import com.example.ui.components.ActionableErrorCard
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.DestructiveConfirmationDialog
+import com.example.ui.components.FilterOptionsBottomSheet
+import com.example.ui.components.LeftEdgeBackSwipeBox
+import com.example.ui.components.SelectableOptionRow
+import com.example.ui.components.ThumbZoneSearchDock
 import com.example.ui.components.WarrantyDurationSelectorField
 import com.example.ui.components.WarrantyTermsSelectorField
 import com.example.ui.components.FieldErrorText
 import com.example.ui.components.KeyboardSafeFormDialog
+import com.example.ui.components.CardExpandReveal
 import com.example.ui.components.SkeletonCardList
+import com.example.ui.components.UndoDeleteBanner
 import com.example.ui.components.ValidationErrorBanner
 import com.example.ui.components.bizQuoteOutlinedTextFieldColors
+import com.example.ui.components.doneFieldKeyboardActions
+import com.example.ui.components.doneFieldKeyboardOptions
+import com.example.ui.components.elasticEndBounce
+import com.example.ui.components.rememberUndoDeleteController
+import com.example.ui.theme.AppSpacing
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.util.ImageBrandingHelper
@@ -678,29 +692,52 @@ fun WarrantyCertificatesSection(
     nowMillis: Long = System.currentTimeMillis()
 ) {
     val strings = LocalAppStrings.current
+    val focusManager = LocalFocusManager.current
     var searchQuery by remember { mutableStateOf("") }
-    var warrantyToDelete by remember { mutableStateOf<WarrantyCertificate?>(null) }
-    var isDeleting by remember { mutableStateOf(false) }
-    var deleteError by remember { mutableStateOf<String?>(null) }
+    var statusFilter by remember { mutableStateOf("ALL") }
+    var showFiltersSheet by remember { mutableStateOf(false) }
+    val warrantyUndoController = rememberUndoDeleteController<WarrantyCertificate>(
+        idOf = { it.id },
+        labelOf = { it.certificateNumber.ifBlank { it.customerName } },
+        onCommitDelete = { cert ->
+            onDeleteWarranty(cert.id) { }
+        }
+    )
     val semantic = LocalSemanticStatusColors.current
+    val listState = rememberLazyListState()
 
     val query = searchQuery.trim().lowercase()
-    val filteredWarranties = remember(warrantiesState, query) {
+    val filteredWarranties = remember(warrantiesState, query, statusFilter, nowMillis, warrantyUndoController.pendingId) {
         val list = (warrantiesState as? UiState.Success)?.data.orEmpty()
-        if (query.isBlank()) list
-        else list.filter { w ->
-            w.certificateNumber.lowercase().contains(query) ||
+        list.filter { w ->
+            val notPendingDelete = w.id != warrantyUndoController.pendingId
+            val matchesQuery = query.isBlank() ||
+                w.certificateNumber.lowercase().contains(query) ||
                 w.customerName.lowercase().contains(query) ||
                 w.productName.lowercase().contains(query) ||
                 w.customerAddress.lowercase().contains(query)
+            val isExpired = runCatching {
+                w.isExpired(nowMillis)
+            }.getOrDefault(false)
+            val matchesStatus = when (statusFilter) {
+                "ACTIVE" -> !isExpired
+                "EXPIRED" -> isExpired
+                else -> true
+            }
+            notPendingDelete && matchesQuery && matchesStatus
         }
     }
 
+    val activeFilterCount = if (statusFilter != "ALL") 1 else 0
+
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
+            .elasticEndBounce()
             .testTag("warranty_certificates_section"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 108.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 180.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // Independent Warranty Allowance Status Card
@@ -782,26 +819,19 @@ fun WarrantyCertificatesSection(
             }
         }
 
-        // Search box
-        item(key = "warranty_search_bar") {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search certificate #, customer, or product...") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (searchQuery.isNotBlank()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("warranty_search_input")
-            )
+        // Active filter chip only when filtered (search & filters live in the bottom thumb zone)
+        if (activeFilterCount > 0) {
+            item(key = "warranty_active_filter") {
+                FilterChip(
+                    selected = true,
+                    onClick = { statusFilter = "ALL" },
+                    label = { Text(if (statusFilter == "ACTIVE") "Active only" else "Expired only") },
+                    trailingIcon = {
+                        Icon(Icons.Rounded.Close, contentDescription = "Clear filter", modifier = Modifier.size(16.dp))
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                )
+            }
         }
 
         when (warrantiesState) {
@@ -858,8 +888,8 @@ fun WarrantyCertificatesSection(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
-                                if (query.isBlank()) {
-                                    Spacer(Modifier.height(4.dp))
+                                if (query.isBlank() && statusFilter == "ALL") {
+                                    Spacer(Modifier.height(AppSpacing.xs))
                                     Button(
                                         onClick = if (entitlementSummary.canCreateWarranty) onCreateWarrantyClick else onUpgradeClick,
                                         shape = RoundedCornerShape(12.dp),
@@ -877,6 +907,24 @@ fun WarrantyCertificatesSection(
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                } else {
+                                    Spacer(Modifier.height(AppSpacing.xs))
+                                    Button(
+                                        onClick = {
+                                            searchQuery = ""
+                                            statusFilter = "ALL"
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("clear_warranty_filters_button")
+                                    ) {
+                                        Text(
+                                            text = "Clear Search & Filters",
+                                            fontWeight = FontWeight.SemiBold
                                         )
                                     }
                                 }
@@ -1038,8 +1086,7 @@ fun WarrantyCertificatesSection(
 
                                     IconButton(
                                         onClick = {
-                                            deleteError = null
-                                            warrantyToDelete = warranty
+                                            warrantyUndoController.scheduleDelete(warranty)
                                         },
                                         modifier = Modifier.testTag("warranty_card_delete_${warranty.id}")
                                     ) {
@@ -1078,34 +1125,68 @@ fun WarrantyCertificatesSection(
         }
     }
 
-    warrantyToDelete?.let { target ->
-        DestructiveConfirmationDialog(
-            title = strings.warranty.deleteCertificate,
-            message = "Deleting this certificate removes it from your list permanently. Deleting a certificate does not restore monthly warranty usage.",
-            affectedItemLabel = "${target.certificateNumber} — ${target.customerName}",
-            confirmButtonText = strings.common.delete,
-            isProcessing = isDeleting,
-            errorMessage = deleteError,
-            onConfirm = {
-                isDeleting = true
-                deleteError = null
-                onDeleteWarranty(target.id) { res ->
-                    isDeleting = false
-                    if (res.isSuccess) {
-                        warrantyToDelete = null
-                    } else {
-                        deleteError = res.exceptionOrNull()?.message ?: "Could not delete warranty certificate."
-                    }
-                }
-            },
-            onDismiss = {
-                if (!isDeleting) {
-                    warrantyToDelete = null
-                    deleteError = null
-                }
-            }
+    // Bottom thumb-zone controls: Back-to-top + Search & Filters dock
+    Column(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .imePadding()
+    ) {
+        UndoDeleteBanner(
+            controller = warrantyUndoController,
+            testTagValue = "warranty_undo_delete_banner",
+            modifier = Modifier.padding(bottom = AppSpacing.sm)
+        )
+        BackToTopButton(
+            listState = listState,
+            testTagValue = "warranties_back_to_top_button",
+            modifier = Modifier
+                .align(Alignment.Start)
+                .padding(start = 16.dp, bottom = 6.dp)
+        )
+        ThumbZoneSearchDock(
+            query = searchQuery,
+            onQueryChange = { searchQuery = it },
+            placeholder = "Search certificate #, customer, or product...",
+            searchInputTestTag = "warranty_search_input",
+            focusManager = focusManager,
+            activeFilterCount = activeFilterCount,
+            onOpenFilters = { showFiltersSheet = true },
+            filterButtonTestTag = "warranties_open_filters_button",
+            filterContentDescription = "Filter warranties",
+            modifier = Modifier.padding(bottom = 78.dp)
         )
     }
+    }
+
+    if (showFiltersSheet) {
+        FilterOptionsBottomSheet(
+            title = "Filter Warranties",
+            onDismiss = { showFiltersSheet = false },
+            onReset = if (activeFilterCount > 0) { { statusFilter = "ALL" } } else null,
+            testTagValue = "warranties_filter_sheet"
+        ) {
+            SelectableOptionRow(
+                label = "All certificates",
+                selected = statusFilter == "ALL",
+                onClick = { statusFilter = "ALL" },
+                testTagValue = "warranty_filter_ALL"
+            )
+            SelectableOptionRow(
+                label = "Active only",
+                selected = statusFilter == "ACTIVE",
+                onClick = { statusFilter = "ACTIVE" },
+                testTagValue = "warranty_filter_ACTIVE"
+            )
+            SelectableOptionRow(
+                label = "Expired only",
+                selected = statusFilter == "EXPIRED",
+                onClick = { statusFilter = "EXPIRED" },
+                testTagValue = "warranty_filter_EXPIRED"
+            )
+        }
+    }
+
 }
 
 // =========================================================================
@@ -1213,6 +1294,10 @@ fun WarrantyBuilderScreen(
         }
     }
 
+    LeftEdgeBackSwipeBox(
+        enabled = !isSubmitting,
+        onBack = onBack
+    ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -2008,6 +2093,7 @@ fun WarrantyBuilderScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
+    }
 
     // Customer Picker Dialog
     if (showCustomerPicker) {
@@ -2402,17 +2488,6 @@ fun WarrantyTermsPickerDialog(
             }
         }
     ) {
-        OutlinedTextField(
-            value = searchQuery,
-            onValueChange = { searchQuery = it },
-            placeholder = { Text("Search warranty terms & conditions...") },
-            singleLine = true,
-            colors = bizQuoteOutlinedTextFieldColors(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("${dialogTestTag}_search_input")
-        )
-
         if (matchingTerms.isEmpty()) {
             Text(
                 text = if (terms.isEmpty()) {
@@ -2514,6 +2589,20 @@ fun WarrantyTermsPickerDialog(
                 }
             }
         }
+        val termsFocusManager = LocalFocusManager.current
+        Spacer(Modifier.height(4.dp))
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            placeholder = { Text("Search warranty terms & conditions...") },
+            singleLine = true,
+            keyboardOptions = doneFieldKeyboardOptions(),
+            keyboardActions = doneFieldKeyboardActions(termsFocusManager),
+            colors = bizQuoteOutlinedTextFieldColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("${dialogTestTag}_search_input")
+        )
     }
 }
 
@@ -3292,14 +3381,22 @@ fun WarrantyCertificatePreviewDialog(
                     ViewCompat.requestApplyInsets(window.decorView)
                 }
             }
-            previewScaffold()
+            LeftEdgeBackSwipeBox(onBack = onDismiss) {
+                CardExpandReveal {
+                    previewScaffold()
+                }
+            }
         }
     } else {
         Surface(
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier.fillMaxSize()
         ) {
-            previewScaffold()
+            LeftEdgeBackSwipeBox(onBack = onDismiss) {
+                CardExpandReveal {
+                    previewScaffold()
+                }
+            }
         }
     }
 }

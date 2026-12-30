@@ -40,42 +40,44 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.DeleteForever
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material.icons.filled.QrCode
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.SupportAgent
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Chat
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.PrivacyTip
+import androidx.compose.material.icons.rounded.QrCode
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Upload
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -137,10 +139,21 @@ import com.example.data.TermCondition
 import com.example.data.UiState
 import com.example.data.WarrantyTerm
 import com.example.ui.components.DestructiveConfirmationDialog
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.LeftEdgeBackSwipeBox
 import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.components.doneFieldKeyboardActions
+import com.example.ui.components.doneFieldKeyboardOptions
+import com.example.ui.components.nextFieldKeyboardActions
+import com.example.ui.components.nextFieldKeyboardOptions
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -541,6 +554,10 @@ fun BusinessProfileScreen(
         else -> strings.settings.title
     }
 
+    LeftEdgeBackSwipeBox(
+        enabled = activeSubTab != null && activeSubTab != "SUPPORT",
+        onBack = { requestNavigateBack() }
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -579,7 +596,7 @@ fun BusinessProfileScreen(
                             .testTag("settings_back_to_hub_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = if (openedDirectlyFromHome && activeSubTab == "INFO") {
                                 "Back to Home"
                             } else {
@@ -664,7 +681,7 @@ fun BusinessProfileScreen(
 
                     SettingsGroupSection(title = strings.settings.workspaceGroup) {
                         SettingsHubRow(
-                            icon = Icons.Default.Business,
+                            icon = Icons.Rounded.Business,
                             title = strings.settings.businessProfile,
                             subtitle = businessName.ifBlank { strings.settings.businessProfileSubtitleEmpty },
                             testTagValue = "settings_subtab_info",
@@ -672,7 +689,7 @@ fun BusinessProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.Brush,
+                            icon = Icons.Rounded.Brush,
                             title = strings.settings.pdfBranding,
                             subtitle = if (configuredAssetsCount > 0) {
                                 strings.settings.pdfBrandingConfigured
@@ -684,7 +701,7 @@ fun BusinessProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.Description,
+                            icon = Icons.Rounded.Description,
                             title = strings.settings.termsConditions,
                             subtitle = String.format(strings.settings.termsCount, terms.size),
                             testTagValue = "settings_subtab_terms",
@@ -693,7 +710,7 @@ fun BusinessProfileScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         val savedWarrantyTermsCount = (warrantyTermsState as? UiState.Success)?.data?.size ?: 0
                         SettingsHubRow(
-                            icon = Icons.Default.VerifiedUser,
+                            icon = Icons.Rounded.VerifiedUser,
                             title = strings.settings.warrantyTerms,
                             subtitle = String.format(strings.settings.warrantyTermsCount, savedWarrantyTermsCount),
                             testTagValue = "settings_subtab_warranty_terms",
@@ -714,7 +731,7 @@ fun BusinessProfileScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Language,
+                                    imageVector = Icons.Rounded.Language,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
@@ -755,7 +772,7 @@ fun BusinessProfileScreen(
                                         leadingIcon = if (isSelected) {
                                             {
                                                 Icon(
-                                                    imageVector = Icons.Default.Check,
+                                                    imageVector = Icons.Rounded.Check,
                                                     contentDescription = String.format(strings.settings.languageSelected, lang.nativeName),
                                                     modifier = Modifier.size(16.dp)
                                                 )
@@ -770,7 +787,7 @@ fun BusinessProfileScreen(
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.Palette,
+                            icon = Icons.Rounded.Palette,
                             title = strings.settings.appearance,
                             subtitle = "${appearanceState.themeMode.label} · ${appearanceState.activeTheme.name} · ${appearanceState.activeFont.displayName}",
                             testTagValue = "settings_subtab_appearance",
@@ -778,7 +795,7 @@ fun BusinessProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.CloudUpload,
+                            icon = Icons.Rounded.CloudUpload,
                             title = strings.settings.backupRestore,
                             subtitle = if (cloudBackups.isEmpty()) {
                                 strings.settings.backupEmpty
@@ -792,7 +809,7 @@ fun BusinessProfileScreen(
 
                     SettingsGroupSection(title = strings.settings.accountGroup) {
                         SettingsHubRow(
-                            icon = Icons.Default.WorkspacePremium,
+                            icon = Icons.Rounded.WorkspacePremium,
                             title = strings.settings.plansBilling,
                             subtitle = planSummary,
                             testTagValue = "settings_subtab_billing",
@@ -802,7 +819,7 @@ fun BusinessProfileScreen(
 
                     SettingsGroupSection(title = strings.settings.helpGroup) {
                         SettingsHubRow(
-                            icon = Icons.Default.SupportAgent,
+                            icon = Icons.Rounded.SupportAgent,
                             title = strings.settings.contactSupport,
                             subtitle = strings.settings.contactSupportSubtitle,
                             testTagValue = "settings_subtab_support",
@@ -810,7 +827,7 @@ fun BusinessProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.AutoMirrored.Filled.Chat,
+                            icon = Icons.AutoMirrored.Rounded.Chat,
                             title = strings.settings.whatsappSupport,
                             subtitle = SupportContact.WHATSAPP_DISPLAY,
                             testTagValue = "settings_support_whatsapp",
@@ -831,7 +848,7 @@ fun BusinessProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.Phone,
+                            icon = Icons.Rounded.Phone,
                             title = strings.settings.callSupport,
                             subtitle = SupportContact.PHONE_DISPLAY,
                             testTagValue = "settings_support_call",
@@ -847,7 +864,7 @@ fun BusinessProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.Email,
+                            icon = Icons.Rounded.Email,
                             title = strings.settings.emailSupport,
                             subtitle = SupportContact.EMAIL,
                             testTagValue = "settings_support_email",
@@ -862,7 +879,7 @@ fun BusinessProfileScreen(
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.PrivacyTip,
+                            icon = Icons.Rounded.PrivacyTip,
                             title = strings.settings.privacyPolicy,
                             subtitle = strings.settings.privacyPolicySubtitle,
                             testTagValue = "settings_privacy_policy",
@@ -877,7 +894,7 @@ fun BusinessProfileScreen(
                         if (AdsManager.privacyOptionsRequired) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             SettingsHubRow(
-                                icon = Icons.Default.PrivacyTip,
+                                icon = Icons.Rounded.PrivacyTip,
                                 title = stringResource(R.string.ads_privacy_options_title),
                                 subtitle = stringResource(R.string.ads_privacy_options_subtitle),
                                 testTagValue = "settings_ad_privacy_options",
@@ -888,7 +905,7 @@ fun BusinessProfileScreen(
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsHubRow(
-                            icon = Icons.Default.Info,
+                            icon = Icons.Rounded.Info,
                             title = strings.settings.appVersion,
                             subtitle = BuildConfig.VERSION_NAME,
                             testTagValue = "settings_app_version",
@@ -914,7 +931,7 @@ fun BusinessProfileScreen(
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Logout,
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
                                 contentDescription = strings.settings.signOut,
                                 tint = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.size(18.dp)
@@ -932,7 +949,7 @@ fun BusinessProfileScreen(
                     if (onDeleteAccount != null) {
                         SettingsGroupSection(title = "Danger Zone") {
                             SettingsHubRow(
-                                icon = Icons.Default.DeleteForever,
+                                icon = Icons.Rounded.DeleteForever,
                                 title = "Delete Account",
                                 subtitle = "Permanently delete your account and business data",
                                 testTagValue = "settings_delete_account",
@@ -1056,6 +1073,7 @@ fun BusinessProfileScreen(
                             )
                         }
 
+                        val profileFocusManager = LocalFocusManager.current
                         Column {
                             OutlinedTextField(
                                 value = businessName,
@@ -1064,9 +1082,11 @@ fun BusinessProfileScreen(
                                     profileErrors = profileErrors - "businessName"
                                 },
                                 label = { Text("Business / Company Name") },
-                                leadingIcon = { Icon(Icons.Default.Business, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Rounded.Business, contentDescription = null) },
                                 isError = profileErrors.containsKey("businessName"),
                                 singleLine = true,
+                                keyboardOptions = nextFieldKeyboardOptions(),
+                                keyboardActions = nextFieldKeyboardActions(profileFocusManager),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1085,6 +1105,8 @@ fun BusinessProfileScreen(
                                 label = { Text("Business Tagline / Subtitle (Optional)") },
                                 isError = profileErrors.containsKey("tagline"),
                                 singleLine = true,
+                                keyboardOptions = nextFieldKeyboardOptions(),
+                                keyboardActions = nextFieldKeyboardActions(profileFocusManager),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -1099,8 +1121,9 @@ fun BusinessProfileScreen(
                                     profileErrors = profileErrors - "phone"
                                 },
                                 label = { Text("Phone (Optional)") },
-                                leadingIcon = { Icon(Icons.Default.Phone, contentDescription = null) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
+                                keyboardOptions = nextFieldKeyboardOptions(KeyboardType.Phone),
+                                keyboardActions = nextFieldKeyboardActions(profileFocusManager),
                                 isError = profileErrors.containsKey("phone"),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -1125,6 +1148,8 @@ fun BusinessProfileScreen(
                                     label = { Text("Quotation Prefix *") },
                                     isError = profileErrors.containsKey("quotePrefix"),
                                     singleLine = true,
+                                    keyboardOptions = nextFieldKeyboardOptions(),
+                                    keyboardActions = nextFieldKeyboardActions(profileFocusManager),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1171,8 +1196,9 @@ fun BusinessProfileScreen(
                                     profileErrors = profileErrors - "email"
                                 },
                                 label = { Text("Business Email (Optional)") },
-                                leadingIcon = { Icon(Icons.Default.Email, contentDescription = null) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                                keyboardOptions = nextFieldKeyboardOptions(KeyboardType.Email),
+                                keyboardActions = nextFieldKeyboardActions(profileFocusManager),
                                 isError = profileErrors.containsKey("email"),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -1191,7 +1217,7 @@ fun BusinessProfileScreen(
                                     profileErrors = profileErrors - "address"
                                 },
                                 label = { Text("Business Address (Optional)") },
-                                leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Rounded.LocationOn, contentDescription = null) },
                                 isError = profileErrors.containsKey("address"),
                                 maxLines = 2,
                                 shape = RoundedCornerShape(12.dp),
@@ -1211,6 +1237,8 @@ fun BusinessProfileScreen(
                                     label = { Text("GSTIN / Tax ID (Optional)") },
                                     isError = profileErrors.containsKey("taxId"),
                                     singleLine = true,
+                                    keyboardOptions = nextFieldKeyboardOptions(),
+                                    keyboardActions = nextFieldKeyboardActions(profileFocusManager),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -1236,6 +1264,8 @@ fun BusinessProfileScreen(
                                     label = { Text("Website (Optional)") },
                                     isError = profileErrors.containsKey("website"),
                                     singleLine = true,
+                                    keyboardOptions = nextFieldKeyboardOptions(),
+                                    keyboardActions = nextFieldKeyboardActions(profileFocusManager),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1253,7 +1283,7 @@ fun BusinessProfileScreen(
                                     profileErrors = profileErrors - "bankDetails"
                                 },
                                 label = { Text("Bank Account Details (Optional)") },
-                                leadingIcon = { Icon(Icons.Default.AccountBalance, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Rounded.AccountBalance, contentDescription = null) },
                                 isError = profileErrors.containsKey("bankDetails"),
                                 maxLines = 3,
                                 shape = RoundedCornerShape(12.dp),
@@ -1274,8 +1304,9 @@ fun BusinessProfileScreen(
                                 supportingText = {
                                     Text("Customers pay this ID when they scan the QR code on your documents. Check it carefully.")
                                 },
-                                leadingIcon = { Icon(Icons.Default.QrCode, contentDescription = null) },
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                                leadingIcon = { Icon(Icons.Rounded.QrCode, contentDescription = null) },
+                                keyboardOptions = doneFieldKeyboardOptions(KeyboardType.Email),
+                                keyboardActions = doneFieldKeyboardActions(profileFocusManager),
                                 isError = profileErrors.containsKey("upiId"),
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -1396,7 +1427,7 @@ fun BusinessProfileScreen(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Upload,
+                                                imageVector = Icons.Rounded.Upload,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                 modifier = Modifier.size(16.dp)
@@ -1425,7 +1456,7 @@ fun BusinessProfileScreen(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.FolderOpen,
+                                                imageVector = Icons.Rounded.FolderOpen,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(16.dp)
@@ -1454,7 +1485,7 @@ fun BusinessProfileScreen(
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Edit,
+                                                imageVector = Icons.Rounded.Edit,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(16.dp)
@@ -1509,7 +1540,7 @@ fun BusinessProfileScreen(
                                 .heightIn(min = 48.dp)
                                 .testTag("save_business_profile_button")
                         ) {
-                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = if (isBusy) "Saving..." else "Save Business Info",
@@ -1538,7 +1569,7 @@ fun BusinessProfileScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CheckCircle,
+                            imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
                             tint = semanticColors.onSuccessContainer,
                             modifier = Modifier.size(18.dp)
@@ -1809,7 +1840,7 @@ fun BusinessProfileScreen(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Upload,
+                                        imageVector = Icons.Rounded.Upload,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(16.dp)
@@ -1838,7 +1869,7 @@ fun BusinessProfileScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.FolderOpen,
+                                        imageVector = Icons.Rounded.FolderOpen,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
@@ -1867,7 +1898,7 @@ fun BusinessProfileScreen(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Edit,
+                                        imageVector = Icons.Rounded.Edit,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
@@ -2281,6 +2312,7 @@ fun BusinessProfileScreen(
             }
         }
     }
+    }
 
     if (pendingCropBitmap != null) {
         ImageCropperDialog(
@@ -2385,6 +2417,7 @@ fun BusinessProfileScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DeleteAccountDialog(
     accountLabel: String,
@@ -2394,65 +2427,81 @@ private fun DeleteAccountDialog(
     var confirmText by remember { mutableStateOf("") }
     var isDeleting by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val focusManager = LocalFocusManager.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    AlertDialog(
+    ModalBottomSheet(
         onDismissRequest = { if (!isDeleting) onDismiss() },
+        sheetState = sheetState,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
         containerColor = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.testTag("delete_account_dialog"),
-        title = { Text("Delete account permanently?", color = MaterialTheme.colorScheme.onSurface) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (accountLabel.isNotBlank()) {
-                    Text(
-                        text = accountLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        modifier = Modifier.testTag("delete_account_dialog")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Delete account permanently?",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (accountLabel.isNotBlank()) {
                 Text(
-                    text = "This deletes:\n" +
-                        "• your business profile, logo, signature and banners\n" +
-                        "• customers and products\n" +
-                        "• quotations, invoices and warranty certificates\n" +
-                        "• terms and warranty terms\n" +
-                        "• cloud backups and the backups in app storage\n" +
-                        "• your sign-in account",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Payment records are kept.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "An active Premium plan and unused credits are lost without a refund. You cannot undo this.",
+                    text = accountLabel,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.error
+                    color = MaterialTheme.colorScheme.onSurface
                 )
-                OutlinedTextField(
-                    value = confirmText,
-                    onValueChange = { confirmText = it },
-                    label = { Text("Type DELETE to confirm") },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                    enabled = !isDeleting,
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("delete_account_confirm_input")
-                )
-                ValidationErrorBanner(message = errorMessage, testTagValue = "delete_account_error")
             }
-        },
-        confirmButton = {
+            Text(
+                text = "This deletes:\n" +
+                    "• your business profile, logo, signature and banners\n" +
+                    "• customers and products\n" +
+                    "• quotations, invoices and warranty certificates\n" +
+                    "• terms and warranty terms\n" +
+                    "• cloud backups and the backups in app storage\n" +
+                    "• your sign-in account",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "Payment records are kept.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "An active Premium plan and unused credits are lost without a refund. You cannot undo this.",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.error
+            )
+            OutlinedTextField(
+                value = confirmText,
+                onValueChange = { confirmText = it },
+                label = { Text("Type DELETE to confirm") },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Characters,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                ),
+                keyboardActions = doneFieldKeyboardActions(focusManager),
+                enabled = !isDeleting,
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("delete_account_confirm_input")
+            )
+            ValidationErrorBanner(message = errorMessage, testTagValue = "delete_account_error")
+            Spacer(Modifier.height(4.dp))
             Button(
                 onClick = {
                     errorMessage = null
@@ -2475,6 +2524,7 @@ private fun DeleteAccountDialog(
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
                 modifier = Modifier
+                    .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .testTag("delete_account_confirm_button")
             ) {
@@ -2482,19 +2532,21 @@ private fun DeleteAccountDialog(
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(if (isDeleting) "Deleting..." else "Delete Account")
+                Text(if (isDeleting) "Deleting..." else "Delete Account", fontWeight = FontWeight.SemiBold)
             }
-        },
-        dismissButton = {
-            TextButton(
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
                 onClick = onDismiss,
                 enabled = !isDeleting,
-                modifier = Modifier.heightIn(min = 48.dp)
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
             ) {
-                Text("Cancel")
+                Text("Cancel", fontWeight = FontWeight.SemiBold)
             }
         }
-    )
+    }
 }
 
 @Composable
@@ -2573,7 +2625,7 @@ private fun SettingsHubRow(
         }
         if (onClick != null) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = "Open $title",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
@@ -2720,7 +2772,7 @@ private fun SignaturePadDialog(
                             .testTag("signature_pad_upload_image_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Upload,
+                            imageVector = Icons.Rounded.Upload,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)

@@ -19,12 +19,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
@@ -39,6 +46,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.ViewCompat
+import com.example.ui.theme.AppRadius
+import com.example.ui.theme.AppSpacing
+import com.example.ui.theme.SheetSpringContent
 
 /**
  * Returns whether the soft keyboard (IME) is currently visible in the active window.
@@ -88,13 +98,13 @@ fun bizQuoteOutlinedTextFieldColors(
 }
 
 /**
- * Keyboard-safe modal dialog for forms on Android 14/15/16 (`targetSdk = 36`).
+ * Keyboard-safe bottom sheet for forms on Android 14/15/16 (`targetSdk = 36`).
  *
- * Unlike Material 3's default `AlertDialog` (which uses a fixed `DialogWindow` where
- * `decorFitsSystemWindows = true` is ignored on API 35+ and often traps inputs behind the IME),
- * this dialog explicitly enables `SOFT_INPUT_ADJUST_RESIZE` and applies `systemBarsPadding()` +
- * `imePadding()` ONCE around a bounded card with a scrollable body and sticky footer buttons.
+ * Slides up from the bottom with a drag handle so users can swipe down to dismiss,
+ * and applies `navigationBarsPadding()` + `imePadding()` so footer action buttons
+ * ride cleanly above the software keyboard.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KeyboardSafeFormDialog(
     title: String,
@@ -106,93 +116,76 @@ fun KeyboardSafeFormDialog(
     confirmButton: @Composable RowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Dialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismissRequest,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
+        sheetState = sheetState,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(topStart = AppRadius.xl, topEnd = AppRadius.xl),
+        modifier = modifier
+            .fillMaxWidth()
+            .widthIn(max = 600.dp)
+            .testTag(testTagValue)
     ) {
-        val dialogView = LocalView.current
-        SideEffect {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window
-            if (window != null) {
-                @Suppress("DEPRECATION")
-                window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                ViewCompat.requestApplyInsets(window.decorView)
-            }
-        }
-
-        Box(
+        SheetSpringContent {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .systemBarsPadding()
+                .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            contentAlignment = Alignment.Center
         ) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                shadowElevation = 8.dp,
-                modifier = modifier
+            // Header
+            Column(
+                modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .testTag(testTagValue)
+                    .padding(horizontal = AppSpacing.sheetHorizontal, vertical = AppSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Header
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (!subtitle.isNullOrBlank()) {
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    // Scrollable Form Body (shrinks gracefully above IME without collapsing to zero)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        content = content
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    // Sticky Action Footer
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        dismissButton()
-                        confirmButton()
-                    }
                 }
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Scrollable Form Body (shrinks gracefully above IME without collapsing to zero)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = AppSpacing.sheetHorizontal, vertical = AppSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                content = content
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            // Sticky Action Footer (rides above the keyboard)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.md),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                dismissButton()
+                confirmButton()
+            }
+            Spacer(Modifier.height(AppSpacing.xs))
+        }
         }
     }
 }

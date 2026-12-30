@@ -22,17 +22,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.SaveAlt
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -341,7 +341,7 @@ fun DataBackupAndCloudSectionCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Default.Storage,
+                                Icons.Rounded.Storage,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(18.dp)
@@ -397,7 +397,7 @@ fun DataBackupAndCloudSectionCard(
                             .heightIn(min = 48.dp)
                             .testTag("backup_to_local_storage_button")
                     ) {
-                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Save Backup to Device")
                     }
@@ -419,7 +419,7 @@ fun DataBackupAndCloudSectionCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("save_local_backup_as_button")
                         ) {
-                            Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.SaveAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Save As...", style = MaterialTheme.typography.labelMedium)
                         }
@@ -435,7 +435,7 @@ fun DataBackupAndCloudSectionCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("restore_from_local_file_button")
                         ) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Import JSON", style = MaterialTheme.typography.labelMedium)
                         }
@@ -457,7 +457,7 @@ fun DataBackupAndCloudSectionCard(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        Icons.Default.CheckCircle,
+                                        Icons.Rounded.CheckCircle,
                                         contentDescription = null,
                                         tint = semanticColors.onSuccessContainer,
                                         modifier = Modifier.size(16.dp)
@@ -485,7 +485,7 @@ fun DataBackupAndCloudSectionCard(
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                             modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
-                                            Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
                                             Text("Share File", style = MaterialTheme.typography.labelMedium)
                                         }
@@ -509,7 +509,7 @@ fun DataBackupAndCloudSectionCard(
                                             .heightIn(min = 48.dp)
                                             .testTag("quick_restore_latest_local_button")
                                     ) {
-                                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Restore Latest Local", style = MaterialTheme.typography.labelMedium)
                                     }
@@ -549,7 +549,7 @@ fun DataBackupAndCloudSectionCard(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                Icons.Default.CloudUpload,
+                                Icons.Rounded.CloudUpload,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSecondary,
                                 modifier = Modifier.size(18.dp)
@@ -615,7 +615,7 @@ fun DataBackupAndCloudSectionCard(
                             .heightIn(min = 48.dp)
                             .testTag("create_cloud_backup_button")
                     ) {
-                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(if (isCreatingCloudBackup) "Saving..." else "Save Cloud Snapshot")
                     }
@@ -632,7 +632,7 @@ fun DataBackupAndCloudSectionCard(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
-                                    Icons.Default.History,
+                                    Icons.Rounded.History,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(16.dp)
@@ -754,7 +754,7 @@ fun DataBackupAndCloudSectionCard(
                                                 .testTag("restore_cloud_backup_${snap.id}")
                                         ) {
                                             Icon(
-                                                Icons.Default.CloudDownload,
+                                                Icons.Rounded.CloudDownload,
                                                 contentDescription = "Restore Cloud Backup",
                                                 modifier = Modifier.size(16.dp)
                                             )
@@ -772,7 +772,7 @@ fun DataBackupAndCloudSectionCard(
                                                 .testTag("delete_cloud_backup_${snap.id}")
                                         ) {
                                             Icon(
-                                                Icons.Default.DeleteOutline,
+                                                Icons.Rounded.DeleteOutline,
                                                 contentDescription = "Delete Cloud Backup",
                                                 tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(20.dp)

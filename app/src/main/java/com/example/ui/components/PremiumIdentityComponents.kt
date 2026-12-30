@@ -22,14 +22,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ConfirmationNumber
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -91,7 +91,7 @@ fun PremiumIdentityBadge(
             )
         ) {
             Icon(
-                imageVector = Icons.Default.WorkspacePremium,
+                imageVector = Icons.Rounded.WorkspacePremium,
                 contentDescription = "Premium member",
                 tint = PremiumGoldEnd,
                 modifier = Modifier.size(if (compact) 12.dp else 14.dp)
@@ -136,7 +136,7 @@ fun PremiumExpiredBadge(
             )
         ) {
             Icon(
-                imageVector = Icons.Default.Schedule,
+                imageVector = Icons.Rounded.Schedule,
                 contentDescription = "Expired premium membership",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(if (compact) 11.dp else 13.dp)
@@ -216,7 +216,7 @@ fun CompanyIdentityAvatar(
                     }
                     else -> {
                         Icon(
-                            imageVector = Icons.Default.Business,
+                            imageVector = Icons.Rounded.Business,
                             contentDescription = "Open business profile settings",
                             tint = if (isPremiumActive) PremiumGoldDeepInk else MaterialTheme.colorScheme.onPrimaryContainer,
                             modifier = Modifier.size(20.dp)
@@ -239,7 +239,7 @@ fun CompanyIdentityAvatar(
                     .testTag("premium_avatar_crown_badge")
             ) {
                 Icon(
-                    imageVector = Icons.Default.WorkspacePremium,
+                    imageVector = Icons.Rounded.WorkspacePremium,
                     contentDescription = "Premium verified business",
                     tint = Color.White,
                     modifier = Modifier.size(11.dp)
@@ -341,10 +341,10 @@ fun DashboardPlanStatusStrip(
             ) {
                 Icon(
                     imageVector = when {
-                        entitlement.isPremiumActive -> Icons.Default.WorkspacePremium
-                        isExhausted -> Icons.Default.Lock
-                        entitlement.isPremiumExpired -> Icons.Default.Schedule
-                        else -> Icons.Default.ConfirmationNumber
+                        entitlement.isPremiumActive -> Icons.Rounded.WorkspacePremium
+                        isExhausted -> Icons.Rounded.Lock
+                        entitlement.isPremiumExpired -> Icons.Rounded.Schedule
+                        else -> Icons.Rounded.ConfirmationNumber
                     },
                     contentDescription = null,
                     tint = if (entitlement.isPremiumActive) PremiumGoldEnd else contentColor,
@@ -368,7 +368,7 @@ fun DashboardPlanStatusStrip(
                     color = if (entitlement.isPremiumActive) PremiumGoldDeepInk else MaterialTheme.colorScheme.primary
                 )
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = "Open Plans & Billing",
                     tint = if (entitlement.isPremiumActive) PremiumGoldDeepInk else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)
@@ -594,7 +594,7 @@ fun PlanEntitlementOverviewCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Info,
+                    imageVector = Icons.Rounded.Info,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -675,7 +675,7 @@ fun QuotaLimitReachedDialog(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Default.WorkspacePremium,
+                        imageVector = Icons.Rounded.WorkspacePremium,
                         contentDescription = null,
                         tint = PremiumGoldEnd,
                         modifier = Modifier.size(24.dp)
@@ -745,7 +745,7 @@ fun QuotaLimitReachedDialog(
                             .heightIn(min = 48.dp)
                             .testTag("quota_dialog_upgrade_premium_button")
                     ) {
-                        Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Upgrade to Monthly Premium (₹100)", fontWeight = FontWeight.SemiBold)
                     }
@@ -760,7 +760,7 @@ fun QuotaLimitReachedDialog(
                                 .heightIn(min = 48.dp)
                                 .testTag("quota_dialog_buy_credits_button")
                         ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text("Buy Quotation Credits (from ₹10)", fontWeight = FontWeight.SemiBold)
                         }

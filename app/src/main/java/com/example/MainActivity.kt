@@ -24,16 +24,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Inventory2
-import androidx.compose.material.icons.filled.People
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Inventory2
-import androidx.compose.material.icons.outlined.People
-import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import com.example.ui.theme.AppHaptics
+import com.example.ui.theme.tactilePress
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
@@ -194,10 +195,10 @@ private enum class BizQuoteTab(
     val unselectedIcon: ImageVector,
     val testTag: String
 ) {
-    QUOTATIONS("Quotes", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong, "nav_tab_quotations"),
-    CUSTOMERS("Customers", Icons.Filled.People, Icons.Outlined.People, "nav_tab_customers"),
-    PRODUCTS("Products", Icons.Filled.Inventory2, Icons.Outlined.Inventory2, "nav_tab_products"),
-    BUSINESS("Settings", Icons.Filled.Settings, Icons.Outlined.Settings, "nav_tab_business")
+    QUOTATIONS("Quotes", Icons.Rounded.ReceiptLong, Icons.Rounded.ReceiptLong, "nav_tab_quotations"),
+    CUSTOMERS("Customers", Icons.Rounded.People, Icons.Rounded.People, "nav_tab_customers"),
+    PRODUCTS("Products", Icons.Rounded.Inventory2, Icons.Rounded.Inventory2, "nav_tab_products"),
+    BUSINESS("Settings", Icons.Rounded.Settings, Icons.Rounded.Settings, "nav_tab_business")
 }
 
 private fun ensureFirebaseInitialized(context: Context): Boolean {
@@ -672,17 +673,22 @@ fun BizQuoteAuthenticatedWorkspace(
                 val isInFullScreenBuilder = isBuildingQuotation || isBuildingWarranty || editingWarranty != null
                 if (!isWideScreen && !isInFullScreenBuilder && currentTab == BizQuoteTab.QUOTATIONS) {
                     val isWarrantiesMode = homeDocumentMode == "WARRANTIES"
+                    val fabView = LocalView.current
+                    val fabHaptic = LocalHapticFeedback.current
+                    val fabInteraction = remember { MutableInteractionSource() }
                     ExtendedFloatingActionButton(
                         onClick = {
+                            AppHaptics.success(fabView, fabHaptic)
                             if (isWarrantiesMode) {
                                 requestCreateWarranty()
                             } else {
                                 requestCreateOrDuplicateQuotation()
                             }
                         },
+                        interactionSource = fabInteraction,
                         icon = {
                             Icon(
-                                imageVector = Icons.Default.Add,
+                                imageVector = Icons.Rounded.Add,
                                 contentDescription = null
                             )
                         },
@@ -694,9 +700,11 @@ fun BizQuoteAuthenticatedWorkspace(
                         },
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.testTag(
-                            if (isWarrantiesMode) "make_warranty_fab" else "make_quotation_fab"
-                        )
+                        modifier = Modifier
+                            .tactilePress(fabInteraction, pressedScale = 0.94f)
+                            .testTag(
+                                if (isWarrantiesMode) "make_warranty_fab" else "make_quotation_fab"
+                            )
                     )
                 }
             },
@@ -712,9 +720,14 @@ fun BizQuoteAuthenticatedWorkspace(
                             BizQuoteTab.entries.forEach { tab ->
                                 val selected = currentTab == tab
                                 val tabLabel = tab.localizedLabel()
+                                val navView = LocalView.current
+                                val navHaptic = LocalHapticFeedback.current
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { selectMainTab(tab) },
+                                    onClick = {
+                                        AppHaptics.tick(navView, navHaptic)
+                                        selectMainTab(tab)
+                                    },
                                     alwaysShowLabel = true,
                                     icon = {
                                         Icon(
@@ -776,7 +789,7 @@ fun BizQuoteAuthenticatedWorkspace(
                                     .testTag(if (isWarrantiesMode) "rail_new_warranty_button" else "rail_new_quote_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Add,
+                                    imageVector = Icons.Rounded.Add,
                                     contentDescription = if (isWarrantiesMode) strings.warranty.createCertificate else strings.nav.newQuote
                                 )
                             }
@@ -786,9 +799,14 @@ fun BizQuoteAuthenticatedWorkspace(
                         BizQuoteTab.entries.forEach { tab ->
                             val selected = currentTab == tab
                             val tabLabel = tab.localizedLabel()
+                            val railView = LocalView.current
+                            val railHaptic = LocalHapticFeedback.current
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { selectMainTab(tab) },
+                                onClick = {
+                                    AppHaptics.tick(railView, railHaptic)
+                                    selectMainTab(tab)
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,

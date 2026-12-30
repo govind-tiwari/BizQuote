@@ -28,11 +28,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.RotateRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -210,7 +210,7 @@ fun ImageCropperDialog(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Default.Crop,
+                                    Icons.Rounded.Crop,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(20.dp)
@@ -231,7 +231,7 @@ fun ImageCropperDialog(
                             }
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Cancel Crop")
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel Crop")
                         }
                     }
 
@@ -490,7 +490,7 @@ fun ImageCropperDialog(
                             modifier = Modifier.testTag("crop_rotate_button")
                         ) {
                             Icon(
-                                Icons.AutoMirrored.Filled.RotateRight,
+                                Icons.AutoMirrored.Rounded.RotateRight,
                                 contentDescription = "Rotate 90°",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -510,7 +510,7 @@ fun ImageCropperDialog(
                             modifier = Modifier.testTag("crop_full_frame_button")
                         ) {
                             Icon(
-                                Icons.Default.Refresh,
+                                Icons.Rounded.Refresh,
                                 contentDescription = "Select Full Image",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -567,7 +567,7 @@ fun ImageCropperDialog(
                             .heightIn(min = 48.dp)
                             .testTag("confirm_crop_apply_button")
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Crop & Apply", style = MaterialTheme.typography.titleSmall)
                     }

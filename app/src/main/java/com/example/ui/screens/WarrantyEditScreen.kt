@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +50,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,6 +90,7 @@ import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
 import com.example.ui.components.FieldErrorText
 import com.example.ui.components.KeyboardSafeFormDialog
+import com.example.ui.components.LeftEdgeBackSwipeBox
 import com.example.ui.components.ValidationErrorBanner
 import com.example.ui.components.WarrantyDurationSelectorField
 import com.example.ui.components.WarrantyTermsSelectorField
@@ -435,6 +439,10 @@ fun WarrantyEditScreen(
         parsedRatePreview != null && parsedRatePreview >= 0.0 &&
         parsedTaxPreview in 0.0..100.0
 
+    LeftEdgeBackSwipeBox(
+        enabled = !isSubmitting,
+        onBack = onBack
+    ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -1481,6 +1489,7 @@ fun WarrantyEditScreen(
             Spacer(Modifier.height(16.dp))
         }
     }
+    }
 
     // Issue Date Picker Dialog
     if (showIssueDatePicker && inputsEnabled) {
@@ -1532,12 +1541,30 @@ fun WarrantyEditScreen(
         }
     }
 
-    // Link From Converted Invoice Picker Dialog
+    // Link From Converted Invoice Picker Bottom Sheet
     if (showInvoicePicker && inputsEnabled) {
-        AlertDialog(
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showInvoicePicker = false },
-            title = { Text("Link Original Invoice Item", fontWeight = FontWeight.Bold) },
-            text = {
+            sheetState = sheetState,
+            dragHandle = { BottomSheetDefaults.DragHandle() },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Link Original Invoice Item",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1553,6 +1580,7 @@ fun WarrantyEditScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
                                     .clickable {
                                         val snap = WarrantyInvoiceResolver.buildCoverageSnapshotFromLineItem(invoice, lineIdx)
                                         if (snap != null) {
@@ -1573,7 +1601,7 @@ fun WarrantyEditScreen(
                                     }
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(10.dp),
+                                    modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
                                     Text(
@@ -1591,19 +1619,40 @@ fun WarrantyEditScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showInvoicePicker = false }) { Text("Close") }
+                TextButton(
+                    onClick = { showInvoicePicker = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) { Text("Close") }
             }
-        )
+        }
     }
 
-    // Pick Existing Customer Dialog
+    // Pick Existing Customer Bottom Sheet
     if (showCustomerPicker && inputsEnabled) {
-        AlertDialog(
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showCustomerPicker = false },
-            title = { Text("Select Customer", fontWeight = FontWeight.Bold) },
-            text = {
+            sheetState = sheetState,
+            dragHandle = { BottomSheetDefaults.DragHandle() },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Select Customer",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1617,6 +1666,7 @@ fun WarrantyEditScreen(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable {
                                     customerId = customer.id.ifBlank { "custom_client" }
                                     customerName = customer.name
@@ -1629,7 +1679,7 @@ fun WarrantyEditScreen(
                                     showCustomerPicker = false
                                 }
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                            Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
                                     text = buildString {
                                         append(customer.name)
@@ -1651,19 +1701,40 @@ fun WarrantyEditScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showCustomerPicker = false }) { Text("Close") }
+                TextButton(
+                    onClick = { showCustomerPicker = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) { Text("Close") }
             }
-        )
+        }
     }
 
-    // Pick Existing Product Dialog
+    // Pick Existing Product Bottom Sheet
     if (showProductPicker && inputsEnabled) {
-        AlertDialog(
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
             onDismissRequest = { showProductPicker = false },
-            title = { Text("Select Product", fontWeight = FontWeight.Bold) },
-            text = {
+            sheetState = sheetState,
+            dragHandle = { BottomSheetDefaults.DragHandle() },
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Select Product",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1677,6 +1748,7 @@ fun WarrantyEditScreen(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable {
                                     productId = product.id.ifBlank { "custom_product" }
                                     productName = product.name
@@ -1689,7 +1761,7 @@ fun WarrantyEditScreen(
                                     showProductPicker = false
                                 }
                         ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
+                            Column(modifier = Modifier.padding(12.dp)) {
                                 Text(
                                     text = product.name,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -1710,11 +1782,14 @@ fun WarrantyEditScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { showProductPicker = false }) { Text("Close") }
+                TextButton(
+                    onClick = { showProductPicker = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) { Text("Close") }
             }
-        )
+        }
     }
 
     // Inline Clause Editor Dialog

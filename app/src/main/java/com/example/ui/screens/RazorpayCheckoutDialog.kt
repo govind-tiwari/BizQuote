@@ -19,15 +19,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Payment
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Payment
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -63,10 +63,28 @@ import com.example.data.BusinessProfile
 import com.example.data.EntitlementSummary
 import com.example.data.QuotaPolicyHelper
 import com.example.data.RazorpayPayment
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import com.example.ui.components.PlanEntitlementOverviewCard
 import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
+import com.example.ui.components.RollingCurrencyText
+import com.example.ui.components.SkeletonShimmerLine
+import com.example.ui.theme.AppHaptics
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.LocalSemanticStatusColors
+import com.example.ui.theme.tabular
+import com.example.ui.theme.tactilePress
+import com.example.ui.components.tiltOnTouch
+import com.example.ui.components.touchFollowGlow
 import com.example.util.ProductAnalytics
 import com.example.util.RazorpayCheckoutPayload
 import com.example.util.RazorpayEnvironmentMode
@@ -155,7 +173,7 @@ fun BillingPlanSummaryCard(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (isPremiumActive) Icons.Default.WorkspacePremium else Icons.Default.Payment,
+                                imageVector = if (isPremiumActive) Icons.Rounded.WorkspacePremium else Icons.Rounded.Payment,
                                 contentDescription = "Plans & Billing",
                                 tint = if (isPremiumActive) semanticColors.onSuccessContainer else MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(20.dp)
@@ -242,7 +260,7 @@ fun BillingPlanSummaryCard(
                     .heightIn(min = 48.dp)
                     .testTag("settings_open_billing_button")
             ) {
-                Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = when {
@@ -393,7 +411,7 @@ fun RazorpayPlansAndCheckoutDialog(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Default.Payment,
+                                    imageVector = Icons.Rounded.Payment,
                                     contentDescription = "Razorpay Checkout",
                                     tint = MaterialTheme.colorScheme.onPrimary,
                                     modifier = Modifier.size(22.dp)
@@ -440,7 +458,7 @@ fun RazorpayPlansAndCheckoutDialog(
                             .size(48.dp)
                             .testTag("close_razorpay_dialog_button")
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close Plans & Billing")
+                        Icon(Icons.Rounded.Close, contentDescription = "Close Plans & Billing")
                     }
                 }
 
@@ -668,6 +686,8 @@ fun RazorpayPlansAndCheckoutDialog(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .tiltOnTouch(maxTiltDegrees = 4f)
+                        .touchFollowGlow(glowColor = MaterialTheme.colorScheme.primary)
                         .testTag("pricing_comparison_card")
                 ) {
                     Column(
@@ -712,47 +732,128 @@ fun RazorpayPlansAndCheckoutDialog(
                     onDoneAfterVerified = onDismiss
                 )
 
-                // Primary Action Button
+                // Primary Action Button — morphs smoothly from Pay -> Verifying -> Checkmark Tick!
+                val isVerified = checkoutState is RazorpayCheckoutUiState.Verified
+                val payView = LocalView.current
+                val payHaptic = LocalHapticFeedback.current
+                val payInteraction = remember { MutableInteractionSource() }
+                val semanticColors = LocalSemanticStatusColors.current
+                val payContainerColor by animateColorAsState(
+                    targetValue = when {
+                        isVerified -> semanticColors.successContainer
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    animationSpec = tween(280),
+                    label = "pay_button_bg"
+                )
+                val payContentColor by animateColorAsState(
+                    targetValue = when {
+                        isVerified -> semanticColors.onSuccessContainer
+                        else -> MaterialTheme.colorScheme.onPrimary
+                    },
+                    animationSpec = tween(280),
+                    label = "pay_button_fg"
+                )
+                val buttonPhase = when {
+                    isVerified -> "VERIFIED"
+                    isInProgress -> "WORKING"
+                    else -> "IDLE"
+                }
                 Button(
                     onClick = {
-                        onStartCheckout(
-                            selectedPlan,
-                            if (isMonthlySelected) 1 else perQuoteQuantity
-                        )
+                        if (isVerified) {
+                            AppHaptics.success(payView, payHaptic)
+                            onDismiss()
+                        } else {
+                            AppHaptics.tick(payView, payHaptic)
+                            onStartCheckout(
+                                selectedPlan,
+                                if (isMonthlySelected) 1 else perQuoteQuantity
+                            )
+                        }
                     },
                     enabled = !isInProgress,
-                    shape = RoundedCornerShape(12.dp),
+                    interactionSource = payInteraction,
+                    shape = RoundedCornerShape(if (isVerified) 24.dp else 12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = payContainerColor,
+                        contentColor = payContentColor,
+                        disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        disabledContentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
+                        .heightIn(min = 50.dp)
+                        .tactilePress(payInteraction, enabled = !isInProgress)
                         .testTag("razorpay_pay_now_button")
                 ) {
-                    if (isInProgress) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = when (checkoutState) {
-                                is RazorpayCheckoutUiState.CreatingOrder -> "Creating Razorpay Order..."
-                                is RazorpayCheckoutUiState.ReadyToLaunch,
-                                is RazorpayCheckoutUiState.CheckoutOpen -> "Opening Razorpay Checkout..."
-                                is RazorpayCheckoutUiState.VerifyingPayment -> "Verifying Payment..."
-                                else -> "Processing..."
-                            },
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    } else {
-                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Pay ₹$totalInr with Razorpay",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
+                    AnimatedContent(
+                        targetState = buttonPhase,
+                        transitionSpec = {
+                            (scaleIn(initialScale = 0.82f) + fadeIn(tween(200))) togetherWith fadeOut(tween(150))
+                        },
+                        label = "pay_button_morph"
+                    ) { phase ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            when (phase) {
+                                "VERIFIED" -> {
+                                    Icon(
+                                        Icons.Rounded.CheckCircle,
+                                        contentDescription = "Paid",
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Paid · Done",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                "WORKING" -> {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Text(
+                                        text = when (checkoutState) {
+                                            is RazorpayCheckoutUiState.CreatingOrder -> "Creating Razorpay Order..."
+                                            is RazorpayCheckoutUiState.ReadyToLaunch,
+                                            is RazorpayCheckoutUiState.CheckoutOpen -> "Opening Razorpay Checkout..."
+                                            is RazorpayCheckoutUiState.VerifyingPayment -> "Verifying Payment..."
+                                            else -> "Processing..."
+                                        },
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                else -> {
+                                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "Pay ",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    RollingCurrencyText(
+                                        amount = totalInr.toDouble(),
+                                        currencySymbol = "₹",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = payContentColor,
+                                        durationMs = 360
+                                    )
+                                    Text(
+                                        text = " with Razorpay",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -762,7 +863,7 @@ fun RazorpayPlansAndCheckoutDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Bolt,
+                        imageVector = Icons.Rounded.Bolt,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(14.dp)
@@ -831,19 +932,15 @@ private fun CheckoutStatusFeedbackPanel(
                 contentColor = semanticColors.onInfoContainer,
                 testTagValue = "razorpay_status_creating_order"
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = semanticColors.onInfoContainer
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                     Text(
                         text = "Creating server-signed Razorpay order for ${checkoutState.planTitle}...",
                         style = MaterialTheme.typography.bodySmall,
                         color = semanticColors.onInfoContainer
+                    )
+                    SkeletonShimmerLine(
+                        modifier = Modifier.fillMaxWidth(0.7f),
+                        height = 8.dp
                     )
                 }
             }
@@ -875,19 +972,15 @@ private fun CheckoutStatusFeedbackPanel(
                 contentColor = semanticColors.onInfoContainer,
                 testTagValue = "razorpay_status_verifying"
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = semanticColors.onInfoContainer
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                     Text(
                         text = "Verifying payment with server (${checkoutState.paymentId})...",
                         style = MaterialTheme.typography.bodySmall,
                         color = semanticColors.onInfoContainer
+                    )
+                    SkeletonShimmerLine(
+                        modifier = Modifier.fillMaxWidth(0.8f),
+                        height = 8.dp
                     )
                 }
             }
@@ -905,7 +998,7 @@ private fun CheckoutStatusFeedbackPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            Icons.Default.Schedule,
+                            Icons.Rounded.Schedule,
                             contentDescription = "Pending confirmation",
                             tint = semanticColors.onInfoContainer,
                             modifier = Modifier.size(18.dp)
@@ -929,7 +1022,7 @@ private fun CheckoutStatusFeedbackPanel(
                             .heightIn(min = 48.dp)
                             .testTag("razorpay_retry_verify_button")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Re-check Payment Status")
                     }
@@ -949,7 +1042,7 @@ private fun CheckoutStatusFeedbackPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            Icons.Default.CheckCircle,
+                            Icons.Rounded.CheckCircle,
                             contentDescription = "Payment Verified",
                             tint = semanticColors.onSuccessContainer,
                             modifier = Modifier.size(20.dp)
@@ -1016,7 +1109,7 @@ private fun CheckoutStatusFeedbackPanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            Icons.Default.ErrorOutline,
+                            Icons.Rounded.ErrorOutline,
                             contentDescription = "Payment Error",
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
@@ -1038,7 +1131,7 @@ private fun CheckoutStatusFeedbackPanel(
                                 .heightIn(min = 48.dp)
                                 .testTag("razorpay_retry_verify_button")
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text("Retry Server Verification")
                         }

@@ -54,30 +54,30 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Business
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudUpload
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Payments
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material.icons.filled.ReceiptLong
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Business
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
@@ -167,21 +167,42 @@ import com.example.data.WarrantyInvoiceResolver
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.AsyncExportProgressBanner
 import com.example.ui.components.CompanyIdentityAvatar
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.example.ui.components.BackToTopButton
 import com.example.ui.components.DashboardPlanStatusStrip
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.DueDatePickerField
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.FilterOptionsBottomSheet
 import com.example.ui.components.KeyboardSafeFormDialog
+import com.example.ui.components.LeftEdgeBackSwipeBox
 import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.ProductPickerDialog
 import com.example.ui.components.QuotationCustomerPickerDialog
 import com.example.ui.components.RecordPaymentDialog
+import com.example.ui.components.SelectableOptionRow
 import com.example.ui.components.SkeletonCardList
+import com.example.ui.components.CardExpandReveal
+import com.example.ui.components.GlidingSegmentedTabs
+import com.example.ui.components.GlidingTabItem
+import com.example.ui.components.RollingCurrencyText
+import com.example.ui.components.ThumbZoneSearchDock
+import com.example.ui.components.UndoDeleteBanner
 import com.example.ui.components.ValidationErrorBanner
+import com.example.ui.components.WordByWordFadeText
 import com.example.ui.components.bizQuoteOutlinedTextFieldColors
+import com.example.ui.components.doneFieldKeyboardActions
+import com.example.ui.components.doneFieldKeyboardOptions
+import com.example.ui.components.elasticEndBounce
+import com.example.ui.components.nextFieldKeyboardActions
+import com.example.ui.components.nextFieldKeyboardOptions
 import com.example.ui.components.rememberIsImeVisible
+import com.example.ui.components.rememberUndoDeleteController
+import com.example.ui.components.tiltOnTouch
+import com.example.ui.components.touchFollowGlow
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.Ink100
 import com.example.ui.theme.Ink200
 import com.example.ui.theme.Ink400
@@ -193,6 +214,7 @@ import com.example.ui.theme.Ink900
 import com.example.ui.theme.Ink950
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.ui.theme.PureWhite
+import com.example.ui.theme.tabular
 import com.example.util.AmountInWords
 import com.example.util.AppErrorHandler
 import com.example.util.DataBackupHelper
@@ -352,7 +374,9 @@ fun QuotationsDashboardScreen(
     var selectedSort by remember { mutableStateOf("NEWEST") }
     var pickedCustomerKey by remember { mutableStateOf<String?>(null) }
     var showCustomerFilterDialog by remember { mutableStateOf(false) }
+    var showFiltersSheet by remember { mutableStateOf(false) }
     val activeCustomerKey = customerFilterId?.ifBlank { null } ?: pickedCustomerKey
+    val focusManager = LocalFocusManager.current
     var convertError by remember { mutableStateOf<String?>(null) }
     var quotationForPayment by remember { mutableStateOf<Quotation?>(null) }
     var paymentError by remember { mutableStateOf<String?>(null) }
@@ -361,7 +385,14 @@ fun QuotationsDashboardScreen(
     var previewAsInvoice by remember { mutableStateOf(false) }
     var previewWarranty by remember { mutableStateOf<WarrantyCertificate?>(null) }
     var convertingQuotation by remember { mutableStateOf<Quotation?>(null) }
-    var quotationPendingDelete by remember { mutableStateOf<Quotation?>(null) }
+    val quotationUndoController = rememberUndoDeleteController<Quotation>(
+        idOf = { it.id },
+        labelOf = { q ->
+            if (q.isConvertedToInvoice()) q.invoiceNumber.ifBlank { q.quoteNumber }
+            else q.quoteNumber.ifBlank { q.customerName }
+        },
+        onCommitDelete = { onDeleteQuotation(it.id) }
+    )
     var exportingPdfLabel by remember { mutableStateOf<String?>(null) }
 
     fun applyCustomerFilter(key: String?) {
@@ -693,13 +724,14 @@ fun QuotationsDashboardScreen(
                     .weight(1f)
                     .padding(vertical = 2.dp)
             ) {
-                Text(
+                WordByWordFadeText(
                     text = if (homeDocumentMode == "WARRANTIES") strings.warranty.title else strings.dashboard.title,
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
+                    wordDelayMs = 45L,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onOpenBusinessProfile)
@@ -764,68 +796,23 @@ fun QuotationsDashboardScreen(
 
         val loadedWarrantiesCount = (warrantiesState as? UiState.Success)?.data?.size ?: 0
         val warrantiesCount = maxOf(loadedWarrantiesCount, dashboardStats?.warrantiesCount ?: 0)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val isQuotesMode = homeDocumentMode != "WARRANTIES"
-            Surface(
-                onClick = { onChangeHomeDocumentMode("QUOTATIONS") },
-                shape = RoundedCornerShape(10.dp),
-                color = if (isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        GlidingSegmentedTabs(
+            items = listOf(
+                GlidingTabItem(
+                    key = "QUOTATIONS",
+                    label = if (allQuotations.isNotEmpty()) "${strings.dashboard.title} (${allQuotations.size})" else strings.dashboard.title,
+                    testTag = "home_mode_quotations_tab"
                 ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 40.dp)
-                    .testTag("home_mode_quotations_tab")
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = if (allQuotations.isNotEmpty()) "${strings.dashboard.title} (${allQuotations.size})" else strings.dashboard.title,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isQuotesMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Surface(
-                onClick = { onChangeHomeDocumentMode("WARRANTIES") },
-                shape = RoundedCornerShape(10.dp),
-                color = if (!isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (!isQuotesMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 40.dp)
-                    .testTag("home_mode_warranties_tab")
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = if (warrantiesCount > 0) "Warranties ($warrantiesCount)" else "Warranties",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (!isQuotesMode) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
+                GlidingTabItem(
+                    key = "WARRANTIES",
+                    label = if (warrantiesCount > 0) "Warranties ($warrantiesCount)" else "Warranties",
+                    testTag = "home_mode_warranties_tab"
+                )
+            ),
+            selectedKey = if (homeDocumentMode == "WARRANTIES") "WARRANTIES" else "QUOTATIONS",
+            onSelect = onChangeHomeDocumentMode,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+        )
 
         AnimatedVisibility(
             visible = exportingPdfLabel != null,
@@ -875,7 +862,8 @@ fun QuotationsDashboardScreen(
             searchQuery,
             selectedDatePreset,
             activeCustomerKey,
-            selectedSort
+            selectedSort,
+            quotationUndoController.pendingId
         ) {
             val dateRange = dashboardDateRange(selectedDatePreset)
             val matching = allQuotations.filter { q ->
@@ -886,7 +874,8 @@ fun QuotationsDashboardScreen(
                     "UNPAID" -> q.isConvertedToInvoice() && q.balanceDue() > 0.0
                     else -> effStatus == selectedStatusFilter
                 }
-                matchesStatus &&
+                q.id != quotationUndoController.pendingId &&
+                    matchesStatus &&
                     (activeCustomerKey == null || q.customerFilterKey() == activeCustomerKey) &&
                     (dateRange == null || q.documentDateMillis() in dateRange) &&
                     q.matchesSearch(searchQuery)
@@ -899,11 +888,26 @@ fun QuotationsDashboardScreen(
         val hasAnyQuotation = allQuotations.isNotEmpty()
         val hasSharedOrProgressedQuote = allQuotations.any { it.effectiveStatus() != "DRAFT" }
 
+        val quotesListState = rememberLazyListState()
+        val activeFilterCount = listOf(
+            selectedStatusFilter != "ALL",
+            selectedDatePreset != "ALL",
+            selectedSort != "NEWEST",
+            activeCustomerKey != null
+        ).count { it }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
         LazyColumn(
+            state = quotesListState,
             modifier = Modifier
                 .fillMaxSize()
+                .elasticEndBounce()
                 .padding(horizontal = 16.dp),
-            contentPadding = PaddingValues(top = 14.dp, bottom = 108.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 180.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (showQuickStartChecklist && quotationsState is UiState.Success) {
@@ -1068,6 +1072,8 @@ fun QuotationsDashboardScreen(
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .tiltOnTouch(maxTiltDegrees = 4.5f)
+                                .touchFollowGlow(glowColor = MaterialTheme.colorScheme.primary)
                                 .testTag("kpi_outstanding_card")
                         ) {
                             Column(
@@ -1079,12 +1085,12 @@ fun QuotationsDashboardScreen(
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Text(
-                                    text = PdfAndWhatsAppHelper.formatCurrency(unpaidInvoices.sumOf { it.balanceDue() }, currencySymbol),
+                                RollingCurrencyText(
+                                    amount = unpaidInvoices.sumOf { it.balanceDue() },
+                                    currencySymbol = currencySymbol,
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontSize = 16.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFeatureSettings = "tnum"
+                                        fontWeight = FontWeight.Bold
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -1098,177 +1104,76 @@ fun QuotationsDashboardScreen(
                     }
                 }
 
-                // Search Input + Status Filter Pills
+                // Active filter summary strip (search and full filter controls live in the thumb zone / bottom sheet)
                 item(key = "dashboard_search_and_filters") {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = {
-                            Text(
-                                text = strings.dashboard.searchPlaceholder,
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = strings.common.search,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchQuery.isNotBlank()) {
-                                IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("clear_quotations_search_button")
-                                ) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = strings.common.clear,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = bizQuoteOutlinedTextFieldColors(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("search_quotations_input")
-                    )
-
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        statusFilters.forEach { (statusKey, statusLabel) ->
-                            val isSelected = selectedStatusFilter == statusKey
-                            val count = statusCounts[statusKey] ?: 0
-                            val pillText = if (allQuotations.isNotEmpty()) "$statusLabel ($count)" else statusLabel
-                            Surface(
-                                onClick = { selectedStatusFilter = statusKey },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .semantics {
-                                        role = Role.Tab
-                                        selected = isSelected
-                                    }
-                                    .testTag("status_filter_$statusKey")
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        text = pillText,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (activeCustomerKey != null) {
-                            val activeCustomerName = allQuotations
-                                .firstOrNull { it.customerFilterKey() == activeCustomerKey }
-                                ?.customerName ?: "Selected customer"
-                            FilterChip(
-                                selected = true,
-                                onClick = { applyCustomerFilter(null) },
-                                label = {
-                                    Text(
-                                        text = activeCustomerName,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 200.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = "Clear customer filter",
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("customer_filter_chip")
-                            )
-                        } else {
-                            FilterChip(
-                                selected = false,
-                                onClick = { showCustomerFilterDialog = true },
-                                label = { Text("All customers ▾") },
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("customer_filter_button")
-                            )
-                        }
-                        DashboardOptionMenu(
-                            options = dashboardDatePresets,
-                            selectedKey = selectedDatePreset,
-                            onSelect = { selectedDatePreset = it },
-                            testTagValue = "date_filter_button"
-                        )
-                        DashboardOptionMenu(
-                            options = dashboardSortOptions,
-                            selectedKey = selectedSort,
-                            onSelect = { selectedSort = it },
-                            testTagValue = "sort_button"
-                        )
-                        FilterChip(
-                            selected = false,
-                            enabled = filteredQuotations.isNotEmpty(),
-                            onClick = {
-                                val noFiltersActive = searchQuery.isBlank() &&
-                                    selectedStatusFilter == "ALL" &&
-                                    selectedDatePreset == "ALL" &&
-                                    activeCustomerKey == null
-                                if (quotationsPaginationState.hasMore && noFiltersActive && onExportAllQuotations != null) {
-                                    onExportAllQuotations(
-                                        { allRows -> exportCsv(allRows) },
-                                        { err -> onShowMessage(err) }
-                                    )
-                                } else {
-                                    exportCsv(filteredQuotations)
-                                }
-                            },
-                            label = { Text(strings.dashboard.exportCsv) },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Default.Download,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            },
+                    if (activeFilterCount > 0) {
+                        Row(
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("export_csv_button")
-                        )
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (selectedStatusFilter != "ALL") {
+                                val label = statusFilters.firstOrNull { it.first == selectedStatusFilter }?.second ?: selectedStatusFilter
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { selectedStatusFilter = "ALL" },
+                                    label = { Text(label) },
+                                    trailingIcon = {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear status filter", modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                            if (activeCustomerKey != null) {
+                                val activeCustomerName = allQuotations
+                                    .firstOrNull { it.customerFilterKey() == activeCustomerKey }
+                                    ?.customerName ?: "Selected customer"
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { applyCustomerFilter(null) },
+                                    label = {
+                                        Text(
+                                            text = activeCustomerName,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 200.dp)
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear customer filter", modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("customer_filter_chip")
+                                )
+                            }
+                            if (selectedDatePreset != "ALL") {
+                                val label = dashboardDatePresets.firstOrNull { it.first == selectedDatePreset }?.second ?: selectedDatePreset
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { selectedDatePreset = "ALL" },
+                                    label = { Text(label) },
+                                    trailingIcon = {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Clear date filter", modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                            if (selectedSort != "NEWEST") {
+                                val label = dashboardSortOptions.firstOrNull { it.first == selectedSort }?.second ?: selectedSort
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { selectedSort = "NEWEST" },
+                                    label = { Text(label) },
+                                    trailingIcon = {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Reset sort", modifier = Modifier.size(16.dp))
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1320,7 +1225,7 @@ fun QuotationsDashboardScreen(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                Icons.Default.ReceiptLong,
+                                                Icons.Rounded.ReceiptLong,
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                                 modifier = Modifier.size(28.dp)
@@ -1388,7 +1293,7 @@ fun QuotationsDashboardScreen(
                                                     .testTag("empty_create_quotation_button")
                                             ) {
                                                 Icon(
-                                                    Icons.Default.Add,
+                                                    Icons.Rounded.Add,
                                                     contentDescription = null,
                                                     modifier = Modifier.size(18.dp)
                                                 )
@@ -1472,7 +1377,7 @@ fun QuotationsDashboardScreen(
                                         onUpdateStatus(quotation.id, newStatus)
                                     }
                                 },
-                                onDelete = { quotationPendingDelete = quotation }
+                                onDelete = { quotationUndoController.scheduleDelete(quotation) }
                             )
                         }
                         if (quotationsPaginationState.hasMore || quotationsPaginationState.isLoadingMore || quotationsPaginationState.loadMoreError != null) {
@@ -1512,6 +1417,158 @@ fun QuotationsDashboardScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Bottom thumb-zone controls: Back-to-top pill + Search & Filters dock
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .imePadding()
+        ) {
+            UndoDeleteBanner(
+                controller = quotationUndoController,
+                testTagValue = "quotation_undo_delete_banner",
+                modifier = Modifier.padding(bottom = AppSpacing.sm)
+            )
+            BackToTopButton(
+                listState = quotesListState,
+                testTagValue = "quotations_back_to_top_button",
+                modifier = Modifier
+                    .align(Alignment.Start)
+                    .padding(start = 16.dp, bottom = 6.dp)
+            )
+            if (showDataChrome) {
+                ThumbZoneSearchDock(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    placeholder = strings.dashboard.searchPlaceholder,
+                    searchInputTestTag = "search_quotations_input",
+                    clearButtonTestTag = "clear_quotations_search_button",
+                    focusManager = focusManager,
+                    activeFilterCount = activeFilterCount,
+                    onOpenFilters = { showFiltersSheet = true },
+                    filterButtonTestTag = "quotations_open_filters_button",
+                    filterContentDescription = "Filter quotations",
+                    modifier = Modifier.padding(bottom = 78.dp)
+                )
+            }
+        }
+        }
+
+        if (showFiltersSheet) {
+            FilterOptionsBottomSheet(
+                title = "Filter & Sort Quotations",
+                onDismiss = { showFiltersSheet = false },
+                onReset = if (activeFilterCount > 0) {
+                    {
+                        selectedStatusFilter = "ALL"
+                        selectedDatePreset = "ALL"
+                        selectedSort = "NEWEST"
+                        applyCustomerFilter(null)
+                    }
+                } else null,
+                testTagValue = "quotations_filter_sheet"
+            ) {
+                Text(
+                    text = "Status",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                statusFilters.forEach { (statusKey, statusLabel) ->
+                    val count = statusCounts[statusKey] ?: 0
+                    val label = if (allQuotations.isNotEmpty()) "$statusLabel ($count)" else statusLabel
+                    SelectableOptionRow(
+                        label = label,
+                        selected = selectedStatusFilter == statusKey,
+                        onClick = { selectedStatusFilter = statusKey },
+                        testTagValue = "status_filter_$statusKey"
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Customer",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                val activeCustomerName = activeCustomerKey?.let { key ->
+                    allQuotations.firstOrNull { it.customerFilterKey() == key }?.customerName ?: "Selected customer"
+                }
+                SelectableOptionRow(
+                    label = activeCustomerName ?: "All customers",
+                    subtitle = if (activeCustomerKey != null) "Tap to change customer filter" else "Filter by a specific customer",
+                    selected = activeCustomerKey != null,
+                    onClick = {
+                        showFiltersSheet = false
+                        showCustomerFilterDialog = true
+                    },
+                    testTagValue = "customer_filter_button"
+                )
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Date Range",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                dashboardDatePresets.forEach { (key, label) ->
+                    SelectableOptionRow(
+                        label = label,
+                        selected = selectedDatePreset == key,
+                        onClick = { selectedDatePreset = key },
+                        testTagValue = "date_filter_button_$key"
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "Sort Order",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                dashboardSortOptions.forEach { (key, label) ->
+                    SelectableOptionRow(
+                        label = label,
+                        selected = selectedSort == key,
+                        onClick = { selectedSort = key },
+                        testTagValue = "sort_button_$key"
+                    )
+                }
+
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    enabled = filteredQuotations.isNotEmpty(),
+                    onClick = {
+                        showFiltersSheet = false
+                        val noFiltersActive = searchQuery.isBlank() &&
+                            selectedStatusFilter == "ALL" &&
+                            selectedDatePreset == "ALL" &&
+                            activeCustomerKey == null
+                        if (quotationsPaginationState.hasMore && noFiltersActive && onExportAllQuotations != null) {
+                            onExportAllQuotations(
+                                { allRows -> exportCsv(allRows) },
+                                { err -> onShowMessage(err) }
+                            )
+                        } else {
+                            exportCsv(filteredQuotations)
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("export_csv_button")
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.dashboard.exportCsv)
                 }
             }
         }
@@ -1641,28 +1698,6 @@ fun QuotationsDashboardScreen(
         )
     }
 
-    quotationPendingDelete?.let { target ->
-        val docLabel = if (target.isConvertedToInvoice()) {
-            "${target.quoteNumber} / ${target.invoiceNumber} · ${target.customerName}"
-        } else {
-            "${target.quoteNumber} · ${target.customerName}"
-        }
-        DestructiveConfirmationDialog(
-            title = strings.quote.deleteConfirmTitle,
-            message = strings.quote.deleteConfirmMessage,
-            affectedItemLabel = docLabel,
-            confirmButtonText = strings.common.delete,
-            cancelButtonText = strings.common.cancel,
-            isDestructive = true,
-            isProcessing = isBusy,
-            onConfirm = {
-                val idToDelete = target.id
-                quotationPendingDelete = null
-                onDeleteQuotation(idToDelete)
-            },
-            onDismiss = { quotationPendingDelete = null }
-        )
-    }
 }
 
 @Composable
@@ -1689,7 +1724,7 @@ private fun DashboardOptionMenu(
                     trailingIcon = {
                         if (key == selectedKey) {
                             Icon(
-                                Icons.Default.Check,
+                                Icons.Rounded.Check,
                                 contentDescription = "Selected",
                                 modifier = Modifier.size(16.dp)
                             )
@@ -1714,6 +1749,7 @@ private fun CustomerFilterDialog(
 ) {
     var query by remember { mutableStateOf("") }
     val strings = LocalAppStrings.current
+    val focusManager = LocalFocusManager.current
     val matches = customers.filter { it.second.contains(query.trim(), ignoreCase = true) }
     // shortcut: shows 50 rows because the dialog body is not lazy; the search reaches the rest
     val visibleMatches = matches.take(50)
@@ -1727,17 +1763,6 @@ private fun CustomerFilterDialog(
             TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text(strings.common.cancel) }
         }
     ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            placeholder = { Text(strings.customers.searchPlaceholder) },
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = bizQuoteOutlinedTextFieldColors(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("customer_filter_search_input")
-        )
         if (visibleMatches.isEmpty()) {
             Text(
                 text = "No customer matches.",
@@ -1746,20 +1771,27 @@ private fun CustomerFilterDialog(
             )
         }
         visibleMatches.forEach { (key, name) ->
-            TextButton(
+            SelectableOptionRow(
+                label = name,
+                selected = false,
                 onClick = { onSelect(key) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("customer_filter_option_$key")
-            ) {
-                Text(
-                    text = name,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+                testTagValue = "customer_filter_option_$key"
+            )
         }
+        Spacer(Modifier.height(4.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text(strings.customers.searchPlaceholder) },
+            singleLine = true,
+            keyboardOptions = doneFieldKeyboardOptions(),
+            keyboardActions = doneFieldKeyboardActions(focusManager),
+            shape = RoundedCornerShape(12.dp),
+            colors = bizQuoteOutlinedTextFieldColors(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("customer_filter_search_input")
+        )
     }
 }
 
@@ -1826,7 +1858,7 @@ private fun QuickStartChecklistCard(
                         .testTag("dismiss_quick_start_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = "Dismiss quick start checklist",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
@@ -1928,7 +1960,7 @@ private fun QuickStartStepRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
-                imageVector = if (completed) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                imageVector = if (completed) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
                 contentDescription = if (completed) "Completed" else "Pending",
                 tint = if (completed) successTint else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
@@ -1942,7 +1974,7 @@ private fun QuickStartStepRow(
                 modifier = Modifier.weight(1f)
             )
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
@@ -2126,7 +2158,7 @@ private fun QuotationListCard(
                                 .testTag("quotation_more_menu_${quotation.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.Default.MoreVert,
+                                imageVector = Icons.Rounded.MoreVert,
                                 contentDescription = "More actions for ${quotation.quoteNumber}",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
@@ -2141,7 +2173,7 @@ private fun QuotationListCard(
                                 text = { Text(strings.quote.builderTitleEdit) },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Edit,
+                                        imageVector = Icons.Rounded.Edit,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -2156,7 +2188,7 @@ private fun QuotationListCard(
                                 text = { Text("Duplicate") },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.ContentCopy,
+                                        imageVector = Icons.Rounded.ContentCopy,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -2172,7 +2204,7 @@ private fun QuotationListCard(
                                     text = { Text("View Tax Invoice") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Default.Visibility,
+                                            imageVector = Icons.Rounded.Visibility,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -2190,7 +2222,7 @@ private fun QuotationListCard(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.ReceiptLong,
+                                        imageVector = Icons.Rounded.ReceiptLong,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -2206,7 +2238,7 @@ private fun QuotationListCard(
                                     text = { Text(strings.quote.recordPayment) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Default.Payments,
+                                            imageVector = Icons.Rounded.Payments,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -2222,7 +2254,7 @@ private fun QuotationListCard(
                                 text = { Text(strings.dashboard.sharePdf) },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Share,
+                                        imageVector = Icons.Rounded.Share,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -2238,7 +2270,7 @@ private fun QuotationListCard(
                                     text = { Text("Call customer") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Default.Call,
+                                            imageVector = Icons.Rounded.Call,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -2260,7 +2292,7 @@ private fun QuotationListCard(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.DeleteOutline,
+                                        imageVector = Icons.Rounded.DeleteOutline,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp)
@@ -2301,7 +2333,7 @@ private fun QuotationListCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PictureAsPdf,
+                            imageVector = Icons.Rounded.PictureAsPdf,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(16.dp)
@@ -2336,7 +2368,7 @@ private fun QuotationListCard(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
                             contentDescription = null,
                             tint = statusColors.onSuccessContainer,
                             modifier = Modifier.size(16.dp)
@@ -2468,7 +2500,7 @@ private fun StatusBadge(
                     trailingIcon = {
                         if (isCurrent) {
                             Icon(
-                                Icons.Default.Check,
+                                Icons.Rounded.Check,
                                 contentDescription = "Current status",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
@@ -2576,7 +2608,9 @@ fun ConvertToInvoiceWorkspaceScreen(
 
     val statusColors = LocalSemanticStatusColors.current
     val strings = LocalAppStrings.current
+    val invoiceFocusManager = LocalFocusManager.current
 
+    LeftEdgeBackSwipeBox(onBack = onBack) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -2607,7 +2641,7 @@ fun ConvertToInvoiceWorkspaceScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = strings.common.back,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -2691,6 +2725,8 @@ fun ConvertToInvoiceWorkspaceScreen(
                                 label = { Text("Invoice Number *") },
                                 isError = invoiceErrors.containsKey("invoiceNumber"),
                                 singleLine = true,
+                                keyboardOptions = nextFieldKeyboardOptions(),
+                                keyboardActions = nextFieldKeyboardActions(invoiceFocusManager),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2708,6 +2744,8 @@ fun ConvertToInvoiceWorkspaceScreen(
                                 label = { Text("Invoice Date *") },
                                 isError = invoiceErrors.containsKey("invoiceDate"),
                                 singleLine = true,
+                                keyboardOptions = doneFieldKeyboardOptions(),
+                                keyboardActions = doneFieldKeyboardActions(invoiceFocusManager),
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2820,7 +2858,7 @@ fun ConvertToInvoiceWorkspaceScreen(
                             .heightIn(min = 48.dp)
                             .testTag("invoice_conversion_select_terms_button")
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (selectedInvoiceTerms.isNotEmpty()) {
@@ -3024,6 +3062,7 @@ fun ConvertToInvoiceWorkspaceScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -3416,6 +3455,7 @@ fun QuotationBuilderScreen(
         }
     }
 
+    LeftEdgeBackSwipeBox(onBack = { requestNavigateBack() }) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -3446,7 +3486,7 @@ fun QuotationBuilderScreen(
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = strings.common.back,
                             tint = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.size(20.dp)
@@ -3827,7 +3867,7 @@ fun QuotationBuilderScreen(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    Icons.Default.DateRange,
+                                    Icons.Rounded.DateRange,
                                     contentDescription = "Pick validity date",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(20.dp)
@@ -4532,7 +4572,7 @@ fun QuotationBuilderScreen(
                             .heightIn(min = 48.dp)
                             .testTag("builder_select_terms_button")
                     ) {
-                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = if (builderTermTab == "INVOICE") {
@@ -4826,13 +4866,15 @@ fun QuotationBuilderScreen(
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Text(
-                        text = PdfAndWhatsAppHelper.formatCurrency(grandTotal, currencySymbol),
+                    RollingCurrencyText(
+                        amount = grandTotal,
+                        currencySymbol = currencySymbol,
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        durationMs = 320
                     )
                 }
 
@@ -4927,7 +4969,7 @@ fun QuotationBuilderScreen(
                         .heightIn(min = 48.dp)
                         .testTag("create_and_download_pdf_button")
                 ) {
-                    Icon(Icons.Default.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = strings.quote.downloadPdf,
@@ -4962,7 +5004,7 @@ fun QuotationBuilderScreen(
                         .heightIn(min = 48.dp)
                         .testTag("create_and_whatsapp_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
                         text = "WhatsApp",
@@ -5002,7 +5044,7 @@ fun QuotationBuilderScreen(
                             .heightIn(min = 48.dp)
                             .testTag("create_and_share_button")
                     ) {
-                        Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
+                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurface)
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = strings.quote.shareOtherApps,
@@ -5041,6 +5083,7 @@ fun QuotationBuilderScreen(
                 }
             }
         }
+    }
     }
 
     if (showAddCustomerDialog) {
@@ -5447,7 +5490,7 @@ fun QuotationDetailPreviewDialog(
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(
-                                                Icons.AutoMirrored.Filled.ArrowBack,
+                                                Icons.AutoMirrored.Rounded.ArrowBack,
                                                 contentDescription = strings.common.close,
                                                 tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(20.dp)
@@ -5570,7 +5613,7 @@ fun QuotationDetailPreviewDialog(
                                         .testTag("modal_convert_to_invoice_button")
                                 ) {
                                     Icon(
-                                        Icons.Default.ReceiptLong,
+                                        Icons.Rounded.ReceiptLong,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
                                         tint = MaterialTheme.colorScheme.onSurface
@@ -5619,7 +5662,7 @@ fun QuotationDetailPreviewDialog(
                                             .testTag("modal_download_pdf_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Default.Download,
+                                            imageVector = Icons.Rounded.Download,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -5661,7 +5704,7 @@ fun QuotationDetailPreviewDialog(
                                             .testTag("modal_send_whatsapp_button")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.Send,
+                                            imageVector = Icons.AutoMirrored.Rounded.Send,
                                             contentDescription = null,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -5695,7 +5738,7 @@ fun QuotationDetailPreviewDialog(
                                                 .testTag("modal_share_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.Share,
+                                                imageVector = Icons.Rounded.Share,
                                                 contentDescription = strings.dashboard.sharePdf,
                                                 tint = MaterialTheme.colorScheme.onSurface,
                                                 modifier = Modifier.size(20.dp)
@@ -6437,14 +6480,22 @@ fun QuotationDetailPreviewDialog(
                     ViewCompat.requestApplyInsets(window.decorView)
                 }
             }
-            previewScaffold()
+            LeftEdgeBackSwipeBox(onBack = onDismiss) {
+                CardExpandReveal {
+                    previewScaffold()
+                }
+            }
         }
     } else {
         Surface(
             color = MaterialTheme.colorScheme.background,
             modifier = Modifier.fillMaxSize()
         ) {
-            previewScaffold()
+            LeftEdgeBackSwipeBox(onBack = onDismiss) {
+                CardExpandReveal {
+                    previewScaffold()
+                }
+            }
         }
     }
 }

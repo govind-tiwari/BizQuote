@@ -37,10 +37,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,6 +77,9 @@ import androidx.credentials.exceptions.GetCredentialProviderConfigurationExcepti
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
+import com.example.ui.components.WordByWordFadeText
+import com.example.ui.components.tiltOnTouch
+import com.example.ui.components.touchFollowGlow
 import com.example.ui.i18n.LocalAppStrings
 import com.example.util.AppErrorHandler
 import com.example.util.ProductAnalytics
@@ -192,7 +195,7 @@ fun BizQuoteSplashScreen(onSplashFinished: () -> Unit) {
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Description,
+                        imageVector = Icons.Rounded.Description,
                         contentDescription = "BizQuote Brand Mark",
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(40.dp)
@@ -526,7 +529,7 @@ fun AuthScreen(
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = Icons.Outlined.Description,
+                                imageVector = Icons.Rounded.Description,
                                 contentDescription = "BizQuote Icon",
                                 tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(26.dp)
@@ -535,10 +538,11 @@ fun AuthScreen(
                     }
 
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
+                        WordByWordFadeText(
                             text = strings.auth.signInTitle,
                             style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            wordDelayMs = 60L
                         )
                         Text(
                             text = strings.auth.signInSubtitle,
@@ -553,24 +557,27 @@ fun AuthScreen(
                     shape = RoundedCornerShape(16.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .tiltOnTouch(maxTiltDegrees = 4.5f)
+                        .touchFollowGlow(glowColor = MaterialTheme.colorScheme.primary)
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         AuthFeatureHighlightRow(
-                            icon = Icons.Outlined.ReceiptLong,
+                            icon = Icons.Rounded.ReceiptLong,
                             title = "Branded Quotations & 1-Tap Tax Invoices",
                             subtitle = "Automatic GST totals, your logo & signature, ready to download or share on WhatsApp."
                         )
                         AuthFeatureHighlightRow(
-                            icon = Icons.Outlined.Groups,
+                            icon = Icons.Rounded.Groups,
                             title = "Product Warranty Certificates & Saved Catalog",
                             subtitle = "Reuse saved customers, items, and dedicated warranty clauses without retyping."
                         )
                         AuthFeatureHighlightRow(
-                            icon = Icons.Outlined.CloudDone,
+                            icon = Icons.Rounded.CloudDone,
                             title = "Free Every Month · Private Cloud Sync",
                             subtitle = "Start free with 10 quotations & 5 warranty certificates every month. No payment card required."
                         )
