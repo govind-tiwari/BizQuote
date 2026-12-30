@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.platform.LocalFocusManager
+import com.example.ui.components.BlurredIconCrossfade
 import com.example.ui.components.LeftEdgeBackSwipeBox
 import com.example.ui.components.nextFieldKeyboardActions
 import com.example.ui.components.nextFieldKeyboardOptions
@@ -288,6 +290,7 @@ fun ContactSupportScreen(
                 AnimatedContent(
                     targetState = selectedCategory,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    modifier = Modifier.animateContentSize(),
                     label = "support_content_switch"
                 ) { activeCategory ->
                     if (activeCategory == null) {
@@ -367,11 +370,11 @@ fun ContactSupportScreen(
                                                 ),
                                             contentAlignment = Alignment.Center
                                         ) {
-                                            Icon(
-                                                imageVector = categoryIcon(activeCategory),
+                                            BlurredIconCrossfade(
+                                                targetIcon = categoryIcon(activeCategory),
                                                 contentDescription = null,
                                                 tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(22.dp)
+                                                iconSize = 22.dp
                                             )
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
@@ -606,7 +609,7 @@ fun ContactSupportScreen(
                                     )
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Email,
+                                        imageVector = Icons.Rounded.Email,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )

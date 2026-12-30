@@ -1,25 +1,36 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -54,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,13 +76,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +120,7 @@ fun DestructiveConfirmationDialog(
     isDestructive: Boolean = true,
     isProcessing: Boolean = false,
     errorMessage: String? = null,
+    requireHoldToConfirm: Boolean = false,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -183,45 +201,57 @@ fun DestructiveConfirmationDialog(
                 Spacer(Modifier.height(AppSpacing.xs))
 
                 // Keep destructive confirm clearly separated from safe Cancel in the thumb zone
-                Button(
-                    onClick = {
-                        if (!isProcessing) {
-                            if (isDestructive) AppHaptics.warning(view, haptic)
-                            else AppHaptics.success(view, haptic)
-                            onConfirm()
+                if (requireHoldToConfirm && isDestructive && !isProcessing) {
+                    HoldToConfirmButton(
+                        label = confirmButtonText,
+                        onConfirm = onConfirm,
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_dialog_confirm_button")
+                    )
+                } else {
+                    Button(
+                        onClick = {
+                            if (!isProcessing) {
+                                if (isDestructive) AppHaptics.warning(view, haptic)
+                                else AppHaptics.success(view, haptic)
+                                onConfirm()
+                            }
+                        },
+                        enabled = !isProcessing,
+                        interactionSource = confirmInteraction,
+                        shape = RoundedCornerShape(AppRadius.md),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            contentColor = if (isDestructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .tactilePress(confirmInteraction, enabled = !isProcessing)
+                            .testTag("confirm_dialog_confirm_button")
+                    ) {
+                        if (isProcessing) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
+                            ) {
+                                Text("Working...", fontWeight = FontWeight.SemiBold)
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.55f)
+                                        .height(3.dp)
+                                        .clip(RoundedCornerShape(AppRadius.pill)),
+                                    color = if (isDestructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
+                                    trackColor = (if (isDestructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary).copy(alpha = 0.25f)
+                                )
+                            }
+                        } else {
+                            Text(confirmButtonText, fontWeight = FontWeight.SemiBold)
                         }
-                    },
-                    enabled = !isProcessing,
-                    interactionSource = confirmInteraction,
-                    shape = RoundedCornerShape(AppRadius.md),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        contentColor = if (isDestructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .tactilePress(confirmInteraction, enabled = !isProcessing)
-                        .testTag("confirm_dialog_confirm_button")
-                ) {
-                    if (isProcessing) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
-                        ) {
-                            Text("Working...", fontWeight = FontWeight.SemiBold)
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth(0.55f)
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(AppRadius.pill)),
-                                color = if (isDestructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary,
-                                trackColor = (if (isDestructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary).copy(alpha = 0.25f)
-                            )
-                        }
-                    } else {
-                        Text(confirmButtonText, fontWeight = FontWeight.SemiBold)
                     }
                 }
 
@@ -297,6 +327,12 @@ fun ValidationErrorBanner(
     modifier: Modifier = Modifier,
     testTagValue: String = "validation_error_banner"
 ) {
+    var shakeTrigger by remember { mutableIntStateOf(0) }
+    LaunchedEffect(message) {
+        if (!message.isNullOrBlank()) {
+            shakeTrigger += 1
+        }
+    }
     PillExpandAlert(
         visible = !message.isNullOrBlank(),
         modifier = modifier
@@ -307,6 +343,7 @@ fun ValidationErrorBanner(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
             modifier = Modifier
                 .fillMaxWidth()
+                .shakeOnError(shakeTrigger)
                 .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(testTagValue)
         ) {
@@ -927,6 +964,267 @@ fun <T> UndoDeleteBanner(
                     color = MaterialTheme.colorScheme.inversePrimary,
                     trackColor = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.14f)
                 )
+            }
+        }
+    }
+}
+
+// ============================================================================
+// RULE 12 — HOLD TO CONFIRM (DESTRUCTIVE ACTION SAFETY)
+// ============================================================================
+@Composable
+fun HoldToConfirmButton(
+    label: String,
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+    holdingLabel: String = "Keep holding...",
+    holdDurationMs: Long = AppMotion.HOLD_TO_CONFIRM_MS,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.error,
+    contentColor: Color = MaterialTheme.colorScheme.onError,
+    fillColor: Color = Color.Unspecified
+) {
+    val reducedMotion = rememberIsReducedMotion()
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    var isHolding by remember { mutableStateOf(false) }
+    val latestOnConfirm by rememberUpdatedState(onConfirm)
+    val resolvedFill = if (fillColor != Color.Unspecified) fillColor else contentColor.copy(alpha = 0.24f)
+
+    Surface(
+        shape = RoundedCornerShape(AppRadius.md),
+        color = if (enabled) containerColor else containerColor.copy(alpha = 0.45f),
+        contentColor = contentColor,
+        modifier = modifier
+            .heightIn(min = 50.dp)
+            .clip(RoundedCornerShape(AppRadius.md))
+            .semantics {
+                role = Role.Button
+                onClick(label = label) {
+                    if (enabled) {
+                        AppHaptics.warning(view, haptic)
+                        latestOnConfirm()
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
+            .pointerInput(enabled, holdDurationMs, reducedMotion) {
+                if (!enabled) return@pointerInput
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    isHolding = true
+                    var completed = false
+                    val fillJob = scope.launch {
+                        progress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = if (reducedMotion) 250 else holdDurationMs.toInt(),
+                                easing = LinearEasing
+                            )
+                        )
+                        completed = true
+                        isHolding = false
+                        AppHaptics.warning(view, haptic)
+                        latestOnConfirm()
+                    }
+                    waitForUpOrCancellation()
+                    if (!completed) {
+                        fillJob.cancel()
+                        isHolding = false
+                        scope.launch {
+                            progress.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(durationMillis = if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 50.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (progress.value > 0.001f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(progress.value.coerceIn(0f, 1f))
+                        .matchParentSize()
+                        .background(resolvedFill)
+                )
+            }
+            Text(
+                text = if (isHolding) holdingLabel else label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = AppSpacing.md)
+            )
+        }
+    }
+}
+
+// ============================================================================
+// RULE 15 — SKELETON HANDOFF (CROSSFADE + SUBTLE 8DP LIFT)
+// ============================================================================
+@Composable
+fun SkeletonHandoff(
+    isLoading: Boolean,
+    modifier: Modifier = Modifier,
+    skeleton: @Composable () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val reducedMotion = rememberIsReducedMotion()
+    AnimatedContent(
+        targetState = isLoading,
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+            } else if (!targetState) {
+                // Loading -> content: smooth crossfade with subtle 8dp lift
+                (fadeIn(tween(AppMotion.SKELETON_HANDOFF_MS, easing = FastOutSlowInEasing)) +
+                    slideInVertically(tween(AppMotion.SKELETON_HANDOFF_MS, easing = FastOutSlowInEasing)) { 8 }) togetherWith
+                    fadeOut(tween(150, easing = FastOutSlowInEasing))
+            } else {
+                fadeIn(tween(160, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(140, easing = FastOutSlowInEasing))
+            }
+        },
+        label = "skeleton_handoff",
+        modifier = modifier
+    ) { loading ->
+        if (loading) skeleton() else content()
+    }
+}
+
+// ============================================================================
+// RULE 16 — MORPHING PROGRESS BUTTON (IDLE -> LOADING -> SUCCESS)
+// ============================================================================
+enum class ButtonMorphState {
+    IDLE,
+    LOADING,
+    SUCCESS
+}
+
+@Composable
+fun MorphingProgressButton(
+    state: ButtonMorphState,
+    idleLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    loadingLabel: String = "Working...",
+    successLabel: String = "Done",
+    idleIcon: ImageVector? = null,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.primary,
+    contentColor: Color = MaterialTheme.colorScheme.onPrimary,
+    successContainerColor: Color = MaterialTheme.colorScheme.secondary,
+    successContentColor: Color = MaterialTheme.colorScheme.onSecondary
+) {
+    val reducedMotion = rememberIsReducedMotion()
+    val interaction = remember { MutableInteractionSource() }
+    val targetBg = if (state == ButtonMorphState.SUCCESS) successContainerColor else containerColor
+    val targetFg = if (state == ButtonMorphState.SUCCESS) successContentColor else contentColor
+    val bgColor by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(if (reducedMotion) 0 else 200),
+        label = "morph_btn_bg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = targetFg,
+        animationSpec = tween(if (reducedMotion) 0 else 200),
+        label = "morph_btn_fg"
+    )
+    val isClickable = enabled && state == ButtonMorphState.IDLE
+
+    Button(
+        onClick = { if (isClickable) onClick() },
+        enabled = enabled || state == ButtonMorphState.LOADING || state == ButtonMorphState.SUCCESS,
+        interactionSource = interaction,
+        shape = RoundedCornerShape(AppRadius.md),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = bgColor,
+            contentColor = fgColor,
+            disabledContainerColor = bgColor.copy(alpha = 0.45f),
+            disabledContentColor = fgColor.copy(alpha = 0.7f)
+        ),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .animateContentSize(
+                animationSpec = if (reducedMotion) tween(0) else spring(
+                    dampingRatio = 0.76f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            .tactilePress(interaction, enabled = isClickable)
+    ) {
+        AnimatedContent(
+            targetState = state,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(tween(0)) togetherWith fadeOut(tween(0))
+                } else {
+                    fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(140, easing = FastOutSlowInEasing))
+                }
+            },
+            label = "morph_btn_content"
+        ) { current ->
+            when (current) {
+                ButtonMorphState.IDLE -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        if (idleIcon != null) {
+                            Icon(
+                                imageVector = idleIcon,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(AppSpacing.sm))
+                        }
+                        Text(idleLabel, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                ButtonMorphState.LOADING -> {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(loadingLabel, fontWeight = FontWeight.SemiBold)
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .width(120.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(AppRadius.pill)),
+                            color = fgColor,
+                            trackColor = fgColor.copy(alpha = 0.25f)
+                        )
+                    }
+                }
+                ButtonMorphState.SUCCESS -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        SuccessPulseIcon(
+                            contentDescription = successLabel,
+                            tint = fgColor,
+                            trigger = 1,
+                            size = 18.dp
+                        )
+                        Spacer(Modifier.width(AppSpacing.sm))
+                        Text(successLabel, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }

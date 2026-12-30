@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -61,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -72,6 +75,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -91,6 +96,7 @@ import com.example.ui.theme.AppHaptics
 import com.example.ui.theme.AppRadius
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.SheetSpringContent
+import com.example.ui.theme.rememberIsReducedMotion
 import com.example.ui.theme.tabular
 import com.example.ui.theme.tactilePress
 import kotlinx.coroutines.launch
@@ -492,6 +498,126 @@ fun ThumbZoneSearchDock(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Expandable search control (Rule 17): starts as a compact 48dp icon button and
+ * unrolls smoothly into a full RoundedCornerShape(12.dp) input field, sliding siblings aside.
+ */
+@Composable
+fun ExpandableSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Search...",
+    searchInputTestTag: String = "expandable_search_input",
+    toggleButtonTestTag: String = "expandable_search_toggle",
+    clearButtonTestTag: String = "expandable_search_clear",
+    focusManager: FocusManager? = null
+) {
+    val reducedMotion = rememberIsReducedMotion()
+    val view = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(expanded) {
+        if (expanded) {
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+
+    Box(
+        modifier = modifier.animateContentSize(
+            animationSpec = if (reducedMotion) tween(0) else spring(
+                dampingRatio = 0.78f,
+                stiffness = Spring.StiffnessMedium
+            )
+        )
+    ) {
+        if (!expanded) {
+            val interaction = remember { MutableInteractionSource() }
+            Surface(
+                onClick = {
+                    AppHaptics.tick(view, haptic)
+                    onExpandedChange(true)
+                },
+                interactionSource = interaction,
+                shape = RoundedCornerShape(AppRadius.md),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .size(48.dp)
+                    .tactilePress(interaction)
+                    .testTag(toggleButtonTestTag)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Open search",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        } else {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            AppHaptics.tick(view, haptic)
+                            if (query.isNotBlank()) {
+                                onQueryChange("")
+                            } else {
+                                focusManager?.clearFocus()
+                                onExpandedChange(false)
+                            }
+                        },
+                        modifier = Modifier.testTag(clearButtonTestTag)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = if (query.isNotBlank()) "Clear search" else "Close search",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Text,
+                    imeAction = ImeAction.Search
+                ),
+                keyboardActions = KeyboardActions(
+                    onSearch = { focusManager?.clearFocus() }
+                ),
+                shape = RoundedCornerShape(AppRadius.md),
+                colors = bizQuoteOutlinedTextFieldColors(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .testTag(searchInputTestTag)
+            )
         }
     }
 }

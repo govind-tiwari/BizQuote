@@ -11,6 +11,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -66,6 +68,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -102,8 +105,11 @@ import com.example.data.UserPreferencesStore
 import com.example.ui.viewmodel.FirestoreDemand
 import com.example.data.WarrantyCertificate
 import com.example.data.WarrantyInvoiceResolver
+import com.example.ui.components.BlurredIconCrossfade
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.QuotaLimitReachedDialog
+import com.example.ui.components.magneticPress
+import com.example.ui.components.rememberAnticipationScale
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -676,8 +682,11 @@ fun BizQuoteAuthenticatedWorkspace(
                     val fabView = LocalView.current
                     val fabHaptic = LocalHapticFeedback.current
                     val fabInteraction = remember { MutableInteractionSource() }
+                    var fabTapTrigger by remember { mutableIntStateOf(0) }
+                    val fabAnticipationScale = rememberAnticipationScale(fabTapTrigger)
                     ExtendedFloatingActionButton(
                         onClick = {
+                            fabTapTrigger += 1
                             AppHaptics.success(fabView, fabHaptic)
                             if (isWarrantiesMode) {
                                 requestCreateWarranty()
@@ -701,6 +710,11 @@ fun BizQuoteAuthenticatedWorkspace(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier
+                            .magneticPress(maxShift = 3.dp)
+                            .graphicsLayer {
+                                scaleX = fabAnticipationScale
+                                scaleY = fabAnticipationScale
+                            }
                             .tactilePress(fabInteraction, pressedScale = 0.94f)
                             .testTag(
                                 if (isWarrantiesMode) "make_warranty_fab" else "make_quotation_fab"
@@ -730,10 +744,16 @@ fun BizQuoteAuthenticatedWorkspace(
                                     },
                                     alwaysShowLabel = true,
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        BlurredIconCrossfade(
+                                            targetIcon = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                             contentDescription = tabLabel,
-                                            modifier = Modifier.size(24.dp)
+                                            tint = if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            iconSize = 24.dp,
+                                            durationMs = 180
                                         )
                                     },
                                     label = {
@@ -771,8 +791,12 @@ fun BizQuoteAuthenticatedWorkspace(
                         containerColor = MaterialTheme.colorScheme.surface,
                         header = {
                             val isWarrantiesMode = homeDocumentMode == "WARRANTIES" && currentTab == BizQuoteTab.QUOTATIONS
+                            val railFabInteraction = remember { MutableInteractionSource() }
+                            var railFabTapTrigger by remember { mutableIntStateOf(0) }
+                            val railFabAnticipationScale = rememberAnticipationScale(railFabTapTrigger)
                             FloatingActionButton(
                                 onClick = {
+                                    railFabTapTrigger += 1
                                     leaveProfileSafely {
                                         if (isWarrantiesMode) {
                                             requestCreateWarranty()
@@ -781,11 +805,18 @@ fun BizQuoteAuthenticatedWorkspace(
                                         }
                                     }
                                 },
+                                interactionSource = railFabInteraction,
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 2.dp),
                                 modifier = Modifier
                                     .padding(top = 8.dp, bottom = 12.dp)
+                                    .magneticPress(maxShift = 3.dp)
+                                    .graphicsLayer {
+                                        scaleX = railFabAnticipationScale
+                                        scaleY = railFabAnticipationScale
+                                    }
+                                    .tactilePress(railFabInteraction, pressedScale = 0.94f)
                                     .testTag(if (isWarrantiesMode) "rail_new_warranty_button" else "rail_new_quote_button")
                             ) {
                                 Icon(
@@ -808,9 +839,16 @@ fun BizQuoteAuthenticatedWorkspace(
                                     selectMainTab(tab)
                                 },
                                 icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tabLabel
+                                    BlurredIconCrossfade(
+                                        targetIcon = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tabLabel,
+                                        tint = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        iconSize = 24.dp,
+                                        durationMs = 180
                                     )
                                 },
                                 label = {
@@ -944,7 +982,12 @@ fun BizQuoteAuthenticatedWorkspace(
                                 quotations = quotationsList
                             )
                         } else {
-                            when (currentTab) {
+                            Crossfade(
+                                targetState = currentTab,
+                                animationSpec = tween(durationMillis = 150),
+                                label = "main_tab_crossfade"
+                            ) { activeTab ->
+                            when (activeTab) {
                                 BizQuoteTab.QUOTATIONS -> {
                                     QuotationsDashboardScreen(
                                         quotationsState = quotationsState,
@@ -1218,6 +1261,7 @@ fun BizQuoteAuthenticatedWorkspace(
                                         }
                                     )
                                 }
+                            }
                             }
                         }
                     }

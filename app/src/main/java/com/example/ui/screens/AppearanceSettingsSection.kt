@@ -47,7 +47,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,6 +71,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.GlidingSegmentedTabs
+import com.example.ui.components.GlidingTabItem
+import com.example.ui.components.SquashSwitch
 import com.example.ui.components.ValidationErrorBanner
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
@@ -284,53 +286,32 @@ fun AppearanceSettingsSection(
                     )
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        AppThemeMode.entries.forEach { mode ->
-                            val isSelected = appearanceState.themeMode == mode
-                            val modeLabel = when (mode) {
-                                AppThemeMode.SYSTEM -> strings.appearance.modeSystem
-                                AppThemeMode.LIGHT -> strings.appearance.modeLight
-                                AppThemeMode.DARK -> strings.appearance.modeDark
-                            }
-                            Surface(
-                                onClick = {
-                                    onSelectThemeMode(mode)
-                                    onNotify("${strings.appearance.modeTitle}: $modeLabel")
-                                },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                shadowElevation = if (isSelected) 1.dp else 0.dp,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .semantics {
-                                        role = Role.Tab
-                                        selected = isSelected
-                                    }
-                                    .testTag("theme_mode_${mode.id}")
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = modeLabel,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
+                val modeItems = remember(strings.appearance) {
+                    AppThemeMode.entries.map { mode ->
+                        val modeLabel = when (mode) {
+                            AppThemeMode.SYSTEM -> strings.appearance.modeSystem
+                            AppThemeMode.LIGHT -> strings.appearance.modeLight
+                            AppThemeMode.DARK -> strings.appearance.modeDark
                         }
+                        GlidingTabItem(
+                            key = mode.id,
+                            label = modeLabel,
+                            testTag = "theme_mode_${mode.id}"
+                        )
                     }
                 }
+                GlidingSegmentedTabs(
+                    items = modeItems,
+                    selectedKey = appearanceState.themeMode.id,
+                    onSelect = { selectedId ->
+                        val mode = AppThemeMode.entries.firstOrNull { it.id == selectedId }
+                            ?: return@GlidingSegmentedTabs
+                        val modeLabel = modeItems.firstOrNull { it.key == selectedId }?.label ?: mode.label
+                        onSelectThemeMode(mode)
+                        onNotify("${strings.appearance.modeTitle}: $modeLabel")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
@@ -1141,7 +1122,7 @@ private fun CustomThemeEditorDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Dark Mode Base", style = MaterialTheme.typography.bodyMedium)
-                    Switch(
+                    SquashSwitch(
                         checked = isDark,
                         onCheckedChange = { dark ->
                             isDark = dark

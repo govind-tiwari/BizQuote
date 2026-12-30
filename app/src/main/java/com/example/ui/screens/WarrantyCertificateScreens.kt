@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -57,7 +58,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -70,7 +70,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -82,6 +81,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,10 +124,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.platform.LocalFocusManager
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.BackToTopButton
+import com.example.ui.components.ButtonMorphState
 import com.example.ui.components.DestructiveConfirmationDialog
 import com.example.ui.components.FilterOptionsBottomSheet
 import com.example.ui.components.LeftEdgeBackSwipeBox
+import com.example.ui.components.MorphingProgressButton
 import com.example.ui.components.SelectableOptionRow
+import com.example.ui.components.SkeletonHandoff
+import com.example.ui.components.SquashSwitch
 import com.example.ui.components.ThumbZoneSearchDock
 import com.example.ui.components.WarrantyDurationSelectorField
 import com.example.ui.components.WarrantyTermsSelectorField
@@ -141,7 +145,10 @@ import com.example.ui.components.bizQuoteOutlinedTextFieldColors
 import com.example.ui.components.doneFieldKeyboardActions
 import com.example.ui.components.doneFieldKeyboardOptions
 import com.example.ui.components.elasticEndBounce
+import com.example.ui.components.magneticPress
 import com.example.ui.components.rememberUndoDeleteController
+import com.example.ui.components.shakeOnError
+import com.example.ui.components.staggeredListItem
 import com.example.ui.theme.AppSpacing
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalSemanticStatusColors
@@ -218,13 +225,24 @@ fun WarrantyTermsCrudScreen(
             }
         }
 
-        when (warrantyTermsState) {
-            is UiState.Loading -> SkeletonCardList(count = 3)
-            is UiState.Error -> ActionableErrorCard(
-                errorMessage = warrantyTermsState.message,
-                onRetry = onRetry
-            )
-            is UiState.Success -> {
+        SkeletonHandoff(
+            isLoading = warrantyTermsState is UiState.Loading,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            skeleton = { SkeletonCardList(count = 3) },
+            content = {
+                when (warrantyTermsState) {
+                    is UiState.Loading -> Unit
+                    is UiState.Error -> ActionableErrorCard(
+                        errorMessage = warrantyTermsState.message,
+                        onRetry = onRetry
+                    )
+                    is UiState.Success -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                 val terms = warrantyTermsState.data
                 if (terms.isEmpty()) {
                     Surface(
@@ -337,7 +355,7 @@ fun WarrantyTermsCrudScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(filteredTerms, key = { it.id }) { term ->
+                        itemsIndexed(filteredTerms, key = { _, term -> term.id }) { index, term ->
                             val semantic = LocalSemanticStatusColors.current
                             var hasVisualOverflow by remember(term.content) { mutableStateOf(false) }
                             var showTermPopup by remember { mutableStateOf(false) }
@@ -349,6 +367,7 @@ fun WarrantyTermsCrudScreen(
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .staggeredListItem(index = index, maxAnimated = 8)
                                     .testTag("warranty_term_card_${term.id}")
                             ) {
                                 Column(
@@ -477,9 +496,12 @@ fun WarrantyTermsCrudScreen(
                             }
                         }
                     }
+                            }
+                        }
+                    }
                 }
             }
-        }
+        )
     }
 
     if (showAddDialog) {
@@ -644,7 +666,7 @@ fun WarrantyTermEditorDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Switch(
+            SquashSwitch(
                 checked = defaultSelected,
                 onCheckedChange = { defaultSelected = it },
                 modifier = Modifier.testTag("warranty_term_default_switch")
@@ -668,7 +690,7 @@ fun WarrantyTermEditorDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Switch(
+            SquashSwitch(
                 checked = isActive,
                 onCheckedChange = { isActive = it },
                 modifier = Modifier.testTag("warranty_term_active_switch")
@@ -710,6 +732,13 @@ fun WarrantyCertificatesSection(
     )
     val semantic = LocalSemanticStatusColors.current
     val listState = rememberLazyListState()
+    var hasPlayedListEntrance by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(warrantiesState) {
+        if (warrantiesState is UiState.Success && !hasPlayedListEntrance) {
+            kotlinx.coroutines.delay(500L)
+            hasPlayedListEntrance = true
+        }
+    }
 
     val query = searchQuery.trim().lowercase()
     val filteredWarranties = remember(warrantiesState, query, statusFilter, nowMillis, warrantyUndoController.pendingId) {
@@ -839,23 +868,17 @@ fun WarrantyCertificatesSection(
             }
         }
 
-        when (warrantiesState) {
-            is UiState.Loading -> {
-                item(key = "warranties_loading") {
-                    SkeletonCardList(count = 3, showActionBar = true)
-                }
-            }
-            is UiState.Error -> {
-                item(key = "warranties_error") {
-                    ActionableErrorCard(
-                        errorMessage = warrantiesState.message,
-                        onRetry = onRetry
-                    )
-                }
-            }
-            is UiState.Success -> {
-                if (filteredWarranties.isEmpty()) {
-                    item(key = "warranties_empty") {
+        item(key = "warranties_state_handoff") {
+            SkeletonHandoff(
+                isLoading = warrantiesState is UiState.Loading,
+                skeleton = { SkeletonCardList(count = 3, showActionBar = true) },
+                content = {
+                    if (warrantiesState is UiState.Error) {
+                        ActionableErrorCard(
+                            errorMessage = warrantiesState.message,
+                            onRetry = onRetry
+                        )
+                    } else if (warrantiesState is UiState.Success && filteredWarranties.isEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
@@ -936,8 +959,12 @@ fun WarrantyCertificatesSection(
                             }
                         }
                     }
-                } else {
-                    items(filteredWarranties, key = { it.id }) { warranty ->
+                }
+            )
+        }
+
+        if (warrantiesState is UiState.Success && filteredWarranties.isNotEmpty()) {
+            itemsIndexed(filteredWarranties, key = { _, w -> w.id }) { index, warranty ->
                         val expired = warranty.isExpired()
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -945,6 +972,11 @@ fun WarrantyCertificatesSection(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .staggeredListItem(
+                                    index = index,
+                                    maxAnimated = 8,
+                                    playAnimation = !hasPlayedListEntrance
+                                )
                                 .clickable { onPreviewWarranty(warranty) }
                                 .testTag("warranty_card_${warranty.id}")
                         ) {
@@ -1124,8 +1156,6 @@ fun WarrantyCertificatesSection(
                                 }
                             }
                         }
-                    }
-                }
             }
         }
     }
@@ -1270,6 +1300,7 @@ fun WarrantyBuilderScreen(
     var productError by remember { mutableStateOf<String?>(null) }
     var durationError by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var errorShakeTrigger by remember { mutableIntStateOf(0) }
 
     val activeInvoiceSnapshot = remember(linkedInvoice, linkedLineIndex, coveredQuantityText) {
         val inv = linkedInvoice
@@ -1983,7 +2014,11 @@ fun WarrantyBuilderScreen(
             }
 
             // Submit Button
-            Button(
+            MorphingProgressButton(
+                state = if (isSubmitting) ButtonMorphState.LOADING else ButtonMorphState.IDLE,
+                idleLabel = strings.warranty.createCertificate,
+                loadingLabel = "Issuing Warranty Certificate...",
+                idleIcon = Icons.Rounded.VerifiedUser,
                 onClick = {
                     keyboardController?.hide()
                     formError = null
@@ -2028,7 +2063,8 @@ fun WarrantyBuilderScreen(
                     }
                     if (hasError || cust == null || prod == null) {
                         formError = "Please complete all required fields above."
-                        return@Button
+                        errorShakeTrigger++
+                        return@MorphingProgressButton
                     }
 
                     val chosenClauses = activeWarrantyTerms
@@ -2082,26 +2118,13 @@ fun WarrantyBuilderScreen(
                     onSubmitWarranty(cert, idempotencyKey, alsoUpdateMasterAddress, cust)
                 },
                 enabled = !isSubmitting,
-                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
+                    .magneticPress(enabled = !isSubmitting)
+                    .shakeOnError(errorShakeTrigger)
                     .testTag("warranty_create_submit_button")
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Issuing Warranty Certificate...", fontWeight = FontWeight.SemiBold)
-                } else {
-                    Icon(Icons.Rounded.VerifiedUser, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.warranty.createCertificate, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                }
-            }
+            )
 
             Spacer(Modifier.height(16.dp))
         }

@@ -69,7 +69,6 @@ import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -79,13 +78,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -144,15 +143,20 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.example.ui.components.ButtonMorphState
 import com.example.ui.components.FieldErrorText
+import com.example.ui.components.HoldToConfirmButton
 import com.example.ui.components.LeftEdgeBackSwipeBox
+import com.example.ui.components.MorphingProgressButton
 import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
+import com.example.ui.components.SquashSwitch
 import com.example.ui.components.ValidationErrorBanner
 import com.example.ui.components.doneFieldKeyboardActions
 import com.example.ui.components.doneFieldKeyboardOptions
 import com.example.ui.components.nextFieldKeyboardActions
 import com.example.ui.components.nextFieldKeyboardOptions
+import com.example.ui.components.shakeOnError
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalAppLanguage
 import com.example.ui.i18n.LocalAppStrings
@@ -292,6 +296,7 @@ fun BusinessProfileScreen(
     var profileErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var brandingUploadError by remember { mutableStateOf<String?>(null) }
     var profileSaveError by remember { mutableStateOf<String?>(null) }
+    var profileShakeTrigger by remember { mutableIntStateOf(0) }
 
     var lastSyncedProfileSnapshot by remember { mutableStateOf<BusinessProfile?>(null) }
 
@@ -1447,7 +1452,11 @@ fun BusinessProfileScreen(
                             testTagValue = "business_profile_save_error"
                         )
 
-                        Button(
+                        MorphingProgressButton(
+                            state = if (isBusy) ButtonMorphState.LOADING else ButtonMorphState.IDLE,
+                            idleLabel = "Save Business Info",
+                            loadingLabel = "Saving...",
+                            idleIcon = Icons.Rounded.Save,
                             onClick = {
                                 val effectiveBusinessName = businessName.trim().ifBlank { "My Business" }
                                 val validationErrors = FormValidators.validateBusinessProfileForm(
@@ -1467,26 +1476,18 @@ fun BusinessProfileScreen(
                                 profileErrors = validationErrors
                                 if (validationErrors.isEmpty()) {
                                     saveBusinessInfo()
+                                } else {
+                                    profileShakeTrigger++
                                 }
                             },
                             enabled = !isBusy && isProfileLoaded,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 48.dp)
+                                .shakeOnError(profileShakeTrigger)
                                 .testTag("save_business_profile_button")
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (isBusy) "Saving..." else "Save Business Info",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -2176,7 +2177,7 @@ fun BusinessProfileScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Switch(
+                        SquashSwitch(
                             checked = onlyShowHeaderFooter,
                             onCheckedChange = { checked ->
                                 autoSaveBranding(
@@ -2443,37 +2444,44 @@ private fun DeleteAccountDialog(
             )
             ValidationErrorBanner(message = errorMessage, testTagValue = "delete_account_error")
             Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = {
-                    errorMessage = null
-                    isDeleting = true
-                    onDeleteAccount(
-                        {
-                            isDeleting = false
-                            onDismiss()
-                        },
-                        { message ->
-                            isDeleting = false
-                            errorMessage = message
-                        }
-                    )
-                },
-                enabled = !isDeleting && confirmText.trim() == "DELETE",
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
+            if (isDeleting) {
+                MorphingProgressButton(
+                    state = ButtonMorphState.LOADING,
+                    idleLabel = "Delete Account",
+                    loadingLabel = "Deleting...",
+                    onClick = {},
+                    enabled = false,
                     containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("delete_account_confirm_button")
-            ) {
-                if (isDeleting) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(if (isDeleting) "Deleting..." else "Delete Account", fontWeight = FontWeight.SemiBold)
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delete_account_confirm_button")
+                )
+            } else {
+                HoldToConfirmButton(
+                    label = "Hold to Delete Account",
+                    holdingLabel = "Keep holding to delete...",
+                    onConfirm = {
+                        errorMessage = null
+                        isDeleting = true
+                        onDeleteAccount(
+                            {
+                                isDeleting = false
+                                onDismiss()
+                            },
+                            { message ->
+                                isDeleting = false
+                                errorMessage = message
+                            }
+                        )
+                    },
+                    enabled = confirmText.trim() == "DELETE",
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("delete_account_confirm_button")
+                )
             }
             Spacer(Modifier.height(6.dp))
             OutlinedButton(

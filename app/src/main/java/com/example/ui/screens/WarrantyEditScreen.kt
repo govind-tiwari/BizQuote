@@ -41,7 +41,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,13 +87,17 @@ import com.example.data.WarrantyDateHelper
 import com.example.data.WarrantyEditDraft
 import com.example.data.WarrantyInvoiceResolver
 import com.example.data.WarrantyTerm
+import com.example.ui.components.ButtonMorphState
 import com.example.ui.components.FieldErrorText
 import com.example.ui.components.KeyboardSafeFormDialog
 import com.example.ui.components.LeftEdgeBackSwipeBox
+import com.example.ui.components.MorphingProgressButton
 import com.example.ui.components.ValidationErrorBanner
 import com.example.ui.components.WarrantyDurationSelectorField
 import com.example.ui.components.WarrantyTermsSelectorField
 import com.example.ui.components.bizQuoteOutlinedTextFieldColors
+import com.example.ui.components.magneticPress
+import com.example.ui.components.shakeOnError
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.LocalSemanticStatusColors
 import com.example.util.PdfAndWhatsAppHelper
@@ -412,6 +415,7 @@ fun WarrantyEditScreen(
     var durationError by remember { mutableStateOf<String?>(null) }
     var termsError by remember { mutableStateOf<String?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
+    var errorShakeTrigger by remember { mutableIntStateOf(0) }
 
     val activeWarrantyTerms = remember(warrantyTerms) { warrantyTerms.filter { it.isActive } }
     val convertedInvoices = remember(quotations) {
@@ -1373,7 +1377,11 @@ fun WarrantyEditScreen(
             }
 
             // Save Changes Button
-            Button(
+            MorphingProgressButton(
+                state = if (isSubmitting) ButtonMorphState.LOADING else ButtonMorphState.IDLE,
+                idleLabel = if (!isEditable) "Editing Locked (7-Day Window Ended)" else strings.common.save,
+                loadingLabel = strings.common.loading,
+                idleIcon = if (!isEditable) Icons.Rounded.Lock else Icons.Rounded.Check,
                 onClick = {
                     keyboardController?.hide()
                     formError = null
@@ -1391,7 +1399,8 @@ fun WarrantyEditScreen(
 
                     if (!isEditable) {
                         formError = WarrantyCertificate.EDIT_WINDOW_EXPIRED_MESSAGE
-                        return@Button
+                        errorShakeTrigger++
+                        return@MorphingProgressButton
                     }
 
                     // Parse optional numeric fields strictly (empty -> null, invalid -> field error, NEVER 0)
@@ -1400,7 +1409,8 @@ fun WarrantyEditScreen(
                     if (trimmedQty.isNotEmpty() && (parsedQty == null || !parsedQty.isFinite() || parsedQty <= 0.0)) {
                         quantityError = "Enter a valid quantity greater than 0."
                         formError = quantityError
-                        return@Button
+                        errorShakeTrigger++
+                        return@MorphingProgressButton
                     }
 
                     val trimmedRate = unitRateInput.trim()
@@ -1408,7 +1418,8 @@ fun WarrantyEditScreen(
                     if (trimmedRate.isNotEmpty() && (parsedRate == null || !parsedRate.isFinite() || parsedRate < 0.0)) {
                         rateError = "Enter a valid non-negative rate."
                         formError = rateError
-                        return@Button
+                        errorShakeTrigger++
+                        return@MorphingProgressButton
                     }
 
                     val trimmedTax = taxPercentInput.trim()
@@ -1416,7 +1427,8 @@ fun WarrantyEditScreen(
                     if (trimmedTax.isNotEmpty() && (parsedTax == null || !parsedTax.isFinite() || parsedTax !in 0.0..100.0)) {
                         taxError = "Tax % must be between 0 and 100."
                         formError = taxError
-                        return@Button
+                        errorShakeTrigger++
+                        return@MorphingProgressButton
                     }
 
                     val trimmedAmount = invoiceAmountInput.trim()
@@ -1424,7 +1436,8 @@ fun WarrantyEditScreen(
                     if (trimmedAmount.isNotEmpty() && (parsedAmount == null || !parsedAmount.isFinite() || parsedAmount < 0.0)) {
                         amountError = "Enter a valid non-negative invoice amount."
                         formError = amountError
-                        return@Button
+                        errorShakeTrigger++
+                        return@MorphingProgressButton
                     }
 
                     val pendingClause = newCustomClauseInput.trim()
@@ -1474,36 +1487,20 @@ fun WarrantyEditScreen(
                             finalTerms.size > 30 -> termsError = validationError
                         }
                         formError = validationError
-                        return@Button
+                        errorShakeTrigger++
+                        return@MorphingProgressButton
                     }
 
                     onSaveChanges(warranty, draft)
                 },
                 enabled = isEditable && !isSubmitting,
-                shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
+                    .magneticPress(enabled = isEditable && !isSubmitting)
+                    .shakeOnError(errorShakeTrigger)
                     .testTag("warranty_edit_save_button")
-            ) {
-                if (isSubmitting) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(strings.common.loading, fontWeight = FontWeight.SemiBold)
-                } else if (!isEditable) {
-                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Editing Locked (7-Day Window Ended)", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                } else {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.common.save, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                }
-            }
+            )
 
             Spacer(Modifier.height(16.dp))
         }

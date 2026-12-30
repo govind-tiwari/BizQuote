@@ -78,6 +78,7 @@ import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.example.ui.components.WordByWordFadeText
+import com.example.ui.components.magneticPress
 import com.example.ui.components.tiltOnTouch
 import com.example.ui.components.touchFollowGlow
 import com.example.ui.i18n.LocalAppStrings
@@ -616,6 +617,7 @@ fun AuthScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 52.dp)
+                        .magneticPress(enabled = !isLoading)
                         .testTag("google_sign_in_button")
                 ) {
                     if (isLoading) {

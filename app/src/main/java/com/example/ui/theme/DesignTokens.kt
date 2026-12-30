@@ -64,6 +64,19 @@ object AppRadius {
  * Unified spring motion specs so presses, sheets, and reveals share one physical feel.
  */
 object AppMotion {
+    /** Doherty threshold ceiling for tactile responses and UI transitions. */
+    const val DOHERTY_MAX_MS: Int = 300
+    /** Per-item delay for sequential list entrances (capped by [STAGGER_MAX_ITEMS]). */
+    const val STAGGER_STEP_MS: Int = 35
+    /** Maximum number of visible list items that stagger on entrance. */
+    const val STAGGER_MAX_ITEMS: Int = 8
+    /** Brief anticipation windup duration before expansion/launch. */
+    const val ANTICIPATION_MS: Int = 65
+    /** Shimmer skeleton to live content crossfade duration. */
+    const val SKELETON_HANDOFF_MS: Int = 220
+    /** Press-and-hold duration for irreversible destructive actions. */
+    const val HOLD_TO_CONFIRM_MS: Long = 1000L
+
     fun pressSpring() = spring<Float>(
         dampingRatio = Spring.DampingRatioMediumBouncy,
         stiffness = Spring.StiffnessHigh
@@ -77,6 +90,42 @@ object AppMotion {
     fun contentSpring() = spring<Float>(
         dampingRatio = Spring.DampingRatioLowBouncy,
         stiffness = Spring.StiffnessMediumLow
+    )
+
+    /** Stiffer leading edge for elastic segmented tab pill glide. */
+    fun pillLeadingSpring() = spring<Dp>(
+        dampingRatio = 0.72f,
+        stiffness = Spring.StiffnessHigh
+    )
+
+    /** Softer trailing edge that stretches and catches up during tab pill glide. */
+    fun pillTrailingSpring() = spring<Dp>(
+        dampingRatio = 0.78f,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    /** Responsive spring for magnetic button lean return. */
+    fun magneticSpring() = spring<Float>(
+        dampingRatio = 0.60f,
+        stiffness = Spring.StiffnessMedium
+    )
+
+    /** Spring return for drag-velocity tilt. */
+    fun tiltSpring() = spring<Float>(
+        dampingRatio = 0.62f,
+        stiffness = Spring.StiffnessMediumLow
+    )
+
+    /** Bouncy slide spring for toggle switches. */
+    fun switchSpring() = spring<Float>(
+        dampingRatio = 0.72f,
+        stiffness = Spring.StiffnessMedium
+    )
+
+    /** Crisp anticipation windup spring. */
+    fun anticipateSpring() = spring<Float>(
+        dampingRatio = 0.68f,
+        stiffness = Spring.StiffnessHigh
     )
 }
 

@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,11 +63,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -110,6 +113,8 @@ import com.example.ui.components.GlidingSegmentedTabs
 import com.example.ui.components.GlidingTabItem
 import com.example.ui.components.HeartBurstIconButton
 import com.example.ui.components.SkeletonCardList
+import com.example.ui.components.SkeletonHandoff
+import com.example.ui.components.SquashSwitch
 import com.example.ui.components.ThumbZoneSearchDock
 import com.example.ui.components.UndoDeleteBanner
 import com.example.ui.components.bizQuoteOutlinedTextFieldColors
@@ -119,6 +124,9 @@ import com.example.ui.components.elasticEndBounce
 import com.example.ui.components.nextFieldKeyboardActions
 import com.example.ui.components.nextFieldKeyboardOptions
 import com.example.ui.components.rememberUndoDeleteController
+import com.example.ui.components.shakeOnError
+import com.example.ui.components.stageFocus
+import com.example.ui.components.staggeredListItem
 import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.AppHaptics
 import com.example.ui.theme.AppRadius
@@ -238,70 +246,85 @@ fun CustomersCrudScreen(
         ) {
             Spacer(Modifier.height(10.dp))
 
-            when (customersState) {
-                is UiState.Loading -> {
+            var hasPlayedCustomerEntrance by remember { mutableStateOf(false) }
+            LaunchedEffect(customersState is UiState.Success) {
+                if (customersState is UiState.Success && !hasPlayedCustomerEntrance) {
+                    hasPlayedCustomerEntrance = true
+                }
+            }
+
+            SkeletonHandoff(
+                isLoading = customersState is UiState.Loading,
+                skeleton = {
                     SkeletonCardList(
                         count = 4,
                         testTagValue = "customers_loading_skeleton"
                     )
-                }
-                is UiState.Error -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ActionableErrorCard(
-                            errorMessage = customersState.message,
-                            onRetry = onRetrySync
-                        )
-                    }
-                }
-                is UiState.Success -> {
-                    val filtered = remember(customersState.data, searchQuery, customerUndoController.pendingId) {
-                        customersState.data.filter {
-                            it.id != customerUndoController.pendingId && (
-                                searchQuery.isBlank() ||
-                                    it.name.contains(searchQuery, ignoreCase = true) ||
-                                    it.companyName.contains(searchQuery, ignoreCase = true) ||
-                                    it.phone.contains(searchQuery, ignoreCase = true) ||
-                                    it.email.contains(searchQuery, ignoreCase = true) ||
-                                    it.address.contains(searchQuery, ignoreCase = true) ||
-                                    it.taxId.contains(searchQuery, ignoreCase = true)
+                },
+                content = {
+                    when (customersState) {
+                        is UiState.Loading -> Unit
+                        is UiState.Error -> {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                ActionableErrorCard(
+                                    errorMessage = customersState.message,
+                                    onRetry = onRetrySync
                                 )
+                            }
                         }
-                    }
+                        is UiState.Success -> {
+                            val filtered = remember(customersState.data, searchQuery, customerUndoController.pendingId) {
+                                customersState.data.filter {
+                                    it.id != customerUndoController.pendingId && (
+                                        searchQuery.isBlank() ||
+                                            it.name.contains(searchQuery, ignoreCase = true) ||
+                                            it.companyName.contains(searchQuery, ignoreCase = true) ||
+                                            it.phone.contains(searchQuery, ignoreCase = true) ||
+                                            it.email.contains(searchQuery, ignoreCase = true) ||
+                                            it.address.contains(searchQuery, ignoreCase = true) ||
+                                            it.taxId.contains(searchQuery, ignoreCase = true)
+                                        )
+                                }
+                            }
 
-                    if (filtered.isEmpty()) {
-                        if (customersState.data.isNotEmpty() && searchQuery.isNotBlank()) {
-                            EmptyCatalogCard(
-                                title = strings.common.noResults,
-                                subtitle = "\"$searchQuery\"",
-                                actionText = strings.common.clear,
-                                actionTestTag = "clear_customers_empty_search_button",
-                                onAction = { searchQuery = "" }
-                            )
-                        } else {
-                            EmptyCatalogCard(
-                                title = strings.customers.emptyTitle,
-                                subtitle = strings.customers.emptySubtitle,
-                                actionText = "Load Sample Customers & Catalog",
-                                onAction = onSeedSampleData
-                            )
-                        }
-                    } else {
-                        LazyColumn(
-                            state = customersListState,
-                            modifier = Modifier.elasticEndBounce(),
-                            contentPadding = PaddingValues(bottom = 140.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(filtered, key = { it.id }) { customer ->
-                                Surface(
-                                                onClick = { customerEditorSession++; editingCustomer = customer },
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("customer_card_${customer.id}")
+                            if (filtered.isEmpty()) {
+                                if (customersState.data.isNotEmpty() && searchQuery.isNotBlank()) {
+                                    EmptyCatalogCard(
+                                        title = strings.common.noResults,
+                                        subtitle = "\"$searchQuery\"",
+                                        actionText = strings.common.clear,
+                                        actionTestTag = "clear_customers_empty_search_button",
+                                        onAction = { searchQuery = "" }
+                                    )
+                                } else {
+                                    EmptyCatalogCard(
+                                        title = strings.customers.emptyTitle,
+                                        subtitle = strings.customers.emptySubtitle,
+                                        actionText = "Load Sample Customers & Catalog",
+                                        onAction = onSeedSampleData
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = customersListState,
+                                    modifier = Modifier.elasticEndBounce(),
+                                    contentPadding = PaddingValues(bottom = 140.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
+                                    itemsIndexed(filtered, key = { _, it -> it.id }) { index, customer ->
+                                        Surface(
+                                            onClick = { customerEditorSession++; editingCustomer = customer },
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .staggeredListItem(
+                                                    index = index,
+                                                    playAnimation = !hasPlayedCustomerEntrance
+                                                )
+                                                .testTag("customer_card_${customer.id}")
+                                        ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -426,6 +449,8 @@ fun CustomersCrudScreen(
                     }
                 }
             }
+            }
+            )
         }
         Column(
             modifier = Modifier
@@ -533,6 +558,7 @@ fun CustomerEditorDialog(
     var taxId by remember { mutableStateOf(initial.taxId) }
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hasAttemptedSubmit by remember { mutableStateOf(false) }
+    var shakeTrigger by remember { mutableIntStateOf(0) }
 
     fun revalidateIfAttempted() {
         if (hasAttemptedSubmit) {
@@ -592,6 +618,8 @@ fun CustomerEditorDialog(
                                     taxId = taxId.trim()
                                 )
                             )
+                        } else {
+                            shakeTrigger++
                         }
                     },
                     enabled = !isSubmitting,
@@ -602,6 +630,7 @@ fun CustomerEditorDialog(
                     ),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .shakeOnError(shakeTrigger)
                         .testTag("save_customer_button")
                 ) {
                     Text(if (isSubmitting) strings.common.loading else strings.customers.saveCustomer)
@@ -883,103 +912,126 @@ fun ProductsCrudScreen(
                 ) {
                     Spacer(Modifier.height(10.dp))
 
-                    when (productsState) {
-                        is UiState.Loading -> {
+                    var hasPlayedProductEntrance by remember { mutableStateOf(false) }
+                    LaunchedEffect(productsState is UiState.Success) {
+                        if (productsState is UiState.Success && !hasPlayedProductEntrance) {
+                            hasPlayedProductEntrance = true
+                        }
+                    }
+
+                    SkeletonHandoff(
+                        isLoading = productsState is UiState.Loading,
+                        skeleton = {
                             SkeletonCardList(
                                 count = 4,
                                 testTagValue = "products_loading_skeleton"
                             )
-                        }
-                        is UiState.Error -> {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                ActionableErrorCard(
-                                    errorMessage = productsState.message,
-                                    onRetry = onRetrySync
-                                )
-                            }
-                        }
-                        is UiState.Success -> {
-                            val filtered = remember(productsState.data, searchQuery, productUndoController.pendingId) {
-                                productsState.data.filter {
-                                    it.id != productUndoController.pendingId && (
-                                        searchQuery.isBlank() ||
-                                            it.name.contains(searchQuery, ignoreCase = true) ||
-                                            it.description.contains(searchQuery, ignoreCase = true) ||
-                                            it.unit.contains(searchQuery, ignoreCase = true) ||
-                                            it.sku.contains(searchQuery, ignoreCase = true)
+                        },
+                        content = {
+                            when (productsState) {
+                                is UiState.Loading -> Unit
+                                is UiState.Error -> {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        ActionableErrorCard(
+                                            errorMessage = productsState.message,
+                                            onRetry = onRetrySync
                                         )
+                                    }
                                 }
-                            }
+                                is UiState.Success -> {
+                                    val filtered = remember(productsState.data, searchQuery, productUndoController.pendingId) {
+                                        productsState.data.filter {
+                                            it.id != productUndoController.pendingId && (
+                                                searchQuery.isBlank() ||
+                                                    it.name.contains(searchQuery, ignoreCase = true) ||
+                                                    it.description.contains(searchQuery, ignoreCase = true) ||
+                                                    it.unit.contains(searchQuery, ignoreCase = true) ||
+                                                    it.sku.contains(searchQuery, ignoreCase = true)
+                                                )
+                                        }
+                                    }
 
-                            if (filtered.isEmpty()) {
-                                if (productsState.data.isNotEmpty() && searchQuery.isNotBlank()) {
-                                    EmptyCatalogCard(
-                                        title = strings.common.noResults,
-                                        subtitle = "\"$searchQuery\"",
-                                        actionText = strings.common.clear,
-                                        actionTestTag = "clear_products_empty_search_button",
-                                        onAction = { searchQuery = "" }
-                                    )
-                                } else {
-                                    EmptyCatalogCard(
-                                        title = strings.products.emptyTitle,
-                                        subtitle = strings.products.emptySubtitle,
-                                        actionText = "Load Sample Products",
-                                        onAction = onSeedSampleData
-                                    )
-                                }
-                            } else {
-                                LazyColumn(
-                                    state = productsListState,
-                                    contentPadding = PaddingValues(bottom = 140.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .elasticEndBounce()
-                                        .testTag("products_catalog_list")
-                                ) {
-                                    if (isWideLayout) {
-                                        val rows = filtered.chunked(2)
-                                        items(
-                                            items = rows,
-                                            key = { pair -> pair.joinToString("_") { it.id } }
-                                        ) { rowProducts ->
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                                verticalAlignment = Alignment.Top
-                                            ) {
-                                                rowProducts.forEach { product ->
+                                    if (filtered.isEmpty()) {
+                                        if (productsState.data.isNotEmpty() && searchQuery.isNotBlank()) {
+                                            EmptyCatalogCard(
+                                                title = strings.common.noResults,
+                                                subtitle = "\"$searchQuery\"",
+                                                actionText = strings.common.clear,
+                                                actionTestTag = "clear_products_empty_search_button",
+                                                onAction = { searchQuery = "" }
+                                            )
+                                        } else {
+                                            EmptyCatalogCard(
+                                                title = strings.products.emptyTitle,
+                                                subtitle = strings.products.emptySubtitle,
+                                                actionText = "Load Sample Products",
+                                                onAction = onSeedSampleData
+                                            )
+                                        }
+                                    } else {
+                                        LazyColumn(
+                                            state = productsListState,
+                                            contentPadding = PaddingValues(bottom = 140.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .elasticEndBounce()
+                                                .testTag("products_catalog_list")
+                                        ) {
+                                            if (isWideLayout) {
+                                                val rows = filtered.chunked(2)
+                                                itemsIndexed(
+                                                    items = rows,
+                                                    key = { _, pair -> pair.joinToString("_") { it.id } }
+                                                ) { rowIndex, rowProducts ->
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .staggeredListItem(
+                                                                index = rowIndex,
+                                                                playAnimation = !hasPlayedProductEntrance
+                                                            ),
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                        verticalAlignment = Alignment.Top
+                                                    ) {
+                                                        rowProducts.forEach { product ->
+                                                            ProductCatalogCard(
+                                                                product = product,
+                                                                currencySymbol = currencySymbol,
+                                                                compactPriceStack = fontScale >= 1.3f,
+                                                                onEdit = { productEditorSession++; editingProduct = product },
+                                                                onDelete = { productUndoController.scheduleDelete(product) },
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                        }
+                                                        if (rowProducts.size == 1) {
+                                                            Spacer(modifier = Modifier.weight(1f))
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                itemsIndexed(filtered, key = { _, it -> it.id }) { index, product ->
                                                     ProductCatalogCard(
                                                         product = product,
                                                         currencySymbol = currencySymbol,
-                                                        compactPriceStack = fontScale >= 1.3f,
+                                                        compactPriceStack = isUltraNarrow,
                                                         onEdit = { productEditorSession++; editingProduct = product },
                                                         onDelete = { productUndoController.scheduleDelete(product) },
-                                                        modifier = Modifier.weight(1f)
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .staggeredListItem(
+                                                                index = index,
+                                                                playAnimation = !hasPlayedProductEntrance
+                                                            )
                                                     )
                                                 }
-                                                if (rowProducts.size == 1) {
-                                                    Spacer(modifier = Modifier.weight(1f))
-                                                }
                                             }
-                                        }
-                                    } else {
-                                        items(filtered, key = { it.id }) { product ->
-                                            ProductCatalogCard(
-                                                product = product,
-                                                currencySymbol = currencySymbol,
-                                                compactPriceStack = isUltraNarrow,
-                                                onEdit = { productEditorSession++; editingProduct = product },
-                                                onDelete = { productUndoController.scheduleDelete(product) },
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
                                         }
                                     }
                                 }
                             }
                         }
-                    }
+                    )
                 }
                 Column(
                     modifier = Modifier
@@ -1274,6 +1326,7 @@ fun ProductEditorDialog(
     var sku by remember { mutableStateOf(initial.sku) }
     var fieldErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hasAttemptedSubmit by remember { mutableStateOf(false) }
+    var shakeTrigger by remember { mutableIntStateOf(0) }
 
     val commonUnits = listOf("sq/ft", "kg", "hrs", "pcs", "sq.m", "rft", "mtr", "ltr", "box", "service", "project")
 
@@ -1335,6 +1388,8 @@ fun ProductEditorDialog(
                                     sku = sku.trim()
                                 )
                             )
+                        } else {
+                            shakeTrigger++
                         }
                     },
                     enabled = !isSubmitting,
@@ -1345,6 +1400,7 @@ fun ProductEditorDialog(
                     ),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .shakeOnError(shakeTrigger)
                         .testTag("save_product_button")
                 ) {
                     Text(if (isSubmitting) strings.common.loading else resolvedConfirmText)
@@ -1520,6 +1576,12 @@ fun TermsCrudScreen(
     )
 
     val allTerms = (termsState as? UiState.Success)?.data ?: emptyList()
+    var hasPlayedTermsEntrance by remember { mutableStateOf(false) }
+    LaunchedEffect(termsState is UiState.Success) {
+        if (termsState is UiState.Success && !hasPlayedTermsEntrance) {
+            hasPlayedTermsEntrance = true
+        }
+    }
     val filteredTerms = remember(allTerms, searchQuery, termUndoController.pendingId) {
         allTerms.filter {
             it.id != termUndoController.pendingId && (
@@ -1709,19 +1771,29 @@ fun TermsCrudScreen(
                                 }
                             }
 
-                            items(quotationTerms, key = { "quote_term_${it.id}" }) { term ->
-                                TermConditionItemCard(
-                                    term = term,
-                                    isCurrentlyEditing = studioTerm?.id == term.id && term.id.isNotBlank(),
-                                    onToggleDefault = {
-                                        onSaveTerm(term.copy(defaultSelected = !term.defaultSelected))
-                                    },
-                                    onEdit = { studioTerm = term },
-                                    onDelete = {
-                                        if (studioTerm?.id == term.id) studioTerm = null
-                                        termUndoController.scheduleDelete(term)
-                                    }
-                                )
+                            itemsIndexed(quotationTerms, key = { _, it -> "quote_term_${it.id}" }) { index, term ->
+                                val isEditingThis = studioTerm?.id == term.id && term.id.isNotBlank()
+                                Box(
+                                    modifier = Modifier
+                                        .staggeredListItem(
+                                            index = index,
+                                            playAnimation = !hasPlayedTermsEntrance
+                                        )
+                                        .stageFocus(isDimmed = studioTerm != null && !isEditingThis)
+                                ) {
+                                    TermConditionItemCard(
+                                        term = term,
+                                        isCurrentlyEditing = isEditingThis,
+                                        onToggleDefault = {
+                                            onSaveTerm(term.copy(defaultSelected = !term.defaultSelected))
+                                        },
+                                        onEdit = { studioTerm = term },
+                                        onDelete = {
+                                            if (studioTerm?.id == term.id) studioTerm = null
+                                            termUndoController.scheduleDelete(term)
+                                        }
+                                    )
+                                }
                             }
                         }
 
@@ -1757,19 +1829,29 @@ fun TermsCrudScreen(
                                 }
                             }
 
-                            items(invoiceTerms, key = { "inv_term_${it.id}" }) { term ->
-                                TermConditionItemCard(
-                                    term = term,
-                                    isCurrentlyEditing = studioTerm?.id == term.id && term.id.isNotBlank(),
-                                    onToggleDefault = {
-                                        onSaveTerm(term.copy(defaultSelected = !term.defaultSelected))
-                                    },
-                                    onEdit = { studioTerm = term },
-                                    onDelete = {
-                                        if (studioTerm?.id == term.id) studioTerm = null
-                                        termUndoController.scheduleDelete(term)
-                                    }
-                                )
+                            itemsIndexed(invoiceTerms, key = { _, it -> "inv_term_${it.id}" }) { index, term ->
+                                val isEditingThis = studioTerm?.id == term.id && term.id.isNotBlank()
+                                Box(
+                                    modifier = Modifier
+                                        .staggeredListItem(
+                                            index = index,
+                                            playAnimation = !hasPlayedTermsEntrance
+                                        )
+                                        .stageFocus(isDimmed = studioTerm != null && !isEditingThis)
+                                ) {
+                                    TermConditionItemCard(
+                                        term = term,
+                                        isCurrentlyEditing = isEditingThis,
+                                        onToggleDefault = {
+                                            onSaveTerm(term.copy(defaultSelected = !term.defaultSelected))
+                                        },
+                                        onEdit = { studioTerm = term },
+                                        onDelete = {
+                                            if (studioTerm?.id == term.id) studioTerm = null
+                                            termUndoController.scheduleDelete(term)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -2175,6 +2257,7 @@ fun InlineTermStudioCard(
     }
     var fieldErrors by remember(initial.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hasAttemptedSubmit by remember(initial.id) { mutableStateOf(false) }
+    var shakeTrigger by remember(initial.id) { mutableIntStateOf(0) }
 
     val isInvoice = termType == "INVOICE"
     val accentColor = if (isInvoice) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
@@ -2187,6 +2270,8 @@ fun InlineTermStudioCard(
         shadowElevation = 2.dp,
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize()
+            .shakeOnError(shakeTrigger)
             .testTag("inline_term_studio_card")
     ) {
         Column(
@@ -2441,7 +2526,7 @@ fun InlineTermStudioCard(
                                         ) {
                                             if (isSelected) {
                                                 Icon(
-                                                    Icons.Default.Check,
+                                                    Icons.Rounded.Check,
                                                     contentDescription = null,
                                                     tint = ContrastUtils.bestForegroundFor(chipColor),
                                                     modifier = Modifier.size(11.dp)
@@ -2481,7 +2566,7 @@ fun InlineTermStudioCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Switch(
+                SquashSwitch(
                     checked = defaultSelected,
                     onCheckedChange = { defaultSelected = it }
                 )
@@ -2517,6 +2602,8 @@ fun InlineTermStudioCard(
                                     fontColor = fontColor.trim().ifBlank { "#0F172A" }
                                 )
                             )
+                        } else {
+                            shakeTrigger++
                         }
                     },
                     shape = RoundedCornerShape(12.dp),

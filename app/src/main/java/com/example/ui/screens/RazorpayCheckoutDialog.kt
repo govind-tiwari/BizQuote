@@ -73,11 +73,14 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import com.example.ui.components.BlurredIconCrossfade
 import com.example.ui.components.PlanEntitlementOverviewCard
 import com.example.ui.components.PremiumExpiredBadge
 import com.example.ui.components.PremiumIdentityBadge
 import com.example.ui.components.RollingCurrencyText
 import com.example.ui.components.SkeletonShimmerLine
+import com.example.ui.components.magneticPress
+import com.example.ui.components.successPulse
 import com.example.ui.theme.AppHaptics
 import com.example.ui.theme.AppSpacing
 import com.example.ui.theme.LocalSemanticStatusColors
@@ -780,7 +783,7 @@ fun RazorpayPlansAndCheckoutDialog(
                     },
                     enabled = !isInProgress,
                     interactionSource = payInteraction,
-                    shape = RoundedCornerShape(if (isVerified) 24.dp else 12.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = payContainerColor,
                         contentColor = payContentColor,
@@ -791,6 +794,7 @@ fun RazorpayPlansAndCheckoutDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 50.dp)
+                        .magneticPress(enabled = !isInProgress)
                         .tactilePress(payInteraction, enabled = !isInProgress)
                         .testTag("razorpay_pay_now_button")
                 ) {
@@ -807,11 +811,20 @@ fun RazorpayPlansAndCheckoutDialog(
                         ) {
                             when (phase) {
                                 "VERIFIED" -> {
-                                    Icon(
-                                        Icons.Rounded.CheckCircle,
-                                        contentDescription = "Paid",
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier.successPulse(
+                                            trigger = if (isVerified) 1 else 0,
+                                            pulseColor = payContentColor
+                                        ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        BlurredIconCrossfade(
+                                            targetIcon = Icons.Rounded.CheckCircle,
+                                            contentDescription = "Paid",
+                                            tint = payContentColor,
+                                            iconSize = 20.dp
+                                        )
+                                    }
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = "Paid · Done",
@@ -838,7 +851,12 @@ fun RazorpayPlansAndCheckoutDialog(
                                     )
                                 }
                                 else -> {
-                                    Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    BlurredIconCrossfade(
+                                        targetIcon = Icons.Rounded.Lock,
+                                        contentDescription = null,
+                                        tint = payContentColor,
+                                        iconSize = 18.dp
+                                    )
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = "Pay ",

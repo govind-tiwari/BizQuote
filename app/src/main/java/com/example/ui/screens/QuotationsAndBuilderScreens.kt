@@ -47,8 +47,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -83,7 +84,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -100,7 +100,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -108,15 +107,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -167,7 +169,6 @@ import com.example.data.WarrantyInvoiceResolver
 import com.example.ui.components.ActionableErrorCard
 import com.example.ui.components.AsyncExportProgressBanner
 import com.example.ui.components.CompanyIdentityAvatar
-import androidx.compose.foundation.lazy.rememberLazyListState
 import com.example.ui.components.BackToTopButton
 import com.example.ui.components.DashboardPlanStatusStrip
 import com.example.ui.components.DestructiveConfirmationDialog
@@ -186,11 +187,13 @@ import com.example.ui.components.SkeletonCardList
 import com.example.ui.components.CardExpandReveal
 import com.example.ui.components.GlidingSegmentedTabs
 import com.example.ui.components.GlidingTabItem
+import com.example.ui.components.OriginAwareDropdownMenu
 import com.example.ui.components.RollingCurrencyText
+import com.example.ui.components.SkeletonHandoff
+import com.example.ui.components.SquashSwitch
 import com.example.ui.components.ThumbZoneSearchDock
 import com.example.ui.components.UndoDeleteBanner
 import com.example.ui.components.ValidationErrorBanner
-import com.example.ui.components.WordByWordFadeText
 import com.example.ui.components.bizQuoteOutlinedTextFieldColors
 import com.example.ui.components.doneFieldKeyboardActions
 import com.example.ui.components.doneFieldKeyboardOptions
@@ -199,6 +202,9 @@ import com.example.ui.components.nextFieldKeyboardActions
 import com.example.ui.components.nextFieldKeyboardOptions
 import com.example.ui.components.rememberIsImeVisible
 import com.example.ui.components.rememberUndoDeleteController
+import com.example.ui.components.shakeOnError
+import com.example.ui.components.staggeredListItem
+import com.example.ui.components.successPulse
 import com.example.ui.components.tiltOnTouch
 import com.example.ui.components.touchFollowGlow
 import com.example.ui.i18n.LocalAppStrings
@@ -724,14 +730,13 @@ fun QuotationsDashboardScreen(
                     .weight(1f)
                     .padding(vertical = 2.dp)
             ) {
-                WordByWordFadeText(
+                Text(
                     text = if (homeDocumentMode == "WARRANTIES") strings.warranty.title else strings.dashboard.title,
                     style = MaterialTheme.typography.headlineSmall.copy(
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold
                     ),
                     color = MaterialTheme.colorScheme.onSurface,
-                    wordDelayMs = 45L,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable(onClick = onOpenBusinessProfile)
@@ -896,10 +901,36 @@ fun QuotationsDashboardScreen(
             activeCustomerKey != null
         ).count { it }
 
+        var hasPlayedListEntrance by rememberSaveable { mutableStateOf(false) }
+        val isInitialDashboardLoading = quotationsState is UiState.Loading
+        LaunchedEffect(quotationsState) {
+            if (quotationsState is UiState.Success && !hasPlayedListEntrance) {
+                kotlinx.coroutines.delay(550L)
+                hasPlayedListEntrance = true
+            }
+        }
+
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
+        ) {
+        SkeletonHandoff(
+            isLoading = isInitialDashboardLoading,
+            modifier = Modifier.fillMaxSize(),
+            skeleton = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    SkeletonCardList(
+                        count = 3,
+                        showActionBar = true,
+                        testTagValue = "quotations_loading_skeleton"
+                    )
+                }
+            }
         ) {
         LazyColumn(
             state = quotesListState,
@@ -1179,15 +1210,7 @@ fun QuotationsDashboardScreen(
             }
 
             when (quotationsState) {
-                is UiState.Loading -> {
-                    item(key = "quotations_loading_skeleton") {
-                        SkeletonCardList(
-                            count = 3,
-                            showActionBar = true,
-                            testTagValue = "quotations_loading_skeleton"
-                        )
-                    }
-                }
+                is UiState.Loading -> Unit
                 is UiState.Error -> {
                     item {
                         ActionableErrorCard(
@@ -1317,8 +1340,14 @@ fun QuotationsDashboardScreen(
                             }
                         }
                     } else {
-                        items(filtered, key = { it.id }) { quotation ->
+                        itemsIndexed(filtered, key = { _, it -> it.id }) { index, quotation ->
                             val isConverted = quotation.isConvertedToInvoice()
+                            Box(
+                                modifier = Modifier.staggeredListItem(
+                                    index = index,
+                                    playAnimation = !hasPlayedListEntrance
+                                )
+                            ) {
                             QuotationListCard(
                                 quotation = quotation,
                                 currencySymbol = businessProfile?.currencySymbol?.ifBlank { "₹" } ?: "₹",
@@ -1379,6 +1408,7 @@ fun QuotationsDashboardScreen(
                                 },
                                 onDelete = { quotationUndoController.scheduleDelete(quotation) }
                             )
+                            }
                         }
                         if (quotationsPaginationState.hasMore || quotationsPaginationState.isLoadingMore || quotationsPaginationState.loadMoreError != null) {
                             item(key = "quotations_pagination_footer") {
@@ -1419,6 +1449,7 @@ fun QuotationsDashboardScreen(
                     }
                 }
             }
+        }
         }
 
         // Bottom thumb-zone controls: Back-to-top pill + Search & Filters dock
@@ -1718,7 +1749,11 @@ private fun DashboardOptionMenu(
                 .heightIn(min = 48.dp)
                 .testTag(testTagValue)
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        OriginAwareDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            transformOrigin = TransformOrigin(0f, 0f)
+        ) {
             options.forEach { (key, label) ->
                 DropdownMenuItem(
                     text = { Text(label) },
@@ -2166,9 +2201,10 @@ private fun QuotationListCard(
                             )
                         }
 
-                        DropdownMenu(
+                        OriginAwareDropdownMenu(
                             expanded = overflowMenuExpanded,
-                            onDismissRequest = { overflowMenuExpanded = false }
+                            onDismissRequest = { overflowMenuExpanded = false },
+                            transformOrigin = TransformOrigin(1f, 0f)
                         ) {
                             DropdownMenuItem(
                                 text = { Text(strings.quote.builderTitleEdit) },
@@ -2491,9 +2527,10 @@ private fun StatusBadge(
             }
         }
 
-        DropdownMenu(
+        OriginAwareDropdownMenu(
             expanded = menuExpanded,
-            onDismissRequest = { menuExpanded = false }
+            onDismissRequest = { menuExpanded = false },
+            transformOrigin = TransformOrigin(0f, 0f)
         ) {
             statusChoices.forEach { (statusKey, statusLabel) ->
                 val isCurrent = !isExpired &&
@@ -2579,6 +2616,7 @@ fun ConvertToInvoiceWorkspaceScreen(
     var invoiceDate by remember { mutableStateOf(todayFormatted) }
     var dueDate by remember { mutableStateOf(quotation.dueDate) }
     var invoiceErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var invoiceErrorShakeTrigger by remember { mutableIntStateOf(0) }
     val selectedInvoiceTerms = remember { mutableStateListOf<String>() }
     var initializedTerms by remember { mutableStateOf(false) }
     var inlineEditingInvoiceTerm by remember { mutableStateOf<TermCondition?>(null) }
@@ -2597,6 +2635,8 @@ fun ConvertToInvoiceWorkspaceScreen(
                 selectedInvoiceTerms.toList(),
                 mode
             )
+        } else {
+            invoiceErrorShakeTrigger += 1
         }
     }
 
@@ -2709,7 +2749,9 @@ fun ConvertToInvoiceWorkspaceScreen(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .shakeOnError(invoiceErrorShakeTrigger)
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
@@ -3313,6 +3355,8 @@ fun QuotationBuilderScreen(
 
     var createdQuotationForExport by remember { mutableStateOf<Quotation?>(null) }
     var quoteErrors by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var quoteErrorShakeTrigger by remember { mutableIntStateOf(0) }
+    var quoteSuccessPulseTrigger by remember { mutableIntStateOf(0) }
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showValidUntilDatePicker by remember { mutableStateOf(false) }
     var invoiceEditConfirmed by remember(builderKey) { mutableStateOf(!isInvoiceEdit) }
@@ -3355,6 +3399,7 @@ fun QuotationBuilderScreen(
         }
         quoteErrors = validationErrors
         if (validationErrors.isNotEmpty()) {
+            quoteErrorShakeTrigger += 1
             onShowMessage(validationErrors.values.first())
             return null
         }
@@ -3409,6 +3454,7 @@ fun QuotationBuilderScreen(
         // Allowed: an unchanged number on an old document, and the retry of a create whose reply was lost
         if (isQuoteNumberTaken && model.quoteNumber != initialQuotation?.quoteNumber?.trim() && !isRetryOfFailedCreate(model)) {
             quoteErrors = mapOf("quoteNumber" to quoteNumberTakenMessage)
+            quoteErrorShakeTrigger += 1
             onShowMessage(quoteNumberTakenMessage)
             return null
         }
@@ -4789,11 +4835,6 @@ fun QuotationBuilderScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .toggleable(
-                                value = roundToRupee,
-                                role = Role.Switch,
-                                onValueChange = { roundToRupee = it }
-                            )
                             .testTag("round_off_switch"),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -4802,9 +4843,14 @@ fun QuotationBuilderScreen(
                             text = strings.quote.roundToRupee,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { roundToRupee = !roundToRupee }
                         )
-                        Switch(checked = roundToRupee, onCheckedChange = null)
+                        SquashSwitch(
+                            checked = roundToRupee,
+                            onCheckedChange = { roundToRupee = it }
+                        )
                     }
 
                     OutlinedTextField(
@@ -4895,6 +4941,7 @@ fun QuotationBuilderScreen(
                         val draft = buildQuotationModel("PRIMARY") ?: return@Button
                         builderHaptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         onSaveQuotation(draft) { saved ->
+                            quoteSuccessPulseTrigger += 1
                             createdQuotationForExport = saved
                         }
                     },
@@ -4907,6 +4954,11 @@ fun QuotationBuilderScreen(
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
+                        .shakeOnError(quoteErrorShakeTrigger)
+                        .successPulse(
+                            trigger = quoteSuccessPulseTrigger,
+                            pulseColor = MaterialTheme.colorScheme.primary
+                        )
                         .testTag("create_quotation_submit_button")
                 ) {
                     Text(
